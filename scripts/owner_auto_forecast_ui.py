@@ -452,7 +452,7 @@ JRDBはJRA公式から独立した結果確認ではないので、表示は暫�
 <p class="muted">Sは金色、Aは赤色。調教・近走のS/A/B/Cはそれぞれの仮評価。仮順位は調教30：近走3の配点で算出し、
 総合10項目ランクや勝率とは区別しています。
 買い目は重複除外・原則40点以内、同点見送りだったRだけ最大48点・1点100円換算。結果を見てから買い目を作ることはできません。</p>
-</main><script src="/owner-auto-forecast.js?v=20261127-r79-blockers" defer></script></body></html>"""
+</main><script src="/owner-auto-forecast.js?v=20261204-formal-venue" defer></script></body></html>"""
 
 CSS = """*{box-sizing:border-box}html{color-scheme:dark}
 body{margin:0;background:radial-gradient(ellipse 108% 35% at 82% 0%,#24669a7a,transparent 75%),linear-gradient(160deg,#103a61,#0b2745 55%,#071a30 100%);min-height:100vh;color:#eff5ff;font:15px/1.55 system-ui,sans-serif}
@@ -1909,7 +1909,7 @@ function formalGateShadowStatus(data,day){
     p.researchOnly!==true||p.privateOwnerOnly!==true||
     !Array.isArray(p.races)||p.races.length!==p.raceCount||
     expected.size!==data.raceCount)return unavailable;
- const seen=new Set(),totals=[0,0,0];
+ const seen=new Set(),totals=[0,0,0],venues=new Map();
  for(const row of p.races){
   if(!row||typeof row.track!=='string'||!Number.isInteger(row.race)||
      !states.has(row.status)||row.formalScoreReady!==false||
@@ -1917,8 +1917,11 @@ function formalGateShadowStatus(data,day){
   const key=row.track+'|'+row.race;
   if(!expected.has(key)||seen.has(key))return unavailable;
   seen.add(key);
-  totals[row.status==='blocked_missing_verified_evidence'?0:
-    row.status==='past_off_no_retroactive_gate'?1:2]++;
+  const stateIndex=row.status==='blocked_missing_verified_evidence'?0:
+    row.status==='past_off_no_retroactive_gate'?1:2;
+  totals[stateIndex]++;
+  if(!venues.has(row.track))venues.set(row.track,[0,0,0]);
+  venues.get(row.track)[stateIndex]++;
  }
  if(totals[0]!==p.blockedMissingEvidenceRaces||
     totals[1]!==p.pastOffRaces||
@@ -1949,7 +1952,8 @@ function formalGateShadowStatus(data,day){
   '検証済み10項目 0／正式採点 0R／正式3連単 0点。'+
   '発走済み '+p.pastOffRaces+'R・馬番/時刻不足 '+
   p.rosterOrTimeUnavailableRaces+'R。'+
-  'JRDBの研究用S/A/B/Cは正式点に流用せず、JRA公式最終照合も未完了です。'+coverageText;
+  'JRDBの研究用S/A/B/Cは正式点に流用せず、JRA公式最終照合も未完了です。'+coverageText+
+  (venues.size?' 会場別：'+Array.from(venues,([track,n])=>track+' '+(n[0]+n[1]+n[2])+'R（資料不足 '+n[0]+'R／発走済 '+n[1]+'R／馬番・時刻不足 '+n[2]+'R）').join(' ／ ')+'。':'');
 }
 function renderTenHeader(p){
  const host=$('autoTenWeights');host.replaceChildren();
