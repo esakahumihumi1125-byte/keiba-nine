@@ -79,7 +79,7 @@ const vm=require('node:vm'),assert=require('node:assert/strict');
 const source=require('node:fs').readFileSync(0,'utf8');
 const module={exports:{}};
 vm.runInNewContext(source,{module},{timeout:2000});
-const {parseLine,auditForecast,capturedToSource,candidateToInputLine,appendCandidateRow,reviewLines,mergeResults,mergeSignedCaptures,portableBackup,ensureReviewFitsCaptures,preferredAuditDate}=module.exports;
+const {parseLine,auditForecast,capturedToSource,candidateToInputLine,appendCandidateRow,reviewLines,mergeResults,mergeSignedCaptures,portableBackup,ensureReviewFitsCaptures,preferredAuditDate,auditDateFromQuery}=module.exports;
 assert.equal(parseLine('京都３Ｒ 13→15→4 701850').finish.join(','),'13,15,4');
 const race=(track,race,status,a)=>({
   track,race,status,first:[a,a+1],second:[a,a+1,a+2],
@@ -234,6 +234,10 @@ assert.equal(preferredAuditDate(todayAudit,todayAudit,yesterday,false,false),tod
  'stale server forecast cannot hijack audit selection');
 assert.equal(preferredAuditDate(todayAudit,todayAudit,day,false,false),todayAudit);
 assert.equal(preferredAuditDate(todayAudit,todayAudit,'invalid',false,false),todayAudit);
+assert.equal(auditDateFromQuery('?date=2026-12-05'),'2026-12-05');
+assert.equal(auditDateFromQuery('?date=2026-02-30'),null);
+assert.equal(auditDateFromQuery('?date=2026-12-05&other=1'),null);
+assert.equal(auditDateFromQuery(''),null);
 console.log('owner buy-vs-hold pure audit synthetic cases PASS');
 """
         result = subprocess.run(["node", "-e", script], input=JS, text=True,

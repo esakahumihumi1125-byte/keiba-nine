@@ -351,6 +351,12 @@ async function requestDecision(path,body){
  if(!res.ok)throw Error('サーバー署名・検証に失敗しました。');
  return res.json();
 }
+function auditDateFromQuery(query){
+ const match=typeof query==='string'&&/^\?date=(20\d{2}-\d{2}-\d{2})$/.exec(query);
+ if(!match)return null;
+ const day=match[1],parsed=new Date(day+'T12:00:00Z');
+ return Number.isFinite(parsed.valueOf())&&parsed.toISOString().slice(0,10)===day?day:null;
+}
 function preferredAuditDate(today, savedDay, forecastDay, explicitChoice, hasLocalToday){
  // Keep a manually chosen day or existing results/captures for today.
  // A future unproven editorial forecast must never override past evidence.
@@ -501,7 +507,7 @@ function renderAudit(report){
  }
 }
 // Pure parser/accounting can be verified in Node without a browser or live source.
-if(typeof module!=='undefined'&&module.exports){module.exports={parseLine,auditForecast,capturedToSource,candidateToInputLine,appendCandidateRow,reviewLines,mergeResults,mergeSignedCaptures,portableBackup,ensureReviewFitsCaptures,preferredAuditDate};return;}
+if(typeof module!=='undefined'&&module.exports){module.exports={parseLine,auditForecast,capturedToSource,candidateToInputLine,appendCandidateRow,reviewLines,mergeResults,mergeSignedCaptures,portableBackup,ensureReviewFitsCaptures,preferredAuditDate,auditDateFromQuery};return;}
 $('jraAuditFetch').addEventListener('click',async()=>{
  if(!activeSource)return;
  const select=$('jraAuditRace').value,day=$('auditDate').value;
@@ -586,13 +592,17 @@ async function load(){
     +' 発走前固定とは別の、現在の参考予想です。';
   const today=dateJst();
   const currentDate=$('auditDate').value;
-  const hasLocalToday=!!(stored(today).length||readReview(today).trim());
+  const hasLocalToday=!auditDayManuallySelected&&!!(stored(today).length||readReview(today).trim());
   $('auditDate').value=preferredAuditDate(
     today,currentDate,f.date,auditDayManuallySelected,hasLocalToday);
   await restoreDay();
  }catch(e){
-  $('sourceStatus').textContent=e.message;
-  $('status').textContent='参考予想が取得できないため集計しません。';
+  forecast=null;
+  $('sourceStatus').textContent='最新の参考予想は取得できません。発走前固定済み記録は別途確認します。';
+  try{await restoreDay();}
+  catch(_){activeSource=null;isSigned=false;$('auditButton').disabled=true;
+   $('freezeDecision').disabled=true;$('jraAuditFetch').disabled=true;
+   $('status').textContent='固定記録の検証に失敗しました。記録は変更していません。';}
  }
 }
 $('auditBackupDownload').addEventListener('click',async()=>{
@@ -666,7 +676,9 @@ $('auditBackupRestore').addEventListener('click',async()=>{
  }catch(e){status.textContent=e.message||'復元を安全に完了できませんでした。';}
  finally{btn.disabled=false;}
 });
-$('auditDate').value=dateJst();
+const linkedDay=auditDateFromQuery(typeof location!=='undefined'?location.search:'');
+auditDayManuallySelected=!!linkedDay;
+$('auditDate').value=linkedDay||dateJst();
 $('auditDate').addEventListener('change',()=>{auditDayManuallySelected=true;});
 $('loadCaptured').addEventListener('click',async()=>{
  try{await restoreDay();}catch(e){$('captureStatus').textContent=e.message;
