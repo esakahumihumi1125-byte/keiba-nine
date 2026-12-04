@@ -209,6 +209,11 @@ assert.equal(storage.get(key),savedBeforePreday,'existing 想確 mail unaffected
 previewPreday('predayMeeting').value='2099-11-07|東京';
 previewPreday('predayMeeting').onchange();
 assert.equal(previewPreday('predayRaces').children.length,12);
+assert.match(previewPreday('predayDaySummary').textContent,/36R・108頭/);
+assert.match(previewPreday('predayDaySummary').textContent,/脚質未確認 3頭/);
+assert.match(previewPreday('predayDaySummary').textContent,/東京 12\/12R/);
+assert.match(previewPreday('predayRaces').children[5].children[0].textContent,/脚質未確認 1頭/);
+assert.match(previewPreday('predayDaySummary').textContent,/採点完了ではありません/);
 assert.match(previewPreday('predayRaces').children[0].children[1].children[0].textContent,/1番 合成サクラ1（先）/);
 previewPreday('predayRaces').children[0].children[2].onclick();
 assert.match(navigation[0],/\/my-scorecard#select=v1&date=2099-11-07&track=/);
@@ -235,6 +240,17 @@ assert.equal(storage.get(PRE),preSaved,'incomplete later update cannot delete an
 previewPreday('predayText').value=predayTriple;
 previewPreday('predayImport').onclick();
 assert.equal(storage.get(PRE),preSaved,'idempotent re-import does not alter records');
+// Stored impossible timestamps/dates must never pass into the scoring screen.
+for(const field of ['date','postTime']){
+ const broken=JSON.parse(preSaved);
+ if(field==='date')broken[0].date='2099-02-30';else broken[0].races[0].postTime='29:99';
+ storage.set(PRE,JSON.stringify(broken));
+ const blocked=loadPage();
+ assert.match(blocked('predaySummary').textContent,/破損/);
+ assert.equal(blocked('predayDaySeed').disabled,true);
+ assert.equal(storage.get(PRE),JSON.stringify(broken));
+}
+storage.set(PRE,preSaved);
 assert.equal(requests.length,0,'no email contents sent to network');
 
 console.log('JRDB personal mail importer: local-only 2099 fixture, two venues, replacement, bad email block, clear and no network OK');
