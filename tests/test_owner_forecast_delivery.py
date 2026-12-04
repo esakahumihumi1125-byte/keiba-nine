@@ -124,6 +124,33 @@ class PrivateForecastDeliveryTests(unittest.TestCase):
         self.assertIn("点数を減らす",result["races"][14]["note"])
         self.assertFalse(result["officialJraVerified"])
 
+    def test_compact_v3_explicit_venues_and_legacy_bounds(self):
+        rows = [[r["time"], r["course"], r["field"], r["rank"], 2, 4, 7,
+                 r["confidence"], r["headNames"], r["note"]]
+                for r in forecast()["races"]]
+        data = {"format": "owner-compact-day-v3", "date": "2026-12-05",
+                "venues": ["中山", "阪神", "中京"], "races": rows}
+        result = decode_forecast(pack(data))
+        self.assertEqual(result["raceCount"], 36)
+        self.assertEqual({r["track"] for r in result["races"]},
+                         {"中山", "阪神", "中京"})
+        self.assertEqual({r["race"] for r in result["races"] if r["track"] == "阪神"},
+                         set(range(1, 13)))
+        two = dict(data, venues=["中山", "阪神"], races=rows[:24])
+        self.assertEqual(decode_forecast(pack(two))["raceCount"], 24)
+        for broken in (dict(data, venues=["中山", "中山", "阪神"]),
+                       dict(data, venues=["中山", "阪神", "不明"]),
+                       dict(data, races=rows[:-1]),
+                       dict(data, venues=None),
+                       dict(data, format="owner-compact-36r-v2")):
+            with self.assertRaises(OwnerForecastError):
+                decode_forecast(pack(broken))
+        for invalid in (-1, 8):
+            bad_rows = [list(r) for r in rows]
+            bad_rows[0][6] = invalid
+            with self.assertRaises(OwnerForecastError):
+                decode_forecast(pack(dict(data, races=bad_rows)))
+
     def test_private_plain_json_preferred_and_same_origin_protected(self):
         source=forecast()
         source["date"]="2026-11-08"
