@@ -109,29 +109,41 @@ def _expand_compact_owner_snapshot(data):
     """Rebuild only editorial pick fields from compact 3x12R env data.
 
     In preview mode no provider rows/indices or source headlines are stored.
-    Race/track identity is positional and validated for exactly 36 entries.
+    Legacy formats are fixed to Tokyo/Kyoto/Fukushima. Version 3 explicitly
+    names one to three venues, with twelve ordered rows per venue.
     """
-    if (not isinstance(data, dict)
-            or data.get("format") not in ("owner-compact-36r-v1", "owner-compact-36r-v2")
-            or not _safe_date(data.get("date"))
-            or not isinstance(data.get("races"), list)
-            or len(data["races"]) != 36):
+    if not isinstance(data, dict):
         return data
+    version = data.get("format")
+    if version not in ("owner-compact-36r-v1", "owner-compact-36r-v2", "owner-compact-day-v3"):
+        return data
+    venues = data.get("venues") if version == "owner-compact-day-v3" else ["東京", "京都", "福島"]
+    if (not _safe_date(data.get("date"))
+            or not isinstance(venues, list)
+            or not 1 <= len(venues) <= 3
+            or any(not isinstance(v, str) or v not in TRACKS for v in venues)
+            or len(set(venues)) != len(venues)
+            or not isinstance(data.get("races"), list)
+            or len(data["races"]) != 12 * len(venues)):
+        raise OwnerForecastError("Invalid compact owner day or venues")
+    if version != "owner-compact-day-v3" and "venues" in data:
+        raise OwnerForecastError("Legacy compact format has fixed venues")
     out = []
     for index, packed in enumerate(data["races"]):
-        if (not isinstance(packed, list) or len(packed) != (10 if data["format"] == "owner-compact-36r-v2" else 9)):
+        if (not isinstance(packed, list) or len(packed) != (9 if version == "owner-compact-36r-v1" else 10)):
             raise OwnerForecastError("Invalid compact owner record")
         time, course, field, rank, a, b, c, confidence, names = packed[:9]
         note = packed[9] if len(packed) == 10 else "前日資料による参考候補。調教・血統の全頭確認と当日の取消・馬場照合は未完了。"
         if (type(a) is not int or type(b) is not int or
                 type(c) is not int or type(confidence) is not int or
-                not isinstance(rank, list) or not 3 <= len(rank) <= 7):
+                not isinstance(rank, list) or not 3 <= len(rank) <= 7
+                or not 1 <= a <= 3 or not a <= b <= c <= len(rank)):
             raise OwnerForecastError("Invalid compact owner formation")
         first, second, third = rank[:a], rank[:b], rank[:c]
         tickets = {(x, y, z) for x in first for y in second for z in third
                    if x != y and x != z and y != z}
         out.append({
-            "track": ("東京", "京都", "福島")[index // 12],
+            "track": venues[index // 12],
             "race": index % 12 + 1,
             "time": time, "course": course, "field": field,
             "rank": rank, "first": first, "second": second, "third": third,
