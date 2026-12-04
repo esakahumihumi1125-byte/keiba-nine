@@ -53,6 +53,15 @@ class OwnerPrimaryNavigationTests(unittest.TestCase):
         self.assertIn("補助機能・過去の研究画面を開く", page)
         self.assertIn('href="/owner-backup"', page)
 
+    def test_home_keeps_release_check_and_other_tools_collapsed(self):
+        for private in (True, False):
+            page = self.page(private)
+            self.assertIn('<summary>その他｜補助機能・過去の研究画面を開く</summary>', page)
+            self.assertIn('<details class="owner-release-panel developer-menu">', page)
+            self.assertIn('id="deployCheck"', page)
+            self.assertIn('id="deployResult"', page)
+            self.assertIn('arc-blue-home-20261204', page)
+
     def test_old_investigation_tools_remain_available_but_collapsed(self):
         page = self.page(True)
         self.assertIn("<summary>旧メニュー・詳しい設定を見る</summary>", page)
