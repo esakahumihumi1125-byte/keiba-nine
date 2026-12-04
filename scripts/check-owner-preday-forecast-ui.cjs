@@ -113,6 +113,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  await tick();
  assert.equal(se('fpRaces').children.length,12,'open with all 12R for the selected venue');
  assert.match(se('fpSummary').textContent,/全36R/,'show date-wide coverage');
+ assert.equal(se('fpAutoLink').href,'/owner-auto-forecast?date=2026-11-07');
  assert.equal(se('fpReviewDecision').href,'/owner-decision-audit?date=2026-11-07');
  assert.equal(se('fpReviewYen').href,'/owner-100yen-review?date=2026-11-07');
  const firstCard=se('fpRaces').children[0];

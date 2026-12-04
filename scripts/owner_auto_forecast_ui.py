@@ -7876,7 +7876,16 @@ function highlightSelectedWeekend(){
  $('autoMondayQuick').dataset.selected=String(
   canMonday&&selected===monday);
 }
-$('autoDay').value=jstToday();
+function linkedOwnerDay(){
+ const query=typeof location!=='undefined'?location.search:'';
+ const match=typeof query==='string'&&/^\?date=(20\d{2}-\d{2}-\d{2})$/.exec(query);
+ if(!match)return null;
+ const day=match[1],parsed=new Date(day+'T12:00:00Z');
+ return Number.isFinite(parsed.valueOf())&&parsed.toISOString().slice(0,10)===day?day:null;
+}
+const initialLinkedDay=linkedOwnerDay();
+if(initialLinkedDay)followingToday=false;
+$('autoDay').value=initialLinkedDay||jstToday();
 updateSavedResultRaceOptions($('autoDay').value.replaceAll('-',''));
 highlightSelectedWeekend();
 showSavedWorkoutLocks($('autoDay').value.replaceAll('-',''));
@@ -11934,7 +11943,9 @@ resetAdvanceProgramme(); // Safe default official calendar link on first load.
 // Opening an authenticated owner page auto-reads on regular weekends AND
 // exactly the explicitly confirmed 2026 Monday JRA race days. Other
 // weekdays remain manual. No background polling or purchase.
-if(document.visibilityState!=='hidden')autoFetchOnRegularRaceDay();
+if(initialLinkedDay){
+ $('autoStatus').textContent=initialLinkedDay+'を前日予想から選択しました。追加のJRDB照会は0回。取得する場合は予想取得ボタンを押してください。';
+}else if(document.visibilityState!=='hidden')autoFetchOnRegularRaceDay();
 })();"""
 
 
