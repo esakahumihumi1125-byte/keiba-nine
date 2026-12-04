@@ -2270,6 +2270,9 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   initialClock:'2099-01-02T08:15:00Z'}); // Fri 17:15 JST
  await new Promise(r=>setImmediate(r));
  assert.equal(friday.get('autoDay').value,'2099-01-02');
+ assert.match(friday.get('autoSelectedDayLabel').textContent,/2099-01-02（金）/);
+ assert.match(friday.get('autoSaturdayQuick').textContent,/01\/03（土）/);
+ assert.match(friday.get('autoSundayQuick').textContent,/01\/04（日）/);
  assert.equal(friday.requests.length,0);
  assert.match(friday.get('autoStatus').textContent,
   /明日 2099-01-03.*まだ取得していません/);
@@ -2623,6 +2626,11 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.match(weekend.get('autoJraReleaseGuide').textContent,/2099-01-01 16時すぎ/);
  weekend.get('autoSunday').onclick();
  assert.equal(weekend.get('autoDay').value,'2099-01-04');
+ assert.match(weekend.get('autoSelectedDayLabel').textContent,/2099-01-04（日）/);
+ weekend.get('autoDay').value='2099-01-10';weekend.get('autoDay').onchange();
+ assert.equal(weekend.get('autoSaturdayQuick').dataset.selected,'false');
+ assert.equal(weekend.get('autoSundayQuick').dataset.selected,'false');
+ assert.match(weekend.get('autoSelectedDayLabel').textContent,/2099-01-10（土）/);
  assert.equal(weekend.requests.length,beforeWeekendCalls);
  assert.equal(weekend.storage.get(STORAGE),preservedWeekend);
  assert.equal(weekend.storage.has('keiba-nine-owner-real-purchases-v1'),false);

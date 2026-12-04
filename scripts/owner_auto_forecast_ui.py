@@ -38,6 +38,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <section class="daily-start" id="autoDailyStart">
 <h2>1. 予想を見る</h2>
 <label for="autoDay">開催日</label><input id="autoDay" type="date">
+<p id="autoSelectedDayLabel" class="auto-date-label" role="status">選択中の開催日を確認中。</p>
 <div class="owner-weekend-actions">
 <button id="autoSaturdayQuick" class="primary-cta" type="button">土曜の予想を取得・表示（1回）</button>
 <button id="autoSundayQuick" class="secondary-cta" type="button">日曜の予想を取得・表示（1回）</button>
@@ -670,6 +671,7 @@ summary{font-weight:800;color:#f2d596;cursor:pointer;min-height:35px}
 .owner-view-switch button:focus-visible{outline:3px solid #f4d68c;outline-offset:2px}
 body.owner-simple .daily-start{padding:12px;margin:8px 0;border:1px solid #7f99b2}
 body.owner-simple .daily-start input[type="date"]{font-size:18px;font-weight:800;min-height:48px}
+.auto-date-label{margin:4px 0 8px;color:#e5f2ff;font-size:15px;font-weight:750}
 body.owner-simple .owner-weekend-actions button{min-height:50px;margin:2px 0;font-size:14px}
 body.owner-simple #autoMondayQuick:not([hidden]){grid-column:1/-1}
 body.owner-simple .owner-preday-recovery h2{font-size:18px;color:#f3d78b}
@@ -7848,8 +7850,14 @@ function highlightSelectedWeekend(){
  const dt=new Date(selected+'T12:00:00Z');
  const weekday=Number.isFinite(dt.valueOf())&&
   dt.toISOString().slice(0,10)===selected?dt.getUTCDay():-1;
- $('autoSaturdayQuick').dataset.selected=String(weekday===6);
- $('autoSundayQuick').dataset.selected=String(weekday===0);
+ const weekdays=['日','月','火','水','木','金','土'];
+ $('autoSelectedDayLabel').textContent=weekday<0?'開催日を選択してください。':
+  '選択中：'+selected+'（'+weekdays[weekday]+'）';
+ for(const [id,target,dayName] of [['autoSaturdayQuick',6,'土'],['autoSundayQuick',0,'日']]){
+  const button=$(id),targetDate=nearestJstWeekday(target);
+  button.dataset.selected=String(selected===targetDate);
+  button.textContent=targetDate.slice(5).replace('-','/')+'（'+dayName+'）の予想を取得・表示（1回）';
+ }
  const monday=nearestJstWeekday(1);
  const canMonday=CONFIRMED_MONDAY_RACEDAYS.has(monday);
  for(const id of ['autoMondayQuick','autoMonday']){
@@ -7866,7 +7874,7 @@ function highlightSelectedWeekend(){
   ?'明日'+monday.slice(5).replace('-','/')+'（'+mondayType+'）の全R研究予想を取得（1回）'
   :'開催月曜（'+mondayType+'）の予想を取得・表示（1回）');
  $('autoMondayQuick').dataset.selected=String(
-  canMonday&&weekday===1&&selected===monday);
+  canMonday&&selected===monday);
 }
 $('autoDay').value=jstToday();
 updateSavedResultRaceOptions($('autoDay').value.replaceAll('-',''));
