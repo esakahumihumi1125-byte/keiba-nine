@@ -51,6 +51,17 @@ def summary_lines(result):
         for field in ("strictModelBrier", "strictUniformBrier", "modelBrier",
                       "uniformBrier", "observedModelBrier", "observedUniformBrier"):
             yield prefix+"_"+field.upper()+"="+str(row[field])
+    going = course["goingStudy"]
+    yield "GOING_UNKNOWN_RACES="+str(going["unknownGoingRaces"])
+    yield "GOING_PRESTART_VERIFIED=NO"
+    for surface, label in (("芝", "TURF"), ("ダート", "DIRT")):
+        for condition, code in (("良", "GOOD"), ("稍重", "YIELDING"),
+                                ("重", "HEAVY"), ("不良", "BAD")):
+            row = going["bySurfaceAndGoing"][surface][condition]
+            prefix = "GOING_"+label+"_"+code
+            yield prefix+"_COVERAGE="+str(row["observedRunners"])+"/"+str(row["fieldRunners"])
+            for field in ("goingModelBrier", "courseOnlyBrier", "uniformBrier"):
+                yield prefix+"_"+field.upper()+"="+str(row[field])
     for spec, stats in sorted(workout["bySpec"].items()):
         for name, row in sorted(stats["metrics"].items()):
             yield spec+"_"+name+"_PAIRS="+str(row["comparablePairs"])

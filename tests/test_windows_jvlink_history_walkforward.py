@@ -13,8 +13,8 @@ from test_owner_jvdata_horse_history_preview import old_ra, sample
 from test_jvdata_ra_se_candidate import replace
 
 
-def result(day, created, race="01", bad=False):
-    ra = old_ra(day=day, created=created, race=race)
+def result(day, created, race="01", bad=False, going="2"):
+    ra = old_ra(day=day, created=created, race=race, turf=going)
     for a,b in ((881,883),(883,885),(885,887)):
         ra = replace(ra,a,b,"04")
     se = [replace(sample(n,day=day,race=race,finish=f"{n:02d}"),
@@ -53,17 +53,17 @@ class WalkforwardTests(unittest.TestCase):
     def test_partial_coverage_preserves_unknowns_and_strict_chronology(self):
         records = [
             ("202601010501", ("20260102", "05", "芝", 1400,
-                             [("a",1),("b",2),("c",3),("d",4)]), None),
+                             [("a",1),("b",2),("c",3),("d",4)], None), None),
             ("202601020501", ("20260103", "05", "芝", 1500,
-                             [("a",1),("e",2),("f",3),("g",4)]), None),
+                             [("a",1),("e",2),("f",3),("g",4)], None), None),
             ("202601040501", ("20260105", "05", "芝", 1600,
-                             [("a",1),("h",2),("i",3),("j",4)]), None),
+                             [("a",1),("h",2),("i",3),("j",4)], None), None),
             ("202601060501", ("20260107", "05", "ダート", 1600,
-                             [("a",1),("k",2),("l",3),("m",4)]), None),
+                             [("a",1),("k",2),("l",3),("m",4)], None), None),
             ("202601080601", ("20260109", "06", "芝", 1600,
-                             [("a",1),("n",2),("o",3),("p",4)]), None),
+                             [("a",1),("n",2),("o",3),("p",4)], None), None),
             ("202601100501", ("20260111", "05", "芝", 2000,
-                             [("a",1),("q",2),("r",3),("s",4)]), None),
+                             [("a",1),("q",2),("r",3),("s",4)], None), None),
         ]
         with patch("windows_jvlink_history_walkforward.completed_races",
                    return_value=iter(records)):
@@ -99,6 +99,29 @@ class WalkforwardTests(unittest.TestCase):
         empty = self.run_rows(result("20260607", "20260608"))["chronologicalStudy"]
         self.assertIsNone(empty["holdout"]["modelBrier"])
         self.assertEqual(empty["holdout"]["observedRunners"], 0)
+
+    def test_going_study_matches_only_earlier_same_condition(self):
+        rows = (result("20260607", "20260608", going="1")
+                + result("20260621", "20260622", going="3")
+                + result("20260701", "20260702", going="1")
+                + result("20260705", "20260706", going="3")
+                + result("20260712", "20260713", going="0"))
+        r = self.run_rows(rows)["goingStudy"]
+        good = r["bySurfaceAndGoing"]["芝"]["良"]
+        wet = r["bySurfaceAndGoing"]["芝"]["重"]
+        for row in (good, wet):
+            self.assertEqual(row["racesWithKnownGoing"], 2)
+            self.assertEqual(row["racesWithMatchedHistory"], 1)
+            self.assertEqual(row["observedRunners"], 4)
+            self.assertEqual(row["fieldRunners"], 8)
+            self.assertLess(row["goingModelBrier"], row["uniformBrier"])
+            self.assertIsNotNone(row["courseOnlyBrier"])
+        self.assertEqual(r["unknownGoingRaces"], 1)
+        self.assertEqual(r["earlier"]["observedRunners"], 0)
+        self.assertEqual(r["holdout"]["observedRunners"], 8)
+        self.assertIsNone(r["bySurfaceAndGoing"]["ダート"]["良"]["goingModelBrier"])
+        self.assertFalse(r["prestartGoingVerified"])
+        self.assertTrue(r["retrospectiveGoing"])
 
     def test_late_revisions_and_abnormal_groups_never_train(self):
         first = result("20260104","20260105")
