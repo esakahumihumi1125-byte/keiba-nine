@@ -34,8 +34,13 @@ class CombinedValidationTests(unittest.TestCase):
         going_study = {"unknownGoingRaces":1,"bySurfaceAndGoing":{
             surface:dict.fromkeys(("良","稍重","重","不良"),going_row)
             for surface in ("芝","ダート")}}
+        corner_row = {"evaluatedRunners":3,"fieldRunners":8,"actualPositionKnown":6,
+                      "modelMeanSquaredError":0.1,"midfieldMeanSquaredError":0.2}
+        corner = {"minimumPriorPositions":2,
+                  "bySurface":dict.fromkeys(("芝","ダート"),corner_row),
+                  "earlier":corner_row,"holdout":corner_row}
         result = {
-            "course":{"evaluatedRaces":1,"goingStudy":going_study,"chronologicalStudy":{
+            "course":{"evaluatedRaces":1,"fourthCornerStudy":corner,"goingStudy":going_study,"chronologicalStudy":{
                 "holdoutStart":"20260701","earlier":course_period,"holdout":course_period},
                 "partialCoverage":{
                 "evaluatedRaces":4,"observedRunners":10,"fieldRunners":20,
@@ -50,6 +55,8 @@ class CombinedValidationTests(unittest.TestCase):
         self.assertIn("COURSE_HOLDOUT_START=20260701",lines)
         self.assertIn("GOING_TURF_HEAVY_COVERAGE=3/8",lines)
         self.assertIn("GOING_PRESTART_VERIFIED=NO",lines)
+        self.assertIn("CORNER_HOLDOUT_COVERAGE=3/8",lines)
+        self.assertIn("CORNER_HOLDOUT_MODEL_MSE=0.1",lines)
         self.assertIn("RUNNER_HOLDOUT_COVERAGE=3/4",lines)
         self.assertIn("NEW_PROVIDER_REQUESTS=0",lines)
         self.assertIn("FORMAL_TEN_FACTOR_READY=NO",lines)
