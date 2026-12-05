@@ -8,7 +8,8 @@ from collections import defaultdict
 
 from jrdb_coverage import CoverageError
 from jrdb_evidence_readiness import (
-    audit_evidence_coverage, HORSE_ID, NUMBER, KEY, _valid_date
+    audit_evidence_coverage, HORSE_ID, NUMBER, KEY, _valid_date,
+    _missing_previous_date,
 )
 from jrdb_program_preview import normalize_program_rows, ProgrammeFormatError
 from jrdb_recent_hypothesis import _place
@@ -80,7 +81,7 @@ def build_course_history_observations(programme, entries, previous, historical, 
             prefix = f"race_back_{i}_"
             day = row.get(prefix + "racedate")
             past_key = row.get(prefix + "racekey")
-            if day is None or day == "":
+            if _missing_previous_date(day):
                 if past_key is not None and past_key != "":
                     raise CoverageError("Past race key without date")
                 continue
@@ -158,7 +159,7 @@ def summarize_course_history_observations(races):
         stats = list(race["byNumber"].values())
         for row in stats:
             if (not isinstance(row, dict) or
-                    any(type(row.get(k)) is not int or row[k] < 0 for k in (
+                    any(type(row.get(k)) is not int or not 0 <= row[k] <= 5 for k in (
                         "datedRuns", "linkedPastProgrammes", "missingPastProgrammes",
                         "sameSurfaceRuns", "nearDistanceRuns", "sameTrackRuns",
                         "sameTurnRuns", "sameSurfaceNearDistanceRuns",
@@ -166,7 +167,9 @@ def summarize_course_history_observations(races):
                 raise ValueError("Malformed course evidence")
             if row["datedRuns"] != row["linkedPastProgrammes"] + row["missingPastProgrammes"]:
                 raise ValueError("Historical data coverage is inconsistent")
-            if (row["sameSurfaceNearDistanceRuns"] > min(row["sameSurfaceRuns"], row["nearDistanceRuns"])
+            if (any(row[k] > row["linkedPastProgrammes"] for k in (
+                        "sameSurfaceRuns", "nearDistanceRuns", "sameTrackRuns", "sameTurnRuns"))
+                    or row["sameSurfaceNearDistanceRuns"] > min(row["sameSurfaceRuns"], row["nearDistanceRuns"])
                     or row["topThreeComparableRuns"] > row["sameSurfaceNearDistanceRuns"]):
                 raise ValueError("Comparable history counts are inconsistent")
         result.append({
