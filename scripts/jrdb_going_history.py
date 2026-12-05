@@ -9,7 +9,7 @@ from jrdb_coverage import CoverageError
 from jrdb_course_history import (
     _historical_index, build_course_history_observations, DISTANCE_WINDOW_METRES,
 )
-from jrdb_evidence_readiness import _valid_date, HORSE_ID, NUMBER
+from jrdb_evidence_readiness import _valid_date, _missing_previous_date, HORSE_ID, NUMBER
 from jrdb_recent_hypothesis import _place
 
 VERSION = "going-history-observation-1"
@@ -111,6 +111,8 @@ def build_going_history_observations(programme, entries, previous, historical,
         current_condition = now_going.get((key[:6], requested_date), {}).get(surf)
         for n in range(1, 6):
             prefix = f"race_back_{n}_"
+            if _missing_previous_date(row.get(prefix + "racedate")):
+                continue
             past_key = row.get(prefix + "racekey")
             old = past.get(past_key)
             if old is None:
@@ -162,7 +164,7 @@ def summarize_going_history_observations(races):
         stats = list(race["byNumber"].values())
         for row in stats:
             if (not isinstance(row, dict) or
-                    any(type(row.get(k)) is not int or row[k] < 0
+                    any(type(row.get(k)) is not int or not 0 <= row[k] <= 5
                         for k in (*COUNTERS, "sameSurfaceRuns",
                                   "sameSurfaceNearDistanceRuns"))):
                 raise ValueError("Malformed going observations")
@@ -171,6 +173,7 @@ def summarize_going_history_observations(races):
                     or row["knownGoingComparableRuns"]
                     + row["unknownGoingComparableRuns"] != row["sameSurfaceNearDistanceRuns"]
                     or row["knownGoingComparableRuns"] > row["sameSurfaceKnownGoingRuns"]
+                    or row["unknownGoingComparableRuns"] > row["sameSurfaceUnknownGoingRuns"]
                     or (row["heavyComparableRuns"] + row["poorComparableRuns"]
                         > row["knownGoingComparableRuns"])
                     or row["heavyTopThreeRuns"] > row["heavyComparableRuns"]

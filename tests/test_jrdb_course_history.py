@@ -95,6 +95,17 @@ class CourseHistoryTests(unittest.TestCase):
         self.assertEqual(first["datedRuns"], 2)
         self.assertEqual(first["missingPastProgrammes"], 1)
 
+    def test_empty_date_markers_do_not_create_phantom_history(self):
+        for marker in ("00000000", "   ", "", None):
+            p, e, z, h = fixture()
+            z[0]["race_back_3_racedate"] = marker
+            data = (p, e, z, h)
+            expected = self.run_audit()
+            self.assertEqual(self.run_audit(data), expected)
+            z[0]["race_back_3_racekey"] = "05264803"
+            with self.assertRaises(CoverageError):
+                self.run_audit(data)
+
     def test_past_key_without_date_is_invalid(self):
         p, e, z, h = fixture()
         z[0]["race_back_3_racekey"] = "05264803"
@@ -160,6 +171,17 @@ class CourseHistoryTests(unittest.TestCase):
         before = copy.deepcopy(data)
         self.run_audit(data)
         self.assertEqual(data, before)
+
+    def test_summary_rejects_counts_beyond_linked_history(self):
+        for field in ("sameSurfaceRuns", "nearDistanceRuns", "sameTrackRuns", "sameTurnRuns"):
+            rows = self.run_audit()
+            rows[0]["byNumber"]["01"][field] = 3
+            with self.assertRaises(ValueError):
+                summarize_course_history_observations(rows)
+        rows = self.run_audit()
+        rows[0]["byNumber"]["01"].update(datedRuns=6, missingPastProgrammes=4)
+        with self.assertRaises(ValueError):
+            summarize_course_history_observations(rows)
 
     def test_impossible_summary_counts_fail(self):
         rows = self.run_audit()

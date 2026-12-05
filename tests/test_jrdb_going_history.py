@@ -79,6 +79,13 @@ class GoingHistoryTests(unittest.TestCase):
         report = summarize_going_history_observations(self.audit(data))
         self.assertEqual(report["races"][0]["unknownComparableRuns"], 2)
 
+    def test_empty_prior_dates_do_not_create_going_observations(self):
+        expected = self.audit()
+        for marker in ("00000000", "   ", "", None):
+            data = sample_going()
+            data[2][0]["race_back_3_racedate"] = marker
+            self.assertEqual(self.audit(data), expected)
+
     def test_missing_current_going_cannot_claim_same_going(self):
         data = list(sample_going())
         data[5].clear()
@@ -140,6 +147,14 @@ class GoingHistoryTests(unittest.TestCase):
         before = copy.deepcopy(data)
         self.audit(data)
         self.assertEqual(before, data)
+
+    def test_summary_rejects_unobserved_going_subset(self):
+        result = self.audit()
+        stats = result[0]["byNumber"]["01"]
+        stats.update(knownGoingComparableRuns=1, unknownGoingComparableRuns=1,
+                     heavyComparableRuns=1, poorComparableRuns=0)
+        with self.assertRaises(ValueError):
+            summarize_going_history_observations(result)
 
     def test_summary_rejects_contradictory_aggregates(self):
         result = self.audit()
