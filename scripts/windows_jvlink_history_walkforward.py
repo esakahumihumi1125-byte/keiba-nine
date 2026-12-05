@@ -89,6 +89,28 @@ def completed_races(conn, *, as_of_day):
                     context["surface"], context["distanceMeters"], horses), None
 
 
+COURSE_HOLDOUT_START = "20260701"
+
+
+def _period_summary(stats):
+    def average(loss, n):
+        return round(loss / n, 6) if n else None
+    return {
+        "strictRaces": stats["strictRaces"],
+        "strictRunners": stats["strictRunners"],
+        "strictModelBrier": average(stats["strictLoss"], stats["strictRunners"]),
+        "strictUniformBrier": average(stats["strictUniform"], stats["strictRunners"]),
+        "partialRaces": stats["partialRaces"],
+        "fieldRunners": stats["fieldRunners"],
+        "observedRunners": stats["observedRunners"],
+        "unknownRunners": stats["fieldRunners"] - stats["observedRunners"],
+        "modelBrier": average(stats["partialLoss"], stats["fieldRunners"]),
+        "uniformBrier": average(stats["partialUniform"], stats["fieldRunners"]),
+        "observedModelBrier": average(stats["observedLoss"], stats["observedRunners"]),
+        "observedUniformBrier": average(stats["observedUniform"], stats["observedRunners"]),
+    }
+
+
 def evaluate(conn, *, as_of_day):
     """Sequential top-three frequency baseline versus uniform field chance.
 
@@ -104,11 +126,13 @@ def evaluate(conn, *, as_of_day):
     nearby = defaultdict(lambda: defaultdict(lambda: [0, 0]))
     partial_races = partial_runners = observed_runners = 0
     partial_loss = partial_uniform = observed_loss = observed_uniform = 0.0
+    periods = {name: Counter() for name in ('earlier', 'holdout')}
     for key, record, reason in completed_races(conn, as_of_day=as_of_day):
         if reason:
             skipped[reason] += 1
             continue
         day = key[:8]
+        period = periods['earlier' if day < COURSE_HOLDOUT_START else 'holdout']
         # Keep the same-day boundary even when multiple venues are read.
         ready = [x for x in pending if x[0] < day]
         pending = [x for x in pending if x[0] >= day]
@@ -133,26 +157,38 @@ def evaluate(conn, *, as_of_day):
             p = 3 / len(horses)
             partial_races += 1
             partial_runners += len(horses)
+            period['partialRaces'] += 1
+            period['fieldRunners'] += len(horses)
             for (_, finish), (n, hits) in zip(horses, matches):
                 y = int(finish <= 3)
                 predicted = (hits + 3 * p) / (n + 3) if n else p
                 loss, uniform = (predicted - y)**2, (p - y)**2
                 partial_loss += loss
                 partial_uniform += uniform
+                period['partialLoss'] += loss
+                period['partialUniform'] += uniform
                 if n:
                     observed_runners += 1
                     observed_loss += loss
                     observed_uniform += uniform
+                    period['observedRunners'] += 1
+                    period['observedLoss'] += loss
+                    period['observedUniform'] += uniform
         stats = [history.get((h,venue,surface,distance//200)) for h,_ in horses]
         if all(s is not None and s[0] > 0 for s in stats):
             p = 3/len(horses)
             count += 1
             runners += len(horses)
+            period['strictRaces'] += 1
+            period['strictRunners'] += len(horses)
             for (_,finish), (n,hits) in zip(horses,stats):
                 y = int(finish <= 3)
                 predicted = (hits+3*p)/(n+3)
-                model_loss += (predicted-y)**2
-                baseline_loss += (p-y)**2
+                loss, uniform = (predicted-y)**2, (p-y)**2
+                model_loss += loss
+                baseline_loss += uniform
+                period['strictLoss'] += loss
+                period['strictUniform'] += uniform
         else:
             skipped["prior_course_history_incomplete"] += 1
         pending.append(record)
@@ -169,6 +205,12 @@ def evaluate(conn, *, as_of_day):
                 "observedModelBrier": round(observed_loss / observed_runners, 6) if observed_runners else None,
                 "observedUniformBrier": round(observed_uniform / observed_runners, 6) if observed_runners else None,
                 "distanceToleranceMeters": 200, "missingEvidenceGraded": False,
+            },
+            "chronologicalStudy": {
+                "holdoutStart": COURSE_HOLDOUT_START,
+                "ruleSelectedBeforeHoldout": False,
+                "earlier": _period_summary(periods["earlier"]),
+                "holdout": _period_summary(periods["holdout"]),
             },
             "retrospectiveFinalRoster":True,"prestartAvailabilityVerified":False,
             "formalTenFactorReady":False,"modelSaved":False,
