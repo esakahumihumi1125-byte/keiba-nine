@@ -51,6 +51,17 @@ def _past_result_identity(record, target_day):
     return horse_id, (racedate, venue, meeting, meeting_day, race)
 
 
+def _require_current_card_before_capture(current_ra, current_se, capture_day):
+    """Reject a numbered-card revision dated after the local capture day.
+
+    The caller already validated the RA/SE layout and dates. Date-only
+    checking is a necessary cutoff, not proof of intra-day availability.
+    """
+    if any(_ascii(row, 3, 11) > capture_day
+           for row in (current_ra, *current_se)):
+        raise CoverageError("Current racecard created after local capture")
+
+
 def audit_jvdata_horse_history(current_ra, current_se, historical_se, day,
                                *, captured_at):
     """Return sanitized prestart history-coverage diagnostics, never grades.
@@ -74,7 +85,10 @@ def audit_jvdata_horse_history(current_ra, current_se, historical_se, day,
     off_at = datetime.strptime(
         day + racecard["postTimeCandidate"], "%Y%m%d%H:%M"
     ).replace(tzinfo=JST)
-    before_off = captured_at.astimezone(JST) < off_at
+    local_capture = captured_at.astimezone(JST)
+    capture_day = local_capture.strftime("%Y%m%d")
+    _require_current_card_before_capture(current_ra, current_se, capture_day)
+    before_off = local_capture < off_at
 
     # The existing racecard parser has already rejected duplicate IDs,
     # foreign races, duplicate horse numbers, invalid dates and counts.
@@ -85,6 +99,8 @@ def audit_jvdata_horse_history(current_ra, current_se, historical_se, day,
     histories = {number: {} for number in ids.values()}
     for raw in historical_se:
         horse_id, prior_race = _past_result_identity(raw, day)
+        if _ascii(raw, 3, 11) > capture_day:
+            raise CoverageError("Historical record created after local capture")
         number = ids.get(horse_id)
         if number is None:
             continue

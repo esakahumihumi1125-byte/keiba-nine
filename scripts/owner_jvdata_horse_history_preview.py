@@ -15,6 +15,7 @@ from jrdb_evidence_readiness import _valid_date
 from jrdb_program_preview import TRACKS
 from owner_jvdata_horse_history_coverage import (
     _past_result_identity, MAX_HISTORY_RECORDS, JST,
+    _require_current_card_before_capture,
 )
 
 VERSION = "owner-jvdata-history-observation-preview-1"
@@ -188,6 +189,7 @@ def preview_jvdata_horse_history(current_ra, current_se, historical_se, day,
         day + card["postTimeCandidate"], "%Y%m%d%H:%M",
     ).replace(tzinfo=JST)
     capture_day = local_capture.strftime("%Y%m%d")
+    _require_current_card_before_capture(current_ra, current_se, capture_day)
 
     course_by_race, raw_by_race = {}, {}
     for raw_ra in historical_ra or ():

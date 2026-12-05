@@ -106,6 +106,25 @@ class JvDataHorseHistoryCoverageTests(unittest.TestCase):
             with self.subTest(value=row[:30]), self.assertRaises(CoverageError):
                 audit([row])
 
+    def test_capture_day_rejects_later_card_and_result_revisions(self):
+        ra, se = racecard()
+        later = old_result(1, created="20261121")
+        with self.assertRaisesRegex(CoverageError, "Historical record created after local capture"):
+            audit([later])
+        for current_ra, current_se in (
+            (replace(ra, 3, 11, "20261121"), se),
+            (ra, se[:-1] + [replace(se[-1], 3, 11, "20261121")]),
+        ):
+            with self.assertRaisesRegex(CoverageError, "Current racecard created after local capture"):
+                audit_jvdata_horse_history(
+                    current_ra, current_se, [old_result(1)], DAY,
+                    captured_at=PRESTART,
+                )
+        same_day = old_result(1, created="20261120")
+        report = audit([same_day])
+        self.assertEqual(report["runnersWithObservedHistory"], 1)
+        self.assertFalse(report["prestartDeliveryIndependentlyVerified"])
+
     def test_post_off_snapshot_is_held_even_if_prior_result_exists(self):
         row = old_result(1)
         result = audit([row], captured_at=POST_OFF)

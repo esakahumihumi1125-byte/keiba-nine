@@ -150,6 +150,18 @@ class HorseHistoryPreviewTests(unittest.TestCase):
             with self.subTest(bad=bad[:14]), self.assertRaises(CoverageError):
                 preview([bad])
 
+    def test_preview_rejects_current_card_revision_after_capture_day(self):
+        ra, se = racecard()
+        for current_ra, current_se in (
+            (replace(ra, 3, 11, "20261121"), se),
+            (ra, se[:-1] + [replace(se[-1], 3, 11, "20261121")]),
+        ):
+            with self.assertRaisesRegex(CoverageError, "Current racecard created after local capture"):
+                preview_jvdata_horse_history(
+                    current_ra, current_se, [sample(1)], DAY,
+                    captured_at=PRESTART,
+                )
+
     def test_post_off_cannot_create_retroactive_prior_run_preview(self):
         result = preview([sample(1)], captured_at=POSTOFF)
         self.assertEqual(result["status"], "post_off_capture_hold")
