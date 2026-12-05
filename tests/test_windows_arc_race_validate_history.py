@@ -29,8 +29,13 @@ class CombinedValidationTests(unittest.TestCase):
                          "strictModelBrier":0.2,"strictUniformBrier":0.22,
                          "modelBrier":0.2,"uniformBrier":0.22,
                          "observedModelBrier":0.18,"observedUniformBrier":0.22}
+        going_row = {"observedRunners":3,"fieldRunners":8,
+                     "goingModelBrier":0.2,"courseOnlyBrier":0.21,"uniformBrier":0.22}
+        going_study = {"unknownGoingRaces":1,"bySurfaceAndGoing":{
+            surface:dict.fromkeys(("良","稍重","重","不良"),going_row)
+            for surface in ("芝","ダート")}}
         result = {
-            "course":{"evaluatedRaces":1,"chronologicalStudy":{
+            "course":{"evaluatedRaces":1,"goingStudy":going_study,"chronologicalStudy":{
                 "holdoutStart":"20260701","earlier":course_period,"holdout":course_period},
                 "partialCoverage":{
                 "evaluatedRaces":4,"observedRunners":10,"fieldRunners":20,
@@ -43,6 +48,8 @@ class CombinedValidationTests(unittest.TestCase):
         self.assertIn("COURSE_PARTIAL_COVERAGE=10/20",lines)
         self.assertIn("COURSE_HOLDOUT_COVERAGE=5/8",lines)
         self.assertIn("COURSE_HOLDOUT_START=20260701",lines)
+        self.assertIn("GOING_TURF_HEAVY_COVERAGE=3/8",lines)
+        self.assertIn("GOING_PRESTART_VERIFIED=NO",lines)
         self.assertIn("RUNNER_HOLDOUT_COVERAGE=3/4",lines)
         self.assertIn("NEW_PROVIDER_REQUESTS=0",lines)
         self.assertIn("FORMAL_TEN_FACTOR_READY=NO",lines)

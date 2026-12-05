@@ -22,7 +22,7 @@ from windows_jvlink_2026_history_store import DATABASE, _record
 from windows_jvlink_weekly_read import JST, JvLocalCheckError
 
 
-def completed_races(conn, *, as_of_day):
+def completed_races(conn, *, as_of_day, include_going=False):
     """Yield retrospective labels only, never expose paid rows to a caller UI."""
     manifest = dict(conn.execute("SELECT key,value FROM manifest"))
     if (manifest.get("schema") != "arc-race-local-history-1"
@@ -85,8 +85,11 @@ def completed_races(conn, *, as_of_day):
         except (ValueError, TypeError, CoverageError):
             yield key, None, "incomplete_or_abnormal_field"
             continue
-        yield key, (max(r[3] for r in ras+ses), key[8:10],
-                    context["surface"], context["distanceMeters"], horses), None
+        result = (max(r[3] for r in ras+ses), key[8:10],
+                  context["surface"], context["distanceMeters"], horses)
+        if include_going:
+            result += (context["going"],)
+        yield key, result, None
 
 
 COURSE_HOLDOUT_START = "20260701"
@@ -111,6 +114,23 @@ def _period_summary(stats):
     }
 
 
+GOING_LABELS = ("良", "稍重", "重", "不良")
+
+
+def _going_summary(stats):
+    n = stats["observedRunners"]
+    return {
+        "racesWithKnownGoing": stats["knownRaces"],
+        "racesWithMatchedHistory": stats["matchedRaces"],
+        "fieldRunners": stats["fieldRunners"],
+        "observedRunners": n,
+        "unknownRunners": stats["fieldRunners"] - n,
+        "goingModelBrier": round(stats["goingLoss"] / n, 6) if n else None,
+        "courseOnlyBrier": round(stats["courseLoss"] / n, 6) if n else None,
+        "uniformBrier": round(stats["uniformLoss"] / n, 6) if n else None,
+    }
+
+
 def evaluate(conn, *, as_of_day):
     """Sequential top-three frequency baseline versus uniform field chance.
 
@@ -127,7 +147,12 @@ def evaluate(conn, *, as_of_day):
     partial_races = partial_runners = observed_runners = 0
     partial_loss = partial_uniform = observed_loss = observed_uniform = 0.0
     periods = {name: Counter() for name in ('earlier', 'holdout')}
-    for key, record, reason in completed_races(conn, as_of_day=as_of_day):
+    going_history = defaultdict(lambda: defaultdict(lambda: [0, 0]))
+    going_stats = {(surface, going): Counter() for surface in ("芝", "ダート")
+                   for going in GOING_LABELS}
+    going_periods = {name: Counter() for name in ("earlier", "holdout")}
+    unknown_going_races = 0
+    for key, record, reason in completed_races(conn, as_of_day=as_of_day, include_going=True):
         if reason:
             skipped[reason] += 1
             continue
@@ -136,7 +161,7 @@ def evaluate(conn, *, as_of_day):
         # Keep the same-day boundary even when multiple venues are read.
         ready = [x for x in pending if x[0] < day]
         pending = [x for x in pending if x[0] >= day]
-        for _, venue, surface, distance, horses in ready:
+        for _, venue, surface, distance, horses, old_going in ready:
             for horse, finish in horses:
                 stats = history[(horse,venue,surface,distance//200)]
                 stats[0] += 1
@@ -144,7 +169,11 @@ def evaluate(conn, *, as_of_day):
                 prior = nearby[(horse, venue, surface)][distance]
                 prior[0] += 1
                 prior[1] += int(finish <= 3)
-        available, venue, surface, distance, horses = record
+                if old_going in GOING_LABELS:
+                    condition = going_history[(horse, venue, surface, old_going)][distance]
+                    condition[0] += 1
+                    condition[1] += int(finish <= 3)
+        available, venue, surface, distance, horses, going = record
         # Match exact venue and surface, distance within inclusive 200m.
         # Missing history stays unknown; uniform probability is only a
         # comparator fallback, not evidence or an assigned factor grade.
@@ -153,6 +182,36 @@ def evaluate(conn, *, as_of_day):
             samples = [v for d, v in nearby.get((horse, venue, surface), {}).items()
                        if abs(d - distance) <= 200]
             matches.append((sum(v[0] for v in samples), sum(v[1] for v in samples)))
+        # Compare going-specific and course-only estimates on the SAME
+        # observed runners. No advantage from selecting different samples.
+        # Current going is retrospective RA7, not prestart verified going.
+        if going in GOING_LABELS:
+            groups = (going_stats[(surface, going)],
+                      going_periods['earlier' if day < COURSE_HOLDOUT_START else 'holdout'])
+            for group in groups:
+                group["knownRaces"] += 1
+                group["fieldRunners"] += len(horses)
+            matched_any = False
+            p = 3 / len(horses)
+            for (horse, finish), (course_n, course_hits) in zip(horses, matches):
+                samples = [v for d, v in going_history.get(
+                    (horse, venue, surface, going), {}).items()
+                           if abs(d - distance) <= 200]
+                n, hits = sum(v[0] for v in samples), sum(v[1] for v in samples)
+                if not n:
+                    continue
+                matched_any = True
+                y = int(finish <= 3)
+                for group in groups:
+                    group["observedRunners"] += 1
+                    group["goingLoss"] += ((hits + 3*p)/(n+3) - y)**2
+                    group["courseLoss"] += ((course_hits + 3*p)/(course_n+3) - y)**2
+                    group["uniformLoss"] += (p-y)**2
+            if matched_any:
+                for group in groups:
+                    group["matchedRaces"] += 1
+        else:
+            unknown_going_races += 1
         if any(n for n, _ in matches):
             p = 3 / len(horses)
             partial_races += 1
@@ -211,6 +270,18 @@ def evaluate(conn, *, as_of_day):
                 "ruleSelectedBeforeHoldout": False,
                 "earlier": _period_summary(periods["earlier"]),
                 "holdout": _period_summary(periods["holdout"]),
+            },
+            "goingStudy": {
+                "unknownGoingRaces": unknown_going_races,
+                "retrospectiveGoing": True,
+                "prestartGoingVerified": False,
+                "bySurfaceAndGoing": {
+                    surface: {going: _going_summary(going_stats[(surface, going)])
+                              for going in GOING_LABELS}
+                    for surface in ("芝", "ダート")
+                },
+                "earlier": _going_summary(going_periods["earlier"]),
+                "holdout": _going_summary(going_periods["holdout"]),
             },
             "retrospectiveFinalRoster":True,"prestartAvailabilityVerified":False,
             "formalTenFactorReady":False,"modelSaved":False,
