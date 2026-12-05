@@ -1609,7 +1609,7 @@ function prestart(){
  result.bodyOneEvidencePreflight=gate;
  return result;
 }
-function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedStorage=null,simulateTimers=false}={}){
+function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedStorage=null,simulateTimers=false,linkedQuery=''}={}){
  const storage=new Map(seedStorage||[]),elements=new Map(),requests=[];
  const scheduled=new Map();let nextTimerId=1;
  const fakeWindow={
@@ -2182,7 +2182,7 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  class FakeDate extends Date{
   constructor(...args){super(...(args.length?args:[now]))}
  }
- const context={document,localStorage,fetch,Intl,URL,Date:FakeDate,JSON,Set,Map,Number,
+ const context={document,localStorage,fetch,Intl,URL,location:{search:linkedQuery},Date:FakeDate,JSON,Set,Map,Number,
   String,Array,Error,Promise,Object};
  if(simulateTimers){context.setTimeout=fakeWindow.setTimeout;
   context.clearTimeout=fakeWindow.clearTimeout;}
@@ -2264,6 +2264,16 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   assert.equal(view.storage.has(STORAGE),false,
    'mismatched old provider data must not become a new signed record');
  }
+ const linked=boot({manualWeekday:false,initialClock:'2099-01-03T01:00:00Z',linkedQuery:'?date=2099-01-04'});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(linked.get('autoDay').value,'2099-01-04');
+ assert.equal(linked.requests.length,0);
+ linked.advanceClock('2099-01-04T01:00:00Z');linked.resume();
+ assert.equal(linked.get('autoDay').value,'2099-01-04');
+ assert.equal(linked.requests.length,0);
+ const sameDayLink=boot({manualWeekday:false,initialClock:'2099-01-03T01:00:00Z',linkedQuery:'?date=2099-01-03'});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(sameDayLink.requests.length,0,'a dated link is navigation only even on a race day');
  // Friday must NOT claim tomorrow's provisional forecast is ready,
  // nor perform a paid read until the owner taps the single Saturday action.
  const friday=boot({manualWeekday:false,
