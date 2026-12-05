@@ -4,6 +4,7 @@ No JV-Link requests, writes, model persistence, or prediction issuance.
 Only aggregate diagnostics are printed; historical roster is retrospective.
 """
 import os
+import math
 from pathlib import Path
 from contextlib import ExitStack, closing
 from datetime import datetime
@@ -32,7 +33,47 @@ def validate_local(base, *, as_of_day):
         }
 
 
+def _comparison(model, baseline, samples, *, lower_is_better):
+    """Describe the observed direction only, never statistical validation."""
+    if (type(samples) is not int or samples <= 0
+            or any(type(x) not in (int, float) or not math.isfinite(x)
+                   for x in (model, baseline))):
+        return "NO_COMPARABLE_DATA"
+    if model == baseline:
+        return "EQUAL_TO_BASELINE"
+    better = model < baseline if lower_is_better else model > baseline
+    return "BETTER_THAN_BASELINE" if better else "WORSE_THAN_BASELINE"
+
+
+def compact_comparisons(result):
+    """Four research signals, same-sample baselines, no grade approval."""
+    course, workout = result["course"], result["workout"]
+    for period in ("earlier", "holdout"):
+        suffix = period.upper()
+        training = workout["runnerIndexStudy"][period]
+        course_row = course["chronologicalStudy"][period]
+        going = course["goingStudy"][period]
+        corner = course["fourthCornerStudy"][period]
+        yield "TRAINING_"+suffix+"_DIRECTION="+_comparison(
+            training["directionalAgreementPercent"], 50,
+            training["comparablePairs"]-training["tied"], lower_is_better=False)
+        yield "COURSE_"+suffix+"_DIRECTION="+_comparison(
+            course_row["observedModelBrier"], course_row["observedUniformBrier"],
+            course_row["observedRunners"], lower_is_better=True)
+        yield "GOING_"+suffix+"_DIRECTION="+_comparison(
+            going["goingModelBrier"], going["courseOnlyBrier"],
+            going["observedRunners"], lower_is_better=True)
+        yield "CORNER_"+suffix+"_DIRECTION="+_comparison(
+            corner["modelMeanSquaredError"], corner["midfieldMeanSquaredError"],
+            corner["evaluatedRunners"], lower_is_better=True)
+        yield "GOING_"+suffix+"_COVERAGE="+str(going["observedRunners"])+"/"+str(going["fieldRunners"])
+        yield "TRAINING_"+suffix+"_NON_TIED_PAIRS="+str(training["comparablePairs"]-training["tied"])
+    yield "COMPARISONS_DESCRIPTIVE_ONLY=YES"
+    yield "FORMAL_GRADE_APPROVAL=NO"
+
+
 def summary_lines(result):
+    yield from compact_comparisons(result)
     course, workout = result["course"], result["workout"]
     partial = course["partialCoverage"]
     yield "COURSE_STRICT_RACES="+str(course["evaluatedRaces"])

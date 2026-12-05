@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from windows_arc_race_validate_history import validate_local, summary_lines
+from windows_arc_race_validate_history import validate_local, summary_lines, _comparison
 
 
 class CombinedValidationTests(unittest.TestCase):
@@ -21,6 +21,16 @@ class CombinedValidationTests(unittest.TestCase):
         for conn in connections:
             conn.close.assert_called_once()
 
+    def test_baseline_direction_never_treats_missing_as_success(self):
+        for model, baseline, samples in ((None, .2, 10), (.1, .2, 0),
+                                          (float("nan"), .2, 10)):
+            self.assertEqual(_comparison(model, baseline, samples, lower_is_better=True),
+                             "NO_COMPARABLE_DATA")
+        self.assertEqual(_comparison(.3, .2, 10, lower_is_better=True),
+                         "WORSE_THAN_BASELINE")
+        self.assertEqual(_comparison(60, 50, 10, lower_is_better=False),
+                         "BETTER_THAN_BASELINE")
+
     def test_summary_contains_only_aggregate_fields(self):
         period = {"comparablePairs":2,"totalPairs":6,"directionalAgreementPercent":50.0,
                   "tied":0,"indexedRunners":3,"totalRunners":4,"private":"SECRET"}
@@ -31,7 +41,7 @@ class CombinedValidationTests(unittest.TestCase):
                          "observedModelBrier":0.18,"observedUniformBrier":0.22}
         going_row = {"observedRunners":3,"fieldRunners":8,
                      "goingModelBrier":0.2,"courseOnlyBrier":0.21,"uniformBrier":0.22}
-        going_study = {"unknownGoingRaces":1,"bySurfaceAndGoing":{
+        going_study = {"unknownGoingRaces":1,"earlier":going_row,"holdout":going_row,"bySurfaceAndGoing":{
             surface:dict.fromkeys(("良","稍重","重","不良"),going_row)
             for surface in ("芝","ダート")}}
         corner_row = {"evaluatedRunners":3,"fieldRunners":8,"actualPositionKnown":6,
@@ -50,6 +60,12 @@ class CombinedValidationTests(unittest.TestCase):
                        "runnerIndexStudy":dict.fromkeys(("earlier","holdout"),period)},
         }
         lines = list(summary_lines(result))
+        self.assertIn("TRAINING_HOLDOUT_DIRECTION=EQUAL_TO_BASELINE",lines)
+        self.assertIn("COURSE_HOLDOUT_DIRECTION=BETTER_THAN_BASELINE",lines)
+        self.assertIn("GOING_HOLDOUT_DIRECTION=BETTER_THAN_BASELINE",lines)
+        self.assertIn("CORNER_HOLDOUT_DIRECTION=BETTER_THAN_BASELINE",lines)
+        self.assertIn("GOING_HOLDOUT_COVERAGE=3/8",lines)
+        self.assertIn("FORMAL_GRADE_APPROVAL=NO",lines)
         self.assertIn("COURSE_PARTIAL_COVERAGE=10/20",lines)
         self.assertIn("COURSE_HOLDOUT_COVERAGE=5/8",lines)
         self.assertIn("COURSE_HOLDOUT_START=20260701",lines)
