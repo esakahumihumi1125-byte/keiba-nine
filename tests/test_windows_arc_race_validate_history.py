@@ -24,8 +24,15 @@ class CombinedValidationTests(unittest.TestCase):
     def test_summary_contains_only_aggregate_fields(self):
         period = {"comparablePairs":2,"totalPairs":6,"directionalAgreementPercent":50.0,
                   "tied":0,"indexedRunners":3,"totalRunners":4,"private":"SECRET"}
+        course_period = {"strictRaces":1,"partialRaces":2,
+                         "observedRunners":5,"fieldRunners":8,
+                         "strictModelBrier":0.2,"strictUniformBrier":0.22,
+                         "modelBrier":0.2,"uniformBrier":0.22,
+                         "observedModelBrier":0.18,"observedUniformBrier":0.22}
         result = {
-            "course":{"evaluatedRaces":1,"partialCoverage":{
+            "course":{"evaluatedRaces":1,"chronologicalStudy":{
+                "holdoutStart":"20260701","earlier":course_period,"holdout":course_period},
+                "partialCoverage":{
                 "evaluatedRaces":4,"observedRunners":10,"fieldRunners":20,
                 "modelBrier":0.2,"uniformBrier":0.22,
                 "observedModelBrier":0.18,"observedUniformBrier":0.22}},
@@ -34,6 +41,8 @@ class CombinedValidationTests(unittest.TestCase):
         }
         lines = list(summary_lines(result))
         self.assertIn("COURSE_PARTIAL_COVERAGE=10/20",lines)
+        self.assertIn("COURSE_HOLDOUT_COVERAGE=5/8",lines)
+        self.assertIn("COURSE_HOLDOUT_START=20260701",lines)
         self.assertIn("RUNNER_HOLDOUT_COVERAGE=3/4",lines)
         self.assertIn("NEW_PROVIDER_REQUESTS=0",lines)
         self.assertIn("FORMAL_TEN_FACTOR_READY=NO",lines)

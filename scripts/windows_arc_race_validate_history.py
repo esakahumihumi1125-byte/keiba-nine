@@ -40,6 +40,17 @@ def summary_lines(result):
     yield "COURSE_PARTIAL_COVERAGE="+str(partial["observedRunners"])+"/"+str(partial["fieldRunners"])
     for field in ("modelBrier", "uniformBrier", "observedModelBrier", "observedUniformBrier"):
         yield "COURSE_"+field.upper()+"="+str(partial[field])
+    chronological = course["chronologicalStudy"]
+    yield "COURSE_HOLDOUT_START="+chronological["holdoutStart"]
+    for period in ("earlier", "holdout"):
+        row = chronological[period]
+        prefix = "COURSE_"+period.upper()
+        yield prefix+"_STRICT_RACES="+str(row["strictRaces"])
+        yield prefix+"_PARTIAL_RACES="+str(row["partialRaces"])
+        yield prefix+"_COVERAGE="+str(row["observedRunners"])+"/"+str(row["fieldRunners"])
+        for field in ("strictModelBrier", "strictUniformBrier", "modelBrier",
+                      "uniformBrier", "observedModelBrier", "observedUniformBrier"):
+            yield prefix+"_"+field.upper()+"="+str(row[field])
     for spec, stats in sorted(workout["bySpec"].items()):
         for name, row in sorted(stats["metrics"].items()):
             yield spec+"_"+name+"_PAIRS="+str(row["comparablePairs"])

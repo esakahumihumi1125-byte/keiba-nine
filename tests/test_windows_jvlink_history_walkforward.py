@@ -78,6 +78,28 @@ class WalkforwardTests(unittest.TestCase):
         self.assertLess(partial["modelBrier"], partial["uniformBrier"])
         self.assertLess(partial["observedModelBrier"], partial["observedUniformBrier"])
 
+    def test_period_breakdown_reuses_only_past_available_evidence(self):
+        rows = (result("20260607", "20260608")
+                + result("20260621", "20260622")
+                + result("20260701", "20260702")
+                + result("20260705", "20260706"))
+        r = self.run_rows(rows)
+        study = r["chronologicalStudy"]
+        self.assertEqual(study["holdoutStart"], "20260701")
+        self.assertFalse(study["ruleSelectedBeforeHoldout"])
+        self.assertEqual(study["earlier"]["strictRaces"], 1)
+        self.assertEqual(study["holdout"]["strictRaces"], 2)
+        for period in ("earlier", "holdout"):
+            x = study[period]
+            self.assertEqual(x["observedRunners"], x["fieldRunners"])
+            self.assertEqual(x["unknownRunners"], 0)
+            self.assertLess(x["modelBrier"], x["uniformBrier"])
+        self.assertEqual(sum(study[p]["strictRaces"] for p in ("earlier", "holdout")),
+                         r["evaluatedRaces"])
+        empty = self.run_rows(result("20260607", "20260608"))["chronologicalStudy"]
+        self.assertIsNone(empty["holdout"]["modelBrier"])
+        self.assertEqual(empty["holdout"]["observedRunners"], 0)
+
     def test_late_revisions_and_abnormal_groups_never_train(self):
         first = result("20260104","20260105")
         conflict = replace(first[-1],334,336,"01")
