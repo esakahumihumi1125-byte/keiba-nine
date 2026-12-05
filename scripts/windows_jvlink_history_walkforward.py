@@ -22,7 +22,7 @@ from windows_jvlink_2026_history_store import DATABASE, _record
 from windows_jvlink_weekly_read import JST, JvLocalCheckError
 
 
-def completed_races(conn, *, as_of_day, include_going=False):
+def completed_races(conn, *, as_of_day, include_going=False, include_positions=False):
     """Yield retrospective labels only, never expose paid rows to a caller UI."""
     manifest = dict(conn.execute("SELECT key,value FROM manifest"))
     if (manifest.get("schema") != "arc-race-local-history-1"
@@ -66,7 +66,7 @@ def completed_races(conn, *, as_of_day, include_going=False):
                     or context["distanceMeters"] is None
                     or n != len(ses) or context["historicalFinishersCount"] != n):
                 raise CoverageError("Incomplete normal field")
-            horses, numbers, places = [], set(), set()
+            horses, numbers, places, positions = [], set(), set(), {}
             for row in ses:
                 raw = row[4]
                 horse, _ = _past_result_identity(raw, limit)
@@ -80,6 +80,9 @@ def completed_races(conn, *, as_of_day, include_going=False):
                 numbers.add(number)
                 places.add(finish)
                 horses.append((horse, finish))
+                corner = run["cornerPositions"][-1]
+                if type(corner) is int and 1 <= corner <= n:
+                    positions[horse] = (corner - 1) / (n - 1)
             if places != set(range(1,n+1)):
                 raise CoverageError("Missing finishing positions")
         except (ValueError, TypeError, CoverageError):
@@ -89,6 +92,8 @@ def completed_races(conn, *, as_of_day, include_going=False):
                   context["surface"], context["distanceMeters"], horses)
         if include_going:
             result += (context["going"],)
+        if include_positions:
+            result += (positions,)
         yield key, result, None
 
 
@@ -131,6 +136,17 @@ def _going_summary(stats):
     }
 
 
+def _position_summary(stats):
+    n = stats["evaluatedRunners"]
+    return {
+        "fieldRunners": stats["fieldRunners"],
+        "actualPositionKnown": stats["actualPositionKnown"],
+        "evaluatedRunners": n,
+        "modelMeanSquaredError": round(stats["modelLoss"] / n, 6) if n else None,
+        "midfieldMeanSquaredError": round(stats["baselineLoss"] / n, 6) if n else None,
+    }
+
+
 def evaluate(conn, *, as_of_day):
     """Sequential top-three frequency baseline versus uniform field chance.
 
@@ -152,7 +168,11 @@ def evaluate(conn, *, as_of_day):
                    for going in GOING_LABELS}
     going_periods = {name: Counter() for name in ("earlier", "holdout")}
     unknown_going_races = 0
-    for key, record, reason in completed_races(conn, as_of_day=as_of_day, include_going=True):
+    position_history = defaultdict(lambda: [0, 0.0])
+    position_stats = {surface: Counter() for surface in ("芝", "ダート")}
+    position_periods = {name: Counter() for name in ("earlier", "holdout")}
+    for key, record, reason in completed_races(
+            conn, as_of_day=as_of_day, include_going=True, include_positions=True):
         if reason:
             skipped[reason] += 1
             continue
@@ -161,7 +181,7 @@ def evaluate(conn, *, as_of_day):
         # Keep the same-day boundary even when multiple venues are read.
         ready = [x for x in pending if x[0] < day]
         pending = [x for x in pending if x[0] >= day]
-        for _, venue, surface, distance, horses, old_going in ready:
+        for _, venue, surface, distance, horses, old_going, old_positions in ready:
             for horse, finish in horses:
                 stats = history[(horse,venue,surface,distance//200)]
                 stats[0] += 1
@@ -173,7 +193,29 @@ def evaluate(conn, *, as_of_day):
                     condition = going_history[(horse, venue, surface, old_going)][distance]
                     condition[0] += 1
                     condition[1] += int(finish <= 3)
-        available, venue, surface, distance, horses, going = record
+            for horse, position in old_positions.items():
+                history_position = position_history[(horse, surface)]
+                history_position[0] += 1
+                history_position[1] += position
+        available, venue, surface, distance, horses, going, positions = record
+        # Research target is normalized next-race fourth-corner position,
+        # NOT finishing place, actual pace or a formal factor assessment.
+        # Require two prior known positions on the same surface, admitted
+        # strictly before this date. Compare on identical observed runners.
+        position_groups = (position_stats[surface],
+                           position_periods['earlier' if day < COURSE_HOLDOUT_START else 'holdout'])
+        for group in position_groups:
+            group["fieldRunners"] += len(horses)
+            group["actualPositionKnown"] += len(positions)
+        for horse, actual in positions.items():
+            count_and_sum = position_history.get((horse, surface))
+            if not count_and_sum or count_and_sum[0] < 2:
+                continue
+            predicted = count_and_sum[1] / count_and_sum[0]
+            for group in position_groups:
+                group["evaluatedRunners"] += 1
+                group["modelLoss"] += (predicted - actual)**2
+                group["baselineLoss"] += (.5 - actual)**2
         # Match exact venue and surface, distance within inclusive 200m.
         # Missing history stays unknown; uniform probability is only a
         # comparator fallback, not evidence or an assigned factor grade.
@@ -282,6 +324,16 @@ def evaluate(conn, *, as_of_day):
                 },
                 "earlier": _going_summary(going_periods["earlier"]),
                 "holdout": _going_summary(going_periods["holdout"]),
+            },
+            "fourthCornerStudy": {
+                "minimumPriorPositions": 2,
+                "normalizedPositionRange": "0..1",
+                "prestartAvailabilityVerified": False,
+                "actualPacePredicted": False,
+                "bySurface": {surface: _position_summary(stats)
+                              for surface, stats in position_stats.items()},
+                "earlier": _position_summary(position_periods["earlier"]),
+                "holdout": _position_summary(position_periods["holdout"]),
             },
             "retrospectiveFinalRoster":True,"prestartAvailabilityVerified":False,
             "formalTenFactorReady":False,"modelSaved":False,

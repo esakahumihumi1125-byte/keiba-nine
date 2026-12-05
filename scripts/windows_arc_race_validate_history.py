@@ -62,6 +62,16 @@ def summary_lines(result):
             yield prefix+"_COVERAGE="+str(row["observedRunners"])+"/"+str(row["fieldRunners"])
             for field in ("goingModelBrier", "courseOnlyBrier", "uniformBrier"):
                 yield prefix+"_"+field.upper()+"="+str(row[field])
+    corner = course["fourthCornerStudy"]
+    yield "CORNER_MIN_PRIOR_POSITIONS="+str(corner["minimumPriorPositions"])
+    for label, row in (("TURF", corner["bySurface"]["芝"]),
+                       ("DIRT", corner["bySurface"]["ダート"]),
+                       ("EARLIER", corner["earlier"]), ("HOLDOUT", corner["holdout"])):
+        prefix = "CORNER_"+label
+        yield prefix+"_COVERAGE="+str(row["evaluatedRunners"])+"/"+str(row["fieldRunners"])
+        yield prefix+"_ACTUAL_KNOWN="+str(row["actualPositionKnown"])
+        yield prefix+"_MODEL_MSE="+str(row["modelMeanSquaredError"])
+        yield prefix+"_MIDFIELD_MSE="+str(row["midfieldMeanSquaredError"])
     for spec, stats in sorted(workout["bySpec"].items()):
         for name, row in sorted(stats["metrics"].items()):
             yield spec+"_"+name+"_PAIRS="+str(row["comparablePairs"])
