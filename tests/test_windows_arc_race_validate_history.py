@@ -1,4 +1,5 @@
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -10,16 +11,47 @@ from windows_arc_race_validate_history import validate_local, summary_lines, _co
 class CombinedValidationTests(unittest.TestCase):
     def test_both_evaluators_share_readonly_race_connection(self):
         connections = [MagicMock() for _ in range(3)]
-        with patch("windows_arc_race_validate_history._open", side_effect=connections) as op, \
-             patch("windows_arc_race_validate_history.course_evaluate", return_value={"course":1}) as c, \
-             patch("windows_arc_race_validate_history.workout_evaluate", return_value={"workout":2}) as w:
-            result = validate_local(Path.cwd(), as_of_day="20261128")
-        self.assertEqual(result, {"course":{"course":1},"workout":{"workout":2}})
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            folder = base / "ARC-RACE-private" / "licensed-history"
+            folder.mkdir(parents=True)
+            for spec in ("slop", "wood"):
+                (folder / ("jvdata-2026-"+spec+".sqlite3")).touch()
+            with patch("windows_arc_race_validate_history._open", side_effect=connections) as op, \
+                 patch("windows_arc_race_validate_history.course_evaluate", return_value={"course":1}) as c, \
+                 patch("windows_arc_race_validate_history.workout_evaluate", return_value={"workout":2}) as w:
+                result = validate_local(base, as_of_day="20261128")
+        self.assertEqual(result, {"course":{"course":1},"workout":{"workout":2},
+            "workoutArchiveScope":{"available":["SLOP","WOOD"],"missing":[],"status":"complete_scope"}})
         self.assertEqual(op.call_count,3)
         c.assert_called_once_with(connections[0],as_of_day="20261128")
         w.assert_called_once_with(connections[0],{"SLOP":connections[1],"WOOD":connections[2]},as_of_day="20261128")
         for conn in connections:
             conn.close.assert_called_once()
+
+    def test_missing_workouts_do_not_block_course_research(self):
+        for present in ((), ("SLOP",), ("WOOD",)):
+            with self.subTest(present=present), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                folder = base / "ARC-RACE-private" / "licensed-history"
+                folder.mkdir(parents=True)
+                for spec in present:
+                    (folder / ("jvdata-2026-"+spec.lower()+".sqlite3")).touch()
+                connections = [MagicMock() for _ in range(1+len(present))]
+                with patch("windows_arc_race_validate_history._open", side_effect=connections), \
+                     patch("windows_arc_race_validate_history.course_evaluate", return_value={"course":1}) as c, \
+                     patch("windows_arc_race_validate_history.workout_evaluate", return_value={"workout":2}) as w:
+                    report = validate_local(base, as_of_day="20261128")
+                self.assertEqual(report["course"], {"course":1})
+                self.assertEqual(report["workoutArchiveScope"]["available"], list(present))
+                self.assertEqual(report["workoutArchiveScope"]["status"],
+                                 "partial_scope" if present else "not_available")
+                c.assert_called_once()
+                if present:
+                    w.assert_called_once()
+                else:
+                    w.assert_not_called()
+                    self.assertIsNone(report["workout"])
 
     def test_baseline_direction_never_treats_missing_as_success(self):
         for model, baseline, samples in ((None, .2, 10), (.1, .2, 0),
@@ -50,6 +82,7 @@ class CombinedValidationTests(unittest.TestCase):
                   "bySurface":dict.fromkeys(("芝","ダート"),corner_row),
                   "earlier":corner_row,"holdout":corner_row}
         result = {
+            "workoutArchiveScope":{"available":["SLOP","WOOD"],"missing":[],"status":"complete_scope"},
             "course":{"evaluatedRaces":1,"fourthCornerStudy":corner,"goingStudy":going_study,"chronologicalStudy":{
                 "holdoutStart":"20260701","earlier":course_period,"holdout":course_period},
                 "partialCoverage":{
@@ -77,6 +110,14 @@ class CombinedValidationTests(unittest.TestCase):
         self.assertIn("NEW_PROVIDER_REQUESTS=0",lines)
         self.assertIn("FORMAL_TEN_FACTOR_READY=NO",lines)
         self.assertNotIn("SECRET",repr(lines))
+        result["workoutArchiveScope"] = {"available":[],"missing":["SLOP","WOOD"],
+                                         "status":"not_available"}
+        result["workout"] = None
+        lines = list(summary_lines(result))
+        self.assertIn("TRAINING_STUDY=NOT_AVAILABLE",lines)
+        self.assertIn("TRAINING_HOLDOUT_DIRECTION=NO_COMPARABLE_DATA",lines)
+        self.assertIn("COURSE_HOLDOUT_DIRECTION=BETTER_THAN_BASELINE",lines)
+        self.assertIn("FORMAL_TEN_FACTOR_READY=NO",lines)
 
 
 if __name__ == "__main__":
