@@ -156,7 +156,7 @@ from manual_purchase_book import HTML as PURCHASE_HTML, JS as PURCHASE_JS, CSS a
 from owner_backup import HTML as BACKUP_HTML, JS as BACKUP_JS, CSS as BACKUP_CSS
 from owner_factor_scorecard import HTML as SCORE_HTML, JS as SCORE_JS, CSS as SCORE_CSS
 from owner_race_workbench import HTML as WORKBENCH_HTML, JS as WORKBENCH_JS, CSS as WORKBENCH_CSS
-from owner_preday_forecast_ui import HTML as FORECAST_HTML, JS as FORECAST_JS, CSS as FORECAST_CSS
+from owner_preday_forecast_ui import HTML as FORECAST_HTML, JS as FORECAST_JS, CSS as FORECAST_CSS, with_chat_reference
 from owner_decision_receipt import (issue_decision_captures, verify_decision_captures,
                                     DecisionReceiptError)
 from owner_decision_audit_ui import HTML as DECISION_HTML, JS as DECISION_JS, CSS as DECISION_CSS
@@ -1552,6 +1552,8 @@ def create_app(settings=None):
                 '/owner-preday-forecast.js': (FORECAST_JS, 'text/javascript; charset=utf-8'),
                 '/owner-preday-forecast.css': (FORECAST_CSS, 'text/css; charset=utf-8'),
             }[path]
+            if path == '/owner-preday-forecast':
+                page = with_chat_reference(page, settings.get("KEIBA_OWNER_CHAT_REFERENCE_JSON"))
             return response('200 OK', page, mime)
         if method == 'GET' and path in ('/owner-races', '/owner-race-workbench.js', '/owner-race-workbench.css'):
             code, mime = {
