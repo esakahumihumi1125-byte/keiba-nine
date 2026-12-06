@@ -48,6 +48,17 @@ class OfflineEvidenceTests(unittest.TestCase):
         self.assertEqual(result["total"]["runnerCount"], 8)
         self.assertEqual(result["total"]["byFactor"]["training"]["unverified"], 8)
         self.assertEqual(result["total"]["byFactor"]["recent"]["observedNotScored"], 4)
+        priority = result["total"]["materialCollectionPriority"]
+        self.assertEqual(priority[0]["factor"], "training")
+        self.assertEqual(priority[0]["missingMaterialRunners"], 8)
+        self.assertEqual(priority[0]["weightedMaterialGap"], 240)
+        self.assertEqual(priority[0]["affectedSavedRaces"], 2)
+        course = next(r for r in priority if r["factor"] == "course_distance")
+        self.assertEqual(course["pastContextOnlyRunners"], 4)
+        self.assertEqual(course["missingMaterialRunners"], 4)
+        self.assertTrue(result["collectionPriorityIsNotAbilityScore"])
+        self.assertTrue(all(v["materialCollectionPriority"][0]["missingMaterialRunners"] == 4
+                            for v in result["venues"]))
         self.assertEqual(len(result["venues"]), 2)
         self.assertFalse(result["officialScheduleCoverageVerified"])
         self.assertFalse(result["tenFactorScoresReady"])
@@ -55,6 +66,8 @@ class OfflineEvidenceTests(unittest.TestCase):
         html = render_saved_day_html(result)
         self.assertIn("中山", html)
         self.assertIn("保存済み合計 2R・8頭", html)
+        self.assertIn("優先して補完する資料", html)
+        self.assertIn("能力点ではなく", html)
         self.assertNotIn("<script", html)
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / ("jvdata-all-flat-races-"+report["date"]+".json")
