@@ -497,6 +497,33 @@ def render_evidence_html(result):
 DAY_VERSION = "arc-race-offline-day-factor-evidence-1"
 
 
+def _material_priorities(rows):
+    """Prioritize gathering missing materials, not horse quality or grades.
+
+    Existing policy weights are used only to prioritize collection work.
+    Historical context is a separate incomplete condition. An observation
+    with no formal grade still requires independent evidence validation.
+    """
+    priorities = []
+    for key, weight in OWNER_FORMAL_FACTORS.items():
+        missing = sum(r["factorObservationCoverage"][key]["unverified"] for r in rows)
+        past_only = sum(r["factorObservationCoverage"][key]["pastContextOnly"] for r in rows)
+        observed = sum(r["factorObservationCoverage"][key]["observedNotScored"] for r in rows)
+        affected = sum(bool(r["factorObservationCoverage"][key]["unverified"]
+                            or r["factorObservationCoverage"][key]["pastContextOnly"]) for r in rows)
+        if not missing and not past_only:
+            continue
+        priorities.append({
+            "factor": key, "weight": weight, "missingMaterialRunners": missing,
+            "pastContextOnlyRunners": past_only, "observedNotScoredRunners": observed,
+            "affectedSavedRaces": affected,
+            "weightedMaterialGap": weight * (missing + past_only),
+        })
+    priorities.sort(key=lambda r: (-r["weightedMaterialGap"],
+                                    -r["affectedSavedRaces"], -r["weight"], r["factor"]))
+    return priorities
+
+
 def summarize_saved_day(report):
     """Aggregate saved race material only; absent races have no denominator."""
     if (not isinstance(report, dict)
@@ -528,6 +555,7 @@ def summarize_saved_day(report):
         return {
             "savedRaceCount": len(rows),
             "runnerCount": sum(r["runnerCount"] for r in rows),
+            "materialCollectionPriority": _material_priorities(rows),
             "byFactor": {
                 key: {"weight": weight, **{
                     status: sum(r["factorObservationCoverage"][key][status] for r in rows)
@@ -542,7 +570,8 @@ def summarize_saved_day(report):
         "venues": [{"track": track, **aggregate([r for r in races if r["track"] == track]),
                     "savedRaceNumbers": [r["race"] for r in races if r["track"] == track]}
                    for track in sorted({r["track"] for r in races})],
-        "races": races, "officialScheduleCoverageVerified": False,
+        "races": races, "collectionPriorityIsNotAbilityScore": True,
+        "officialScheduleCoverageVerified": False,
         "officialStartersVerified": False, "formalForecastReady": False,
         "tenFactorScoresReady": False, "trifectaReady": False,
         "ownerPrivateOnly": True, "researchOnly": True, "networkCalls": 0,
@@ -578,12 +607,28 @@ def render_saved_day_html(result):
             parts.append("<tr><td>"+e(FACTORS_JP[key])+"</td><td>"+e(row["observedNotScored"])
                          +"</td><td>"+e(row["pastContextOnly"])+"</td><td>"+e(row["unverified"])+"</td></tr>")
         return "".join(parts)+"</table>"
+    def priority_table(summary):
+        rows = summary.get("materialCollectionPriority", [])
+        if not rows:
+            return "<p>追加資料の不足は観測されませんでした。正式採点は未確認です。</p>"
+        parts = ["<p>資料補完の優先順（配点×未確認・過去条件のみの頭数）。"
+                 "能力点ではなく、正式採点への承認でもありません。</p>",
+                 "<table><tr><th>項目</th><th>未確認</th><th>過去条件</th><th>対象R</th></tr>"]
+        for row in rows:
+            parts.append("<tr><td>"+e(FACTORS_JP[row["factor"]])+"</td><td>"
+                         +e(row["missingMaterialRunners"])+"</td><td>"
+                         +e(row["pastContextOnlyRunners"])+"</td><td>"
+                         +e(row["affectedSavedRaces"])+"</td></tr>")
+        return "".join(parts)+"</table>"
     total = result["total"]
     lines.append("<section><h2>保存済み合計 "+e(total["savedRaceCount"])+"R・"
                  +e(total["runnerCount"])+"頭</h2>"+table(total["byFactor"])+"</section>")
+    lines.append("<section><h2>優先して補完する資料</h2>"+priority_table(total)+"</section>")
     for venue in result["venues"]:
         lines.append("<section><h2>"+e(venue["track"])+"｜"+e(venue["savedRaceCount"])
-                     +"R・"+e(venue["runnerCount"])+"頭</h2>"+table(venue["byFactor"]))
+                     +"R・"+e(venue["runnerCount"])+"頭</h2>"+table(venue["byFactor"])
+                     +"<details><summary>この開催場の資料補完優先順</summary>"
+                     +priority_table(venue)+"</details>")
         for race in result["races"]:
             if race["track"] != venue["track"]:
                 continue
