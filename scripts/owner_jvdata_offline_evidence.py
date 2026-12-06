@@ -215,6 +215,51 @@ def summarize_runner(horse, *, target_day=None, target_course=None):
     }
 
 
+def _workout_observation_counts(coverage, numbers):
+    """Read only bounded observation counts; never trust a saved index as a grade."""
+    if coverage is None:
+        return {}
+    if (not isinstance(coverage, dict)
+            or coverage.get("formalTrainingGradeReady") is not False
+            or coverage.get("coverageVerified") is not False
+            or coverage.get("prestartAvailabilityVerified") is not False
+            or coverage.get("researchOnly") is not True
+            or type(coverage.get("newProviderRequests")) is not int
+            or coverage["newProviderRequests"] != 0
+            or not isinstance(coverage.get("byNumber"), list)
+            or len(coverage["byNumber"]) != len(numbers)
+            or not isinstance(coverage.get("heldWorkoutKeysBySpec"), dict)):
+        raise CoverageError("Invalid saved workout observation contract")
+    scope = set(coverage["heldWorkoutKeysBySpec"])
+    if (not scope or not scope <= {"SLOP", "WOOD"}
+            or any(not _int_in(x, 0, 1000000)
+                   for x in coverage["heldWorkoutKeysBySpec"].values())):
+        raise CoverageError("Invalid saved workout scope")
+    result = {}
+    for row in coverage["byNumber"]:
+        if (not isinstance(row, dict) or type(row.get("number")) is not int
+                or row["number"] not in numbers or row["number"] in result
+                or not isinstance(row.get("bySpec"), dict)
+                or set(row["bySpec"]) != scope):
+            raise CoverageError("Saved workout roster mismatch")
+        counts = {}
+        for spec, item in row["bySpec"].items():
+            if (not isinstance(item, dict)
+                    or not _int_in(item.get("observedWorkouts"), 0, 10000)):
+                raise CoverageError("Invalid saved workout count")
+            n = item["observedWorkouts"]
+            keys = ("last1FCount", "accelerationCount", "fourFCount")
+            if (any(not _int_in(item.get(k), 0, n) for k in keys)
+                    or (not _int_in(item.get("sixFCount"), 0, n) if spec == "WOOD"
+                        else item.get("sixFCount") is not None)):
+                raise CoverageError("Saved workout measurements disagree")
+            counts[spec] = {k: item[k] for k in ("observedWorkouts", *keys, "sixFCount")}
+        result[row["number"]] = counts
+    if set(result) != set(numbers):
+        raise CoverageError("Saved workout roster incomplete")
+    return result
+
+
 def summarize_one_race(report):
     """Strict version/flags + data minimization for local evidence readiness.
 
@@ -259,6 +304,29 @@ def summarize_one_race(report):
     numbers = [horse["number"] for horse in horses]
     if sorted(numbers) != list(range(1, len(numbers) + 1)):
         raise CoverageError("Private runner numbering incomplete")
+    # Old saved JSON has no workoutCoverage. Preserve unknown rather
+    # than claiming that no training occurred. Do not use compositeResearch.
+    workouts = _workout_observation_counts(race.get("workoutCoverage"), numbers)
+    if workouts and race.get("status") == "post_off_capture_hold":
+        raise CoverageError("Post-off workout evidence is not eligible")
+    for horse in horses:
+        counts = workouts.get(horse["number"])
+        horse["workoutObservationsBySpec"] = counts
+        if counts and any(any(item[k] for k in
+                              ("last1FCount", "accelerationCount", "fourFCount", "sixFCount"))
+                          for item in counts.values()):
+            horse["factorEvidence"]["training"]["status"] = "observed_not_scored"
+            horse["factorsWithObservations"].insert(0, "training")
+    # Inventory all ten factors; past-context observations are distinct
+    # from raw observations and neither represents a verified grade.
+    factor_coverage = {}
+    for key, weight in OWNER_FORMAL_FACTORS.items():
+        states = [h["factorEvidence"][key]["status"] for h in horses]
+        factor_coverage[key] = {
+            "weight": weight, "observedNotScored": states.count("observed_not_scored"),
+            "pastContextOnly": states.count("past_context_only"),
+            "unverified": states.count("unverified"), "verifiedGradeCount": 0,
+        }
     observed = sum(bool(x["historicalRowsObserved"]) for x in horses)
     if not _int_in(race.get("observedHorseHistory"), 0, MAX_RUNNERS):
         raise CoverageError("Invalid private history coverage counter")
@@ -273,6 +341,9 @@ def summarize_one_race(report):
         "track": race["track"], "race": race["race"],
         "runnerCount": len(horses),
         "runnersWithObservedHistory": observed,
+        "workoutObservationScope": sorted(next(iter(workouts.values()))) if workouts else [],
+        "runnersWithTrainingObservation": factor_coverage["training"]["observedNotScored"],
+        "factorObservationCoverage": factor_coverage,
         "runnersWithRecentFinishObservation": sum(
             "recent" in x["factorsWithObservations"] for x in horses),
         "runnersWithPaceObservation": sum(
@@ -357,6 +428,19 @@ def render_evidence_html(result):
         "<p class='muted'>馬番順。優劣順でも人気順でもありません。"
         "過去走の記録が見つからなくても新馬とは断定しません。</p>",
     ]
+    coverage = result.get("factorObservationCoverage")
+    if isinstance(coverage, dict):
+        lines.append("<section><h2>10項目の資料カバー率（未採点）</h2>"
+                     "<table><tr><th>項目</th><th>資料あり</th><th>過去条件のみ</th><th>未確認</th></tr>")
+        for key in OWNER_FORMAL_FACTORS:
+            row = coverage[key]
+            lines.append("<tr><td>"+e(FACTORS_JP[key])+"</td><td>"
+                         +e(row["observedNotScored"])+"</td><td>"
+                         +e(row["pastContextOnly"])+"</td><td>"
+                         +e(row["unverified"])+"</td></tr>")
+        lines.append("</table><p>正式採点済み0頭。調教資料の範囲："
+                     +e("・".join(result.get("workoutObservationScope", [])) or "未確認")
+                     +"</p></section>")
     for horse in result["byNumber"]:
         recent = horse["factorEvidence"]["recent"]["status"]
         pace = horse["factorEvidence"]["pace"]["status"]
@@ -404,7 +488,7 @@ def render_evidence_html(result):
         lines.append("</table></details></section>")
     lines.append(
         "<p class='muted'>調教・今回のコース適性・今回の馬場適性・血統・枠斤量・騎手厩舎・"
-        "ローテ・馬体重は別資料が必要。"
+        "ローテ・馬体重は未確認分の補完と採点根拠の検証が必要。"
         "過去走の観測件数は強さや勝率を表しません。</p></html>"
     )
     return "".join(lines)

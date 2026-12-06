@@ -82,6 +82,52 @@ class OfflineEvidenceTests(unittest.TestCase):
                           "source_raw", "SECRET_TOKEN", "privateApi"):
             self.assertNotIn(forbidden, repr(result))
 
+    def test_saved_workout_observations_update_coverage_not_scores(self):
+        report = self.report()
+        race = report["races"][0]
+        original = summarize_one_race(report)
+        self.assertEqual(original["workoutObservationScope"], [])
+        self.assertEqual(original["factorObservationCoverage"]["training"]["unverified"], 4)
+        workout = {
+            "formalTrainingGradeReady": False, "coverageVerified": False,
+            "prestartAvailabilityVerified": False, "researchOnly": True,
+            "newProviderRequests": 0, "heldWorkoutKeysBySpec": {"SLOP": 0},
+            "byNumber": [
+                {"number": n, "bySpec": {"SLOP": {
+                    "observedWorkouts": int(n <= 2), "last1FCount": int(n == 1),
+                    "accelerationCount": 0, "fourFCount": 0, "sixFCount": None}},
+                 "compositeResearch": {"index": 100}, "private": "SECRET"}
+                for n in range(1, 5)
+            ],
+        }
+        race["workoutCoverage"] = workout
+        before = copy.deepcopy(report)
+        result = summarize_one_race(report)
+        self.assertEqual(before, report)
+        self.assertEqual(result["workoutObservationScope"], ["SLOP"])
+        self.assertEqual(result["runnersWithTrainingObservation"], 1)
+        self.assertEqual(result["factorObservationCoverage"]["training"]["unverified"], 3)
+        self.assertEqual(result["byNumber"][0]["factorEvidence"]["training"]["status"], "observed_not_scored")
+        self.assertEqual(result["byNumber"][1]["factorEvidence"]["training"]["status"], "unverified")
+        for h in result["byNumber"]:
+            self.assertIsNone(h["totalScore"])
+            self.assertIsNone(h["factorEvidence"]["training"]["score"])
+        self.assertNotIn("SECRET", repr(result))
+        self.assertNotIn("compositeResearch", repr(result))
+        self.assertFalse(result["formalForecastReady"])
+        self.assertIn("10項目の資料カバー率", render_evidence_html(result))
+        for mutation in ("promoted", "duplicate", "bad_count"):
+            bad = copy.deepcopy(report)
+            cov = bad["races"][0]["workoutCoverage"]
+            if mutation == "promoted":
+                cov["formalTrainingGradeReady"] = True
+            elif mutation == "duplicate":
+                cov["byNumber"][1]["number"] = 1
+            else:
+                cov["byNumber"][0]["bySpec"]["SLOP"]["last1FCount"] = 2
+            with self.assertRaises(CoverageError):
+                summarize_one_race(bad)
+
     def test_past_course_without_verified_today_remains_ungraded(self):
         report = self.report()
         horse = report["races"][0]["byNumber"][0]
