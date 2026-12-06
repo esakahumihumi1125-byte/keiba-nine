@@ -43,6 +43,12 @@ class TrainingCrosscheckTests(unittest.TestCase):
         self.assertEqual(out["summary"]["tcyComplete"], 2)
         self.assertEqual(out["summary"]["tchComplete"], 1)
         self.assertEqual(out["summary"]["bothComplete"], 1)
+        self.assertEqual(out["summary"]["tchPriorWeekComplete"], 1)
+        self.assertEqual(out["summary"]["bothWithPriorWeekComplete"], 1)
+        self.assertEqual(out["summary"]["tcyWithoutPriorWeekComplete"], 1)
+        self.assertEqual(out["summary"]["priorWeekCompleteWithoutTcy"], 0)
+        self.assertEqual(out["summary"]["neitherWithPriorWeekComplete"], 1)
+        self.assertFalse(out["priorWeekPrestartAvailabilityVerified"])
         self.assertEqual(out["summary"]["tcyOnly"], 1)
         self.assertEqual(out["summary"]["tchOnly"], 0)
         self.assertEqual(out["summary"]["neither"], 1)
@@ -62,6 +68,26 @@ class TrainingCrosscheckTests(unittest.TestCase):
                              "horse_id", "racekey", "win_odds", "52", "48",
                              "12.1", "25.5", "oikirisisu"):
             self.assertNotIn(confidential, repr(out))
+
+    def test_prior_week_overlap_is_distinct_from_legacy_source_overlap(self):
+        _, p, e, tcy, tch = sources()
+        for date in ("20261024", "20261101"):
+            rows = copy.deepcopy(tch)
+            rows[0]["exercise_date"] = date
+            # A recent incomplete workout cannot rescue an older complete one.
+            rows.append(dict(rows[0], exercise_date="20261031", shimai=None))
+            report = crosscheck_training_sources(p, e, tcy, rows, DAY)
+            counts = report["summary"]
+            self.assertEqual(counts["bothComplete"], 1)
+            self.assertEqual(counts["tchPriorWeekComplete"], 0)
+            self.assertEqual(counts["bothWithPriorWeekComplete"], 0)
+            self.assertEqual(counts["tcyWithoutPriorWeekComplete"], 2)
+            self.assertEqual(counts["neitherWithPriorWeekComplete"], 1)
+            self.assertFalse(report["formalTrainingScore30Ready"])
+        del tcy[0]["siagarisisu"]
+        report = crosscheck_training_sources(p, e, tcy, tch, DAY)
+        self.assertEqual(report["summary"]["priorWeekCompleteWithoutTcy"], 1)
+        self.assertEqual(report["summary"]["bothWithPriorWeekComplete"], 0)
 
     def test_tch_only_when_tcy_finishing_index_is_missing(self):
         _, p, e, tcy, tch = sources()

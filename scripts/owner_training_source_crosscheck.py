@@ -42,6 +42,9 @@ def crosscheck_training_sources(programme, entries, training, workouts, day):
         "registered", "tcyComplete", "tchComplete", "bothComplete",
         "tcyOnly", "tchOnly", "neither", "tchWorkoutPresent",
         "tchRecentWorkoutPresent",
+    "tchPriorWeekComplete", "bothWithPriorWeekComplete",
+    "tcyWithoutPriorWeekComplete", "priorWeekCompleteWithoutTcy",
+    "neitherWithPriorWeekComplete",
     ), 0)
     seen = set()
     for row in main["races"]:
@@ -61,12 +64,18 @@ def crosscheck_training_sources(programme, entries, training, workouts, day):
             "tcyComplete", "tchComplete", "bothComplete", "tcyOnly",
             "tchOnly", "neither", "tchWorkoutPresent",
             "tchRecentWorkoutPresent",
+    "tchPriorWeekComplete", "bothWithPriorWeekComplete",
+    "tcyWithoutPriorWeekComplete", "priorWeekCompleteWithoutTcy",
+    "neitherWithPriorWeekComplete",
         ), 0)
         for horse in observed:
             number = str(horse["number"]).zfill(2)
             tcy_complete = hint[number] != "未評価"
             tch_complete = horse["datedIndexTimePairRecorded"]
-            if (type(tch_complete) is not bool
+            prior_complete = horse["priorSevenDaysIndexTimePairRecorded"]
+            if (type(prior_complete) is not bool
+                    or (prior_complete and (not tch_complete or not horse["withinSevenDaysRecorded"]))
+                    or type(tch_complete) is not bool
                     or type(horse["mainWorkoutsRecorded"]) is not bool
                     or type(horse["withinSevenDaysRecorded"]) is not bool):
                 raise CoverageError("Invalid main-workout source flags")
@@ -79,6 +88,11 @@ def crosscheck_training_sources(programme, entries, training, workouts, day):
             counts["tchWorkoutPresent"] += int(horse["mainWorkoutsRecorded"])
             counts["tchRecentWorkoutPresent"] += int(
                 horse["withinSevenDaysRecorded"])
+            counts["tchPriorWeekComplete"] += int(prior_complete)
+            counts["bothWithPriorWeekComplete"] += int(tcy_complete and prior_complete)
+            counts["tcyWithoutPriorWeekComplete"] += int(tcy_complete and not prior_complete)
+            counts["priorWeekCompleteWithoutTcy"] += int(not tcy_complete and prior_complete)
+            counts["neitherWithPriorWeekComplete"] += int(not tcy_complete and not prior_complete)
         n = row["registered"]
         if (sum(counts[k] for k in ("bothComplete", "tcyOnly", "tchOnly",
                                    "neither")) != n
@@ -88,12 +102,21 @@ def crosscheck_training_sources(programme, entries, training, workouts, day):
                     counts["bothComplete"] + counts["tchOnly"])
                 or counts["tchComplete"] != row["runnersWithDatedIndexTime"]
                 or counts["tchWorkoutPresent"] != row["runnersWithWorkout"]
-                or counts["tchRecentWorkoutPresent"] != row["runnersWithRecentWorkout"]):
+                or counts["tchRecentWorkoutPresent"] != row["runnersWithRecentWorkout"]
+                or counts["tchPriorWeekComplete"] != row["runnersWithPriorSevenDaysIndexTime"]
+                or counts["tchPriorWeekComplete"] > counts["tchComplete"]
+                or counts["bothWithPriorWeekComplete"] > counts["bothComplete"]
+                or counts["tcyComplete"] != counts["bothWithPriorWeekComplete"] + counts["tcyWithoutPriorWeekComplete"]
+                or counts["tchPriorWeekComplete"] != counts["bothWithPriorWeekComplete"] + counts["priorWeekCompleteWithoutTcy"]
+                or sum(counts[k] for k in ("bothWithPriorWeekComplete",
+                    "tcyWithoutPriorWeekComplete", "priorWeekCompleteWithoutTcy",
+                    "neitherWithPriorWeekComplete")) != n):
             raise CoverageError("Inconsistent training completeness counts")
         item = {
             "track": coord[0], "race": coord[1],
             "registered": n, **counts,
             "bothSourcesForEveryRunner": counts["bothComplete"] == n and n > 0,
+            "bothSourcesWithPriorWeekForEveryRunner": counts["bothWithPriorWeekComplete"] == n and n > 0,
             "trainingGradeCalibrated": False,
             "formalTrainingScore30Ready": False,
             "jraOfficialVerified": False, "trifectaReady": False,
@@ -111,6 +134,7 @@ def crosscheck_training_sources(programme, entries, training, workouts, day):
         "researchOnly": True, "privateOwnerOnly": True,
         "rawWorkoutValuesIncluded": False, "horseIdentifiersIncluded": False,
         "oddsUsed": False, "indexValuesCompared": False,
+        "priorWeekPrestartAvailabilityVerified": False,
         "jraOfficialVerified": False, "trainingGradeCalibrated": False,
         "formalTrainingScore30Ready": False,
         "overallPredictionReady": False, "bettingReady": False,
@@ -120,7 +144,9 @@ def crosscheck_training_sources(programme, entries, training, workouts, day):
         "note": (
             "調教分析(/tcy)の追切・仕上指数と本追切(/tch)の"
             "日付・追切指数・終いタイムの資料が同一出走馬に"
-            "揃うかだけを照合。指数値そのものの一致、"
+            "揃うかだけを照合。発走日の前1〜7日に同一行で揃う本追切資料も"
+            "別集計し、当日・古い調教との混同を防ぐ。公開時刻は未認証。"
+            "指数値そのものの一致、"
             "S/A/B/Cの精度、JRA公式結果は未検証。"
             "正式調教30点、3連単、保存済み馬券には反映しない。"
         ),
