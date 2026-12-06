@@ -60,12 +60,20 @@ VALIDATION_LAUNCHER = (
     'call "%~dp0scripts\\windows_arc_race_validate_history.cmd"\r\n'
     'exit /b %ERRORLEVEL%\r\n'
 )
+DAY_EVIDENCE_LAUNCHER = (
+    '@echo off\r\n'
+    'setlocal\r\n'
+    'py -3-64 "%~dp0scripts\\windows_arc_race_saved_history_review.py" --all-flat\r\n'
+    'set "READ_EXIT=%ERRORLEVEL%"\r\n'
+    'pause\r\n'
+    'exit /b %READ_EXIT%\r\n'
+)
 README = """ARC RACE - JRA-VAN JV-Link PC確認用（研究・未完成版）
 
 このZIPは自分のWindows PCだけで使う読み取り用ツールです。
 JRA-VAN契約、JV-Link、64bit Python、pywin32 が別途必要です。
 
-【保存済み資料の検証だけなら】
+【保存済み全場の資料確認】\nSTART-DAY-EVIDENCE.cmd を開くと当日JSTの保存済み全平地JSONから\n開催場別・R別の10項目資料カバー率をPC内だけで表示します。\n公式全Rの網羅・正式採点は未確認。追加照会0回。\n\n【保存済み資料の検証だけなら】
 ZIPをすべて展開し、最上位の START-VALIDATION.cmd を開く。
 有効な個人利用権限を確認してYESを入力すると、保存済みレースDBから
 コース・距離・馬場・4角位置を検証し、坂路・ウッドDBがあれば調教も検証。
@@ -232,6 +240,7 @@ def build(destination=DEST):
     with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("ARC-RACE-JV-Link/README.txt", README.encode("utf-8-sig"))
         zf.writestr("ARC-RACE-JV-Link/START-VALIDATION.cmd", VALIDATION_LAUNCHER.encode("ascii"))
+        zf.writestr("ARC-RACE-JV-Link/START-DAY-EVIDENCE.cmd", DAY_EVIDENCE_LAUNCHER.encode("ascii"))
         for rel in FILES:
             path = ROOT / rel
             if not path.is_file():

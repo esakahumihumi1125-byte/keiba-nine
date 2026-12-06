@@ -14,7 +14,10 @@ import sys
 import tempfile
 
 from jrdb_coverage import CoverageError
-from owner_jvdata_offline_evidence import summarize_one_race, render_evidence_html
+from owner_jvdata_offline_evidence import (
+    summarize_one_race, render_evidence_html, summarize_saved_day, render_saved_day_html,
+)
+from windows_arc_race_saved_all_flat_trifecta_trial import local_path, FILE as DAY_FILE
 from windows_jvlink_weekly_read import JST, JvLocalCheckError
 
 FILE = re.compile(r"jvdata-one-race-(20[0-9]{6})-([0-9]{2})-([0-9]{2})[.]json\Z")
@@ -52,18 +55,19 @@ def private_source(day=None, *, appdata=None):
 
 def save_offline_review(source):
     """Safe, atomic, create-only static HTML + sanitized evidence JSON."""
-    if not isinstance(source, Path) or not FILE.fullmatch(source.name):
+    if not isinstance(source, Path) or not (FILE.fullmatch(source.name) or DAY_FILE.fullmatch(source.name)):
         raise JvLocalCheckError("OFFLINE_EVIDENCE_BAD_INPUT")
     if source.is_symlink() or not source.is_file():
         raise JvLocalCheckError("OFFLINE_EVIDENCE_BAD_INPUT")
-    if source.stat().st_size > MAX_SAVED_BYTES:
+    all_flat = DAY_FILE.fullmatch(source.name)
+    if source.stat().st_size > (8_000_000 if all_flat else MAX_SAVED_BYTES):
         raise JvLocalCheckError("OFFLINE_EVIDENCE_BAD_INPUT")
     try:
         original = json.loads(source.read_text("utf-8"))
-        evidence = summarize_one_race(original)
-        if evidence["date"] != FILE.fullmatch(source.name).group(1):
+        evidence = summarize_saved_day(original) if all_flat else summarize_one_race(original)
+        if evidence["date"] != (all_flat or FILE.fullmatch(source.name)).group(1):
             raise CoverageError("Private report/date mismatch")
-        html = render_evidence_html(evidence)
+        html = render_saved_day_html(evidence) if all_flat else render_evidence_html(evidence)
         json_body = json.dumps(evidence, ensure_ascii=False, indent=2)
     except (OSError, UnicodeError, ValueError, TypeError, CoverageError):
         raise JvLocalCheckError("OFFLINE_EVIDENCE_BAD_INPUT") from None
@@ -112,16 +116,22 @@ def save_offline_review(source):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Offline owner-only factor evidence")
     parser.add_argument("--date", help="Local JRA date YYYYMMDD; default today JST")
+    parser.add_argument("--all-flat", action="store_true", help="Review saved all-flat day")
     args = parser.parse_args(argv)
     try:
-        source = private_source(args.date)
+        source = local_path(args.date) if args.all_flat else private_source(args.date)
         target, result = save_offline_review(source)
     except JvLocalCheckError as error:
         print("ARC_RACE_OFFLINE_EVIDENCE=" + str(error))
         return 1
     print("ARC_RACE_OFFLINE_EVIDENCE=READY_UNGRADED")
-    print("RUNNERS=" + str(result["runnerCount"]))
-    print("HISTORY_OBSERVED_RUNNERS=" + str(result["runnersWithObservedHistory"]))
+    if args.all_flat:
+        print("SAVED_RACES=" + str(result["total"]["savedRaceCount"]))
+        print("RUNNERS=" + str(result["total"]["runnerCount"]))
+        print("OFFICIAL_SCHEDULE_COVERAGE=UNVERIFIED")
+    else:
+        print("RUNNERS=" + str(result["runnerCount"]))
+        print("HISTORY_OBSERVED_RUNNERS=" + str(result["runnersWithObservedHistory"]))
     print("FORMAL_PREDICTION=NO")
     print("JVLINK_REQUESTS=0")
     if hasattr(os, "startfile"):

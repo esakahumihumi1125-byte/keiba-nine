@@ -492,3 +492,104 @@ def render_evidence_html(result):
         "過去走の観測件数は強さや勝率を表しません。</p></html>"
     )
     return "".join(lines)
+
+
+DAY_VERSION = "arc-race-offline-day-factor-evidence-1"
+
+
+def summarize_saved_day(report):
+    """Aggregate saved race material only; absent races have no denominator."""
+    if (not isinstance(report, dict)
+            or report.get("version") != SOURCE_VERSION
+            or report.get("privateOwnerOnly") is not True
+            or report.get("researchOnly") is not True
+            or any(report.get(k) is not False for k in (
+                "officialStarterListVerified", "officialScratchStateVerified",
+                "officialGoingVerified", "formalTenFactorReady",
+                "productionPredictionReady", "bettingReady", "autoPurchase",
+                "historyCompletenessVerified", "captureTimeIndependentlyVerified"))
+            or not _valid_date(report.get("date"))
+            or not _int_in(report.get("raceCount"), 1, 36)
+            or not isinstance(report.get("races"), list)
+            or len(report["races"]) != report["raceCount"]):
+        raise CoverageError("Invalid saved day evidence")
+    races, seen = [], set()
+    for row in report["races"]:
+        one = summarize_one_race({**report, "raceCount": 1, "races": [row]})
+        coord = one["track"], one["race"]
+        if coord in seen:
+            raise CoverageError("Duplicate saved race coordinate")
+        seen.add(coord)
+        races.append({k: one[k] for k in (
+            "track", "race", "runnerCount", "factorObservationCoverage",
+            "workoutObservationScope")})
+    races.sort(key=lambda r: (r["track"], r["race"]))
+    def aggregate(rows):
+        return {
+            "savedRaceCount": len(rows),
+            "runnerCount": sum(r["runnerCount"] for r in rows),
+            "byFactor": {
+                key: {"weight": weight, **{
+                    status: sum(r["factorObservationCoverage"][key][status] for r in rows)
+                    for status in ("observedNotScored", "pastContextOnly",
+                                   "unverified", "verifiedGradeCount")}}
+                for key, weight in OWNER_FORMAL_FACTORS.items()
+            },
+        }
+    return {
+        "version": DAY_VERSION, "date": report["date"],
+        "total": aggregate(races),
+        "venues": [{"track": track, **aggregate([r for r in races if r["track"] == track]),
+                    "savedRaceNumbers": [r["race"] for r in races if r["track"] == track]}
+                   for track in sorted({r["track"] for r in races})],
+        "races": races, "officialScheduleCoverageVerified": False,
+        "officialStartersVerified": False, "formalForecastReady": False,
+        "tenFactorScoresReady": False, "trifectaReady": False,
+        "ownerPrivateOnly": True, "researchOnly": True, "networkCalls": 0,
+    }
+
+
+def render_saved_day_html(result):
+    if (result.get("version") != DAY_VERSION
+            or result.get("researchOnly") is not True
+            or result.get("ownerPrivateOnly") is not True
+            or any(result.get(k) is not False for k in (
+                "officialScheduleCoverageVerified", "officialStartersVerified",
+                "formalForecastReady", "tenFactorScoresReady", "trifectaReady"))):
+        raise CoverageError("Invalid day evidence output")
+    e = lambda x: escape(str(x), quote=True)
+    lines = [
+        "<!doctype html><html lang='ja'><meta charset='utf-8'>",
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>",
+        "<title>ARC RACE｜全場資料確認</title>",
+        "<style>body{font:16px/1.6 system-ui,sans-serif;max-width:900px;margin:auto;"
+        "padding:16px;background:#f5f7fb;color:#152237}section,details{background:white;"
+        "padding:12px;margin:8px 0;border-radius:10px}table{width:100%;border-collapse:collapse}"
+        "th,td{text-align:left;padding:5px;border-bottom:1px solid #dbe2ec}"
+        "summary{cursor:pointer;font-weight:700;color:#2465a8}</style>",
+        "<h1>ARC RACE｜全場・10項目の資料確認</h1><p>"+e(result["date"])+"</p>",
+        "<p>保存済みレースのみ。公式開催全Rの網羅は未確認。"
+        "資料ありは正式採点ではなく、未確認は低評価ではありません。追加通信0回。</p>",
+    ]
+    def table(coverage):
+        parts = ["<table><tr><th>項目</th><th>資料あり</th><th>過去条件</th><th>未確認</th></tr>"]
+        for key in OWNER_FORMAL_FACTORS:
+            row = coverage[key]
+            parts.append("<tr><td>"+e(FACTORS_JP[key])+"</td><td>"+e(row["observedNotScored"])
+                         +"</td><td>"+e(row["pastContextOnly"])+"</td><td>"+e(row["unverified"])+"</td></tr>")
+        return "".join(parts)+"</table>"
+    total = result["total"]
+    lines.append("<section><h2>保存済み合計 "+e(total["savedRaceCount"])+"R・"
+                 +e(total["runnerCount"])+"頭</h2>"+table(total["byFactor"])+"</section>")
+    for venue in result["venues"]:
+        lines.append("<section><h2>"+e(venue["track"])+"｜"+e(venue["savedRaceCount"])
+                     +"R・"+e(venue["runnerCount"])+"頭</h2>"+table(venue["byFactor"]))
+        for race in result["races"]:
+            if race["track"] != venue["track"]:
+                continue
+            lines.append("<details><summary>"+e(race["race"])+"R｜"+e(race["runnerCount"])
+                         +"頭</summary><p>調教資料範囲："+e("・".join(race["workoutObservationScope"]) or "未確認")
+                         +"</p>"+table(race["factorObservationCoverage"])+"</details>")
+        lines.append("</section>")
+    lines.append("<p>正式採点・公式結果照合・予想・購入は行いません。</p></html>")
+    return "".join(lines)
