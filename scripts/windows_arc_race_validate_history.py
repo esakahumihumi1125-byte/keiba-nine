@@ -22,14 +22,29 @@ def validate_local(base, *, as_of_day):
         raise ValueError("Invalid local archive path")
     with ExitStack() as stack:
         races = stack.enter_context(closing(_open(folder, DATABASE)))
-        workouts = {
-            spec: stack.enter_context(closing(_open(
-                folder, "jvdata-2026-"+spec.lower()+".sqlite3")))
-            for spec in ("SLOP", "WOOD")
-        }
+        workouts, missing = {}, []
+        for spec in ("SLOP", "WOOD"):
+            name = "jvdata-2026-"+spec.lower()+".sqlite3"
+            path = folder / name
+            # A missing file is not an error for course research. Never
+            # silently downgrade a corrupt, inaccessible or linked file.
+            if path.is_symlink():
+                raise ValueError("Invalid workout archive path")
+            try:
+                path.stat()
+            except FileNotFoundError:
+                missing.append(spec)
+                continue
+            workouts[spec] = stack.enter_context(closing(_open(folder, name)))
         return {
             "course": course_evaluate(races, as_of_day=as_of_day),
-            "workout": workout_evaluate(races, workouts, as_of_day=as_of_day),
+            "workout": workout_evaluate(races, workouts, as_of_day=as_of_day)
+                       if workouts else None,
+            "workoutArchiveScope": {
+                "available": list(workouts), "missing": missing,
+                "status": "complete_scope" if not missing else
+                          "partial_scope" if workouts else "not_available",
+            },
         }
 
 
@@ -50,13 +65,14 @@ def compact_comparisons(result):
     course, workout = result["course"], result["workout"]
     for period in ("earlier", "holdout"):
         suffix = period.upper()
-        training = workout["runnerIndexStudy"][period]
+        training = workout["runnerIndexStudy"][period] if workout is not None else None
         course_row = course["chronologicalStudy"][period]
         going = course["goingStudy"][period]
         corner = course["fourthCornerStudy"][period]
         yield "TRAINING_"+suffix+"_DIRECTION="+_comparison(
-            training["directionalAgreementPercent"], 50,
-            training["comparablePairs"]-training["tied"], lower_is_better=False)
+            training["directionalAgreementPercent"] if training else None, 50,
+            training["comparablePairs"]-training["tied"] if training else 0,
+            lower_is_better=False)
         yield "COURSE_"+suffix+"_DIRECTION="+_comparison(
             course_row["observedModelBrier"], course_row["observedUniformBrier"],
             course_row["observedRunners"], lower_is_better=True)
@@ -67,12 +83,17 @@ def compact_comparisons(result):
             corner["modelMeanSquaredError"], corner["midfieldMeanSquaredError"],
             corner["evaluatedRunners"], lower_is_better=True)
         yield "GOING_"+suffix+"_COVERAGE="+str(going["observedRunners"])+"/"+str(going["fieldRunners"])
-        yield "TRAINING_"+suffix+"_NON_TIED_PAIRS="+str(training["comparablePairs"]-training["tied"])
+        yield "TRAINING_"+suffix+"_NON_TIED_PAIRS="+(
+            str(training["comparablePairs"]-training["tied"]) if training else "None")
     yield "COMPARISONS_DESCRIPTIVE_ONLY=YES"
     yield "FORMAL_GRADE_APPROVAL=NO"
 
 
 def summary_lines(result):
+    scope = result["workoutArchiveScope"]
+    yield "WORKOUT_ARCHIVE_SCOPE="+scope["status"].upper()
+    yield "WORKOUT_ARCHIVES_AVAILABLE="+(",".join(scope["available"]) or "NONE")
+    yield "WORKOUT_ARCHIVES_MISSING="+(",".join(scope["missing"]) or "NONE")
     yield from compact_comparisons(result)
     course, workout = result["course"], result["workout"]
     partial = course["partialCoverage"]
@@ -113,6 +134,11 @@ def summary_lines(result):
         yield prefix+"_ACTUAL_KNOWN="+str(row["actualPositionKnown"])
         yield prefix+"_MODEL_MSE="+str(row["modelMeanSquaredError"])
         yield prefix+"_MIDFIELD_MSE="+str(row["midfieldMeanSquaredError"])
+    if workout is None:
+        yield "TRAINING_STUDY=NOT_AVAILABLE"
+        yield "NEW_PROVIDER_REQUESTS=0"
+        yield "FORMAL_TEN_FACTOR_READY=NO"
+        return
     for spec, stats in sorted(workout["bySpec"].items()):
         for name, row in sorted(stats["metrics"].items()):
             yield spec+"_"+name+"_PAIRS="+str(row["comparablePairs"])
@@ -135,7 +161,7 @@ def main():
         print("ARC_RACE_VALIDATION=WINDOWS_REQUIRED")
         return 1
     print("Active personal licence required. Read-only retrospective research.")
-    if input("Type YES to analyze both studies (Enter = cancel): ").strip() != "YES":
+    if input("Type YES to analyze available local archives (Enter = cancel): ").strip() != "YES":
         print("ARC_RACE_VALIDATION=CANCELLED")
         return 0
     try:
