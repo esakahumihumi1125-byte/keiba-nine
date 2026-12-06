@@ -95,7 +95,7 @@ JS = r"""(()=>{'use strict';
 const tracks=['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'];
 const $=id=>document.getElementById(id);
 let forecast=null, activeSource=null, isSigned=false, jraAuditRequest=0;
-let auditDayManuallySelected=false;
+let auditDayManuallySelected=false, restoreRequest=0, freezeInProgress=false;
 const CAPTURE_PREFIX='arc-race-owner-decision-capture-v1:';
 const RESULT_PREFIX='arc-race-owner-audit-results-v1:';
 const BACKUP_SCHEMA='arc-race-private-decision-review-export-v1';
@@ -382,18 +382,35 @@ function stored(day){
   return data;
  }catch(_){throw Error('端末の保存済み署名記録が確認できません。上書きせず、設定を確認してください。');}
 }
-async function restoreDay(){
- const day=$('auditDate').value;
+function restoreIsCurrent(seq,day){
+ return seq===restoreRequest&&day===$('auditDate').value;
+}
+function clearAuditView(){
  activeSource=null;isSigned=false;
- $('auditButton').disabled=true;
+ ++jraAuditRequest;
+ for(const id of ['auditButton','jraAuditFetch','freezeDecision'])$(id).disabled=true;
  $('results').value='';
+ $('jraAuditRace').replaceChildren();
+ $('jraAuditCandidates').replaceChildren();
+ $('jraAuditUrl').value='';
+ $('jraAuditStatus').textContent='';
  $('summary').replaceChildren(tag('p','入力待ち。','muted'));
  $('details').replaceChildren();
+}
+async function restoreDay(){
+ const day=$('auditDate').value,seq=++restoreRequest;
+ clearAuditView();
+ $('captureStatus').textContent=day+'｜対象日の記録を確認中。';
+ $('status').textContent='開催日を確認中。';
+ try{
  const saved=stored(day);
  if(saved.length){
   const check=await requestDecision('/api/owner-decision-verify',{
     date:day,captures:saved});
-  activeSource=capturedToSource(check);
+  if(!restoreIsCurrent(seq,day))return;
+  const source=capturedToSource(check);
+  if(source.date!==day)throw Error('署名済み記録の開催日が一致しません。');
+  activeSource=source;
   isSigned=true;
   $('captureStatus').textContent=day+'｜発走前の署名が検証できた'+
    activeSource.races.length+'Rだけを検証対象にします。未固定Rは含めません。';
@@ -423,13 +440,19 @@ async function restoreDay(){
   auditForecast(activeSource,priorReview);
   $('results').value=priorReview;
  }
- $('freezeDecision').disabled=!(forecast&&forecast.date===day&&day>=dateJst());
+ $('freezeDecision').disabled=freezeInProgress||!(forecast&&forecast.date===day&&day>=dateJst());
  $('status').textContent=activeSource?
   (isSigned?'発走前固定済みの判断':'現在の参考予想')+'と自己入力結果を比較できます。':
   '比較対象の予想がありません。';
+ }catch(e){
+  if(!restoreIsCurrent(seq,day))return;
+  clearAuditView();
+  $('captureStatus').textContent=e.message||'対象日の記録を確認できません。';
+  $('status').textContent='固定記録の検証に失敗しました。記録は変更していません。';
+ }
 }
 async function freezeDay(){
- const day=$('auditDate').value;
+ const day=$('auditDate').value,seq=restoreRequest;
  if(!forecast||forecast.date!==day||day<dateJst())
   throw Error('開催日を確認してください。過去日の発走前固定はできません。');
  const original=stored(day);
@@ -439,7 +462,9 @@ async function freezeDay(){
   capturedToSource(await requestDecision('/api/owner-decision-verify',{
     date:day,captures:original}));
  }
+ if(!restoreIsCurrent(seq,day))return;
  const issued=await requestDecision('/api/owner-decision-freeze',{date:day});
+ if(!restoreIsCurrent(seq,day))return;
  if(issued.schema!=='keiba-nine-owner-decision-receipt-v1'||
     issued.actualPurchase!==false||!Array.isArray(issued.captures))
   throw Error('署名済み発走前記録が不正です。');
@@ -456,8 +481,14 @@ async function freezeDay(){
  // Verify before writing and preserve first capture per race.
  capturedToSource(await requestDecision('/api/owner-decision-verify',{
     date:day,captures:combined}));
+ if(!restoreIsCurrent(seq,day))return;
+ // Do not overwrite a concurrent change to captures in another operation.
+ if(JSON.stringify(stored(day))!==JSON.stringify(original))
+  throw Error('固定記録が更新されました。再読込してください。');
  localStorage.setItem(CAPTURE_PREFIX+day,JSON.stringify(combined));
+ const next=restoreRequest+1;
  await restoreDay();
+ if(!restoreIsCurrent(next,day))return;
  $('captureStatus').textContent+=' 追加 '+(combined.length-original.length)+
   'R、既存 '+original.length+'Rは変更なし。取消・公式時刻は未確認。';
 }
@@ -509,7 +540,7 @@ function renderAudit(report){
 // Pure parser/accounting can be verified in Node without a browser or live source.
 if(typeof module!=='undefined'&&module.exports){module.exports={parseLine,auditForecast,capturedToSource,candidateToInputLine,appendCandidateRow,reviewLines,mergeResults,mergeSignedCaptures,portableBackup,ensureReviewFitsCaptures,preferredAuditDate,auditDateFromQuery};return;}
 $('jraAuditFetch').addEventListener('click',async()=>{
- if(!activeSource)return;
+ if(!activeSource||activeSource.date!==$('auditDate').value)return;
  const select=$('jraAuditRace').value,day=$('auditDate').value;
  const parts=select.split('|'),track=parts[0],race=Number(parts[1]);
  const url=$('jraAuditUrl').value.trim();
@@ -564,7 +595,7 @@ $('clearButton').addEventListener('click',()=>{
  $('details').replaceChildren();
 });
 $('auditButton').addEventListener('click',()=>{
- if(!activeSource)return;
+ if(!activeSource||activeSource.date!==$('auditDate').value)return;
  try{
   const report=auditForecast(activeSource,$('results').value);
   const lines=reviewLines($('results').value).join('\n');
@@ -679,16 +710,23 @@ $('auditBackupRestore').addEventListener('click',async()=>{
 const linkedDay=auditDateFromQuery(typeof location!=='undefined'?location.search:'');
 auditDayManuallySelected=!!linkedDay;
 $('auditDate').value=linkedDay||dateJst();
-$('auditDate').addEventListener('change',()=>{auditDayManuallySelected=true;});
-$('loadCaptured').addEventListener('click',async()=>{
- try{await restoreDay();}catch(e){$('captureStatus').textContent=e.message;
-  $('auditButton').disabled=true;activeSource=null;}
+$('auditDate').addEventListener('change',()=>{
+ auditDayManuallySelected=true;
+ void restoreDay();
 });
+$('loadCaptured').addEventListener('click',()=>{void restoreDay();});
 $('freezeDecision').addEventListener('click',async()=>{
- const b=$('freezeDecision');b.disabled=true;
+ if(freezeInProgress)return;
+ const day=$('auditDate').value,seq=restoreRequest,b=$('freezeDecision');
+ freezeInProgress=true;b.disabled=true;
  try{await freezeDay();}
- catch(e){$('captureStatus').textContent=e.message;}
- finally{b.disabled=false;}
+ catch(e){if(restoreIsCurrent(seq,day))$('captureStatus').textContent=e.message;}
+ finally{
+  freezeInProgress=false;
+  const selected=$('auditDate').value;
+  b.disabled=!(activeSource&&activeSource.date===selected&&forecast&&
+    forecast.date===selected&&selected>=dateJst());
+ }
 });
 load();
 })();"""
