@@ -1468,6 +1468,7 @@ function mainWorkouts(){
   mainIndexRecorded:i<2,
   finalTimeRecorded:i<2,
   datedIndexTimePairRecorded:i===0,
+  priorSevenDaysIndexTimePairRecorded:i===0,
   trainingGrade:'未評価',trainingScore30:null,modelCalibrated:false
  }));
  return {
@@ -1476,13 +1477,14 @@ function mainWorkouts(){
    track:'東京',race:1,registered:7,sourceWorkoutRows:5,
    runnersWithWorkout:5,runnersWithRecentWorkout:3,
    runnersWithIndex:2,runnersWithFinalTime:2,
-   runnersWithDatedIndexTime:1,runners,
+   runnersWithDatedIndexTime:1,runnersWithPriorSevenDaysIndexTime:1,runners,
    workoutIndexCalibrated:false,officialJraVerified:false,
    trainingGradeReady:false,trifectaReady:false
   }],
   summary:{workoutRows:5,runnersWithWorkout:5,
    runnersWithRecentWorkout:3,runnersWithIndex:2,
-   runnersWithDatedIndexTime:1},
+   runnersWithDatedIndexTime:1,runnersWithPriorSevenDaysIndexTime:1},
+  priorSevenDaysPairPrestartAvailabilityVerified:false,
   sourceRequestsRequired:['tra','tky','tch'],
   sourceFamily:'jrdb_tch_owner_prestart',
   researchOnly:true,privateOwnerOnly:true,
@@ -1498,14 +1500,18 @@ function trainingCrosscheck(){
  const row={track:'東京',race:1,registered:7,tcyComplete:4,tchComplete:3,
    bothComplete:2,tcyOnly:2,tchOnly:1,neither:2,
    tchWorkoutPresent:5,tchRecentWorkoutPresent:3,
-   bothSourcesForEveryRunner:false,trainingGradeCalibrated:false,
+   tchPriorWeekComplete:2,bothWithPriorWeekComplete:1,tcyWithoutPriorWeekComplete:3,
+   priorWeekCompleteWithoutTcy:1,neitherWithPriorWeekComplete:2,
+   bothSourcesForEveryRunner:false,bothSourcesWithPriorWeekForEveryRunner:false,trainingGradeCalibrated:false,
    formalTrainingScore30Ready:false,jraOfficialVerified:false,
    trifectaReady:false};
  return {version:'owner-training-tcy-tch-crosscheck-1',date:day,
    raceCount:1,races:[row],
    summary:Object.fromEntries(['registered','tcyComplete','tchComplete',
      'bothComplete','tcyOnly','tchOnly','neither','tchWorkoutPresent',
-     'tchRecentWorkoutPresent'].map(k=>[k,row[k]])),
+     'tchRecentWorkoutPresent','tchPriorWeekComplete','bothWithPriorWeekComplete',
+     'tcyWithoutPriorWeekComplete','priorWeekCompleteWithoutTcy','neitherWithPriorWeekComplete'].map(k=>[k,row[k]])),
+   priorWeekPrestartAvailabilityVerified:false,
    sourceRequestsRequired:['tra','tky','tcy','tch'],
    researchOnly:true,privateOwnerOnly:true,
    rawWorkoutValuesIncluded:false,horseIdentifiersIncluded:false,
@@ -6956,7 +6962,15 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.equal(pairStudy.get('autoTcyTchRaces').children.length,1);
  assert.match(pairStudy.get('autoTcyTchRaces').children[0].textContent,
   /東京 1R｜両方の資料が揃う 2\/7頭／調教分析のみ 2頭／本追切のみ 1頭／どちらも不足 2頭/);
+ assert.match(pairStudy.get('autoTcyTchRaces').children[0].textContent,/前1〜7日で両資料が揃う 1\/7頭/);
  assert.deepEqual([...pairStudy.storage.entries()],savedBeforeCrosscheck);
+ const malformedPrior=trainingCrosscheck();
+ malformedPrior.races[0].bothWithPriorWeekComplete=3;
+ malformedPrior.summary.bothWithPriorWeekComplete=3;
+ pairStudy.setTrainingCrosscheck(malformedPrior);
+ await pairStudy.get('autoTcyTchCompare').onclick();
+ assert.equal(pairStudy.get('autoTcyTchRaces').children.length,0);
+ assert.match(pairStudy.get('autoTcyTchStatus').textContent,/比較を保留/);
  const malformedCrosscheck=trainingCrosscheck();
  malformedCrosscheck.races[0].bothComplete=6;
  pairStudy.setTrainingCrosscheck(malformedCrosscheck);
@@ -6987,6 +7001,13 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   /東京 1R｜本追切 5\/7頭／7日以内 3頭／追切指数 2頭/);
  assert.deepEqual([...tchView.storage.entries()],
   [...tchStorageBefore.entries()],'/tch audit cannot modify fixed bets');
+ assert.match(tchView.get('autoMainWorkoutRaces').children[0].textContent,/前1〜7日・指数と終いが同一資料に揃う 1頭/);
+ const badPrior=mainWorkouts();
+ badPrior.races[0].runners[1].priorSevenDaysIndexTimePairRecorded=true;
+ tchView.setMainWorkout(badPrior);
+ await tchView.get('autoMainWorkoutCheck').onclick();
+ assert.equal(tchView.get('autoMainWorkoutRaces').children.length,0);
+ assert.match(tchView.get('autoMainWorkoutStatus').textContent,/確認は保留/);
  const forgedWorkout=mainWorkouts();
  forgedWorkout.races[0].runners[0].trainingGrade='S';
  tchView.setMainWorkout(forgedWorkout);
