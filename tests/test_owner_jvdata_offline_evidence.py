@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from jrdb_coverage import CoverageError
 from owner_jvdata_offline_evidence import (
     summarize_runner, summarize_one_race, render_evidence_html,
-    FACTORS_JP,
+    FACTORS_JP, summarize_saved_day, render_saved_day_html,
 )
 from windows_arc_race_saved_history_review import (
     private_source, save_offline_review, JvLocalCheckError,
@@ -34,6 +34,40 @@ class OfflineEvidenceTests(unittest.TestCase):
             return read_local_day_history(
                 DAY, jv_factory=lambda: FakeJv(sources()), captured_at=PRESTART
             )
+
+    def test_saved_day_counts_and_separate_venue_display(self):
+        report = self.report()
+        second = copy.deepcopy(report["races"][0])
+        second.update(track="中山", race=2)
+        report["races"].append(second)
+        report["raceCount"] = 2
+        before = copy.deepcopy(report)
+        result = summarize_saved_day(report)
+        self.assertEqual(report, before)
+        self.assertEqual(result["total"]["savedRaceCount"], 2)
+        self.assertEqual(result["total"]["runnerCount"], 8)
+        self.assertEqual(result["total"]["byFactor"]["training"]["unverified"], 8)
+        self.assertEqual(result["total"]["byFactor"]["recent"]["observedNotScored"], 4)
+        self.assertEqual(len(result["venues"]), 2)
+        self.assertFalse(result["officialScheduleCoverageVerified"])
+        self.assertFalse(result["tenFactorScoresReady"])
+        self.assertNotIn("byNumber", repr(result))
+        html = render_saved_day_html(result)
+        self.assertIn("中山", html)
+        self.assertIn("保存済み合計 2R・8頭", html)
+        self.assertNotIn("<script", html)
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / ("jvdata-all-flat-races-"+report["date"]+".json")
+            original = json.dumps(report, ensure_ascii=False)
+            source.write_text(original, encoding="utf-8")
+            target, saved = save_offline_review(source)
+            self.assertEqual(saved, result)
+            self.assertEqual(target.read_text("utf-8"), html)
+            self.assertEqual(source.read_text("utf-8"), original)
+            self.assertEqual(save_offline_review(source)[0], target)
+        report["races"][1] = copy.deepcopy(report["races"][0])
+        with self.assertRaises(CoverageError):
+            summarize_saved_day(report)
 
     def test_observed_recent_and_pace_are_never_formal_grades(self):
         report = self.report()

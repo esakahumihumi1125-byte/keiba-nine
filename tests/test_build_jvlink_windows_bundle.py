@@ -18,7 +18,7 @@ class WindowsBundleTests(unittest.TestCase):
                 names = package.namelist()
                 self.assertEqual(
                     set(names),
-                    {"ARC-RACE-JV-Link/README.txt", "ARC-RACE-JV-Link/START-VALIDATION.cmd"}
+                    {"ARC-RACE-JV-Link/README.txt", "ARC-RACE-JV-Link/START-VALIDATION.cmd", "ARC-RACE-JV-Link/START-DAY-EVIDENCE.cmd"}
                     | {"ARC-RACE-JV-Link/" + path for path in FILES},
                 )
                 self.assertEqual(len(names), len(set(names)))
@@ -31,6 +31,8 @@ class WindowsBundleTests(unittest.TestCase):
                     self.assertNotIn(".git/", name)
                 guide = package.read("ARC-RACE-JV-Link/README.txt").decode("utf-8-sig")
                 self.assertIn("START-VALIDATION.cmd", guide)
+                self.assertIn("START-DAY-EVIDENCE.cmd", guide)
+                self.assertIn(b" --all-flat", package.read("ARC-RACE-JV-Link/START-DAY-EVIDENCE.cmd"))
                 self.assertIn("WORKOUT_ARCHIVE_SCOPE", guide)
                 launcher = package.read("ARC-RACE-JV-Link/START-VALIDATION.cmd").decode("ascii")
                 self.assertEqual(launcher, VALIDATION_LAUNCHER)
