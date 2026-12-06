@@ -95,6 +95,32 @@ class OwnerTrainingDeliveryTests(unittest.TestCase):
         self.assertEqual(result["trainingDuplicateRunnerRows"],1)
         self.assertEqual(result["trainingRunnersWithBothIndices"],2)
 
+    def test_delivery_and_grade_validator_agree_on_identity_conflicts(self):
+        from jrdb_training_hypothesis import build_training_hints
+        for bad in ({"horse_number":"18"}, {"horse_number":"02"},
+                    {"horse_number":1}, {"horse_number":False},
+                    {"horse_number":[]}, {"horse_id":False},
+                    {"horse_id":0}, {"horse_id":[]},
+                    {"horse_id":"2328aaa95a99","horse_number":"01"}):
+            with self.subTest(bad=bad):
+                p,e,t,z=source()
+                t[0].update(bad)
+                original=copy.deepcopy((p,e,t,z))
+                result=check((p,e,t,z))
+                self.assertEqual(result["status"],"training_identity_conflict")
+                self.assertEqual(result["trainingIdentityConflicts"],1)
+                self.assertEqual(result["trainingLinkedRunners"],2)
+                self.assertEqual(result["trainingRunnersWithBothIndices"],2)
+                self.assertFalse(result["scoreReady"])
+                self.assertEqual((p,e,t,z),original)
+                with self.assertRaises(CoverageError):
+                    build_training_hints(p,e,t,DAY)
+        for fields in ({"horse_number":None}, {"horse_number":"01","horse_id":None}):
+            p,e,t,z=source()
+            t[0].update(fields)
+            self.assertEqual(check((p,e,t,z))["trainingRunnersWithBothIndices"],3)
+            self.assertEqual(build_training_hints(p,e,t,DAY)[0]["gradesByNumber"]["01"],"S")
+
     def test_unknown_runner_only_is_not_reclassified_as_empty(self):
         p,e,t,z=source()
         row=copy.deepcopy(t[0])
