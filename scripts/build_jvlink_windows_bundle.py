@@ -54,10 +54,27 @@ FILES = (
     "scripts/jrdb_program_preview.py",
     "docs/windows-jvlink-local-check.md",
 )
+VALIDATION_LAUNCHER = (
+    '@echo off\r\n'
+    'setlocal\r\n'
+    'call "%~dp0scripts\\windows_arc_race_validate_history.cmd"\r\n'
+    'exit /b %ERRORLEVEL%\r\n'
+)
 README = """ARC RACE - JRA-VAN JV-Link PC確認用（研究・未完成版）
 
 このZIPは自分のWindows PCだけで使う読み取り用ツールです。
 JRA-VAN契約、JV-Link、64bit Python、pywin32 が別途必要です。
+
+【保存済み資料の検証だけなら】
+ZIPをすべて展開し、最上位の START-VALIDATION.cmd を開く。
+有効な個人利用権限を確認してYESを入力すると、保存済みレースDBから
+コース・距離・馬場・4角位置を検証し、坂路・ウッドDBがあれば調教も検証。
+追加のJV-Link照会は0回。調教DBがなくても過去成績の検証は可能。
+WORKOUT_ARCHIVE_SCOPE は調教DBの範囲（COMPLETE_SCOPE / PARTIAL_SCOPE /
+NOT_AVAILABLE）。精度の合格や全期間の網羅を意味しません。
+TRAINING / COURSE / GOING / CORNER の EARLIER と HOLDOUT の
+DIRECTION は比較基準より良い・同等・悪い・比較資料なしの記述的集計です。
+正式採点の承認ではありません。キー・生データは共有しないでください。
 
 1. ZIPを「すべて展開」してから開きます（ZIP内から直接実行しない）。
 2. scripts/windows_arc_race_preflight.cmd をダブルクリック。
@@ -185,10 +202,12 @@ ARC_RACE_OFFLINE_EVIDENCE=... /\nARC_RACE_LOCAL_TRIFECTA=... の状態名だけ
     3種類が揃っても取得期間網羅、正式採点、AI学習完了を意味しない。
     契約終了時の原データ等の削除条件は従来通り。
 
-16. 保存済み3種類のDBをまとめて検証する場合は
-    scripts/windows_arc_race_validate_history.cmd をダブルクリック。
+16. 保存済みDBをまとめて検証する場合は
+    最上位の START-VALIDATION.cmd をダブルクリック。
+    または scripts/windows_arc_race_validate_history.cmd を開きます。
     有効な個人利用権限を確認してYESを1回だけ入力。
-    コース適性・調教複合比較・馬別調教指数の期間別検証を一括実行。
+    コース・馬場・4角位置・調教の期間別比較を一括実行。
+    調教DBが一部または全部不足しても、過去成績DBが正常なら検証します。
     追加のJV-Link照会0回。DBは読取専用、結果は集計値だけ画面に表示。
     ARC_RACE_VALIDATION=RETROSPECTIVE_ONLY は事後検証であり、
     正式採点・発走前予想の精度を証明するものではありません。
@@ -212,6 +231,7 @@ def build(destination=DEST):
         raise ValueError("Destination must not be the repository")
     with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("ARC-RACE-JV-Link/README.txt", README.encode("utf-8-sig"))
+        zf.writestr("ARC-RACE-JV-Link/START-VALIDATION.cmd", VALIDATION_LAUNCHER.encode("ascii"))
         for rel in FILES:
             path = ROOT / rel
             if not path.is_file():
