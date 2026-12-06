@@ -6,7 +6,7 @@ import zipfile
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from build_jvlink_windows_bundle import FILES, README, build
+from build_jvlink_windows_bundle import FILES, README, VALIDATION_LAUNCHER, build
 
 
 class WindowsBundleTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class WindowsBundleTests(unittest.TestCase):
                 names = package.namelist()
                 self.assertEqual(
                     set(names),
-                    {"ARC-RACE-JV-Link/README.txt"}
+                    {"ARC-RACE-JV-Link/README.txt", "ARC-RACE-JV-Link/START-VALIDATION.cmd"}
                     | {"ARC-RACE-JV-Link/" + path for path in FILES},
                 )
                 self.assertEqual(len(names), len(set(names)))
@@ -30,6 +30,15 @@ class WindowsBundleTests(unittest.TestCase):
                     self.assertNotIn("__pycache__", name)
                     self.assertNotIn(".git/", name)
                 guide = package.read("ARC-RACE-JV-Link/README.txt").decode("utf-8-sig")
+                self.assertIn("START-VALIDATION.cmd", guide)
+                self.assertIn("WORKOUT_ARCHIVE_SCOPE", guide)
+                launcher = package.read("ARC-RACE-JV-Link/START-VALIDATION.cmd").decode("ascii")
+                self.assertEqual(launcher, VALIDATION_LAUNCHER)
+                self.assertEqual(launcher.splitlines(), [
+                    "@echo off", "setlocal",
+                    'call "%~dp0scripts\\windows_arc_race_validate_history.cmd"',
+                    "exit /b %ERRORLEVEL%",
+                ])
                 self.assertIn("windows_arc_race_preflight.cmd", guide)
                 self.assertIn("windows_jvlink_weekly_read.cmd", guide)
                 self.assertIn("windows_jvlink_horse_data_probe.cmd", guide)
