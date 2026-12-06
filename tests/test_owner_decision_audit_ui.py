@@ -73,6 +73,67 @@ class OwnerDecisionAuditTests(unittest.TestCase):
         self.assertIn(".panel", CSS)
 
     @unittest.skipUnless(shutil.which("node"), "node unavailable")
+    def test_date_change_discards_late_signature_response(self):
+        script = r"""
+const vm=require('node:vm'),assert=require('node:assert/strict');
+const source=require('node:fs').readFileSync(0,'utf8');
+const a='2026-11-21',b='2026-11-22';
+const elements=new Map(),pending=[];
+function el(){
+ return {value:'',textContent:'',disabled:false,children:[],events:{},
+  addEventListener(k,f){this.events[k]=f;},
+  replaceChildren(...x){this.children=x;},
+  append(...x){this.children.push(...x);}};
+}
+function get(id){if(!elements.has(id))elements.set(id,el());return elements.get(id);}
+const prefix='arc-race-owner-decision-capture-v1:';
+const local=new Map([[prefix+a,'[{}]'],[prefix+b,'[{}]']]);
+const document={getElementById:get,createElement:el};
+const localStorage={getItem:k=>local.get(k)||null,setItem:(k,v)=>local.set(k,v)};
+function fetch(url,opts){
+ if(url==='/api/owner-preday-forecast')return new Promise(()=>{});
+ return new Promise(resolve=>pending.push({day:JSON.parse(opts.body).date,resolve}));
+}
+function reply(p,day,track){
+ p.resolve({ok:true,json:async()=>({
+  schema:'keiba-nine-owner-decision-receipt-v1',verified:true,date:day,
+  officialScheduleVerified:false,officialResultsVerified:false,actualPurchase:false,
+  captures:[{track,race:1,sourceKind:'owner-private-prestart-reference',
+   decision:'買い候補',first:[1],second:[1,2],third:[1,2,3],points:1}]
+ })});
+}
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+(async()=>{
+ vm.runInNewContext(source,{document,localStorage,fetch,location:{search:'?date='+a},Date,Intl});
+ const date=get('auditDate');
+ date.events.change();assert.equal(pending[0].day,a);
+ date.value=b;date.events.change();
+ assert.equal(pending[1].day,b);
+ assert.equal(get('auditButton').disabled,true);
+ assert.equal(get('jraAuditFetch').disabled,true);
+ reply(pending[1],b,'阪神');await tick();
+ assert.equal(get('auditButton').disabled,false);
+ assert.equal(get('jraAuditRace').children[0].value,'阪神|1');
+ reply(pending[0],a,'京都');await tick();
+ assert.equal(get('jraAuditRace').children[0].value,'阪神|1');
+ assert.ok(get('captureStatus').textContent.startsWith(b));
+ date.value=a;date.events.change();
+ assert.equal(get('jraAuditRace').children.length,0);
+ assert.equal(get('auditButton').disabled,true);
+ reply(pending[2],b,'阪神');await tick();
+ assert.equal(get('auditButton').disabled,true);
+ assert.equal(get('jraAuditFetch').disabled,true);
+ assert.equal(get('jraAuditRace').children.length,0);
+ console.log('PASS');
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+        result = subprocess.run(["node", "-e", script], input=JS, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=5, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr[-1500:])
+        self.assertIn("PASS", result.stdout)
+
+    @unittest.skipUnless(shutil.which("node"), "node unavailable")
     def test_offline_javascript_counts_buy_and_hold_and_rejects_bad_data(self):
         script = r"""
 const vm=require('node:vm'),assert=require('node:assert/strict');
