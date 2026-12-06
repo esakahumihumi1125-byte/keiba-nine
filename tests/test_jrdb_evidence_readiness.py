@@ -173,6 +173,37 @@ class EvidenceReadinessTests(unittest.TestCase):
         with self.assertRaises(CoverageError):
             self.audit(p, e, t, z)
 
+    def test_supplied_number_outside_roster_cannot_be_rescued_by_id(self):
+        for collection in ("training", "previous"):
+            for bad in ("18", 1, False, [], {}):
+                with self.subTest(collection=collection,bad=bad):
+                    p,e,t,z = sample()
+                    row = t[0] if collection == "training" else z[0]
+                    row["horse_number"] = bad
+                    with self.assertRaises(CoverageError):
+                        self.audit(p,e,t,z)
+        # Explicitly absent number is valid with a matched ID.
+        p,e,t,z = sample()
+        z[0]["horse_number"] = None
+        self.assertEqual(self.audit(p,e,t,z)["races"][0]["pastRunRecords"],1)
+
+    def test_invalid_supplied_id_cannot_be_rescued_by_number(self):
+        for bad in (0, False, [], {}, 123):
+            p,e,t,z = sample()
+            z[0]["horse_id"] = bad
+            with self.assertRaises(CoverageError):
+                self.audit(p,e,t,z)
+
+    def test_training_placeholders_do_not_inflate_coverage(self):
+        for bad in ("   ", "\\t", False, [], {}, float("nan"), float("inf")):
+            p,e,t,z = sample()
+            t[0]["oikirisisu"] = bad
+            t[0]["oikirisisu_lastweek"] = bad
+            result = self.audit(p,e,t,z)
+            self.assertEqual(result["races"][0]["trainingRecords"],1)
+            self.assertEqual(result["races"][0]["lastWeekRecords"],0)
+            self.assertFalse(result["predictionsReady"])
+
     def test_broken_id_is_rejected(self):
         p, e, t, z = sample()
         t[0]["horse_id"] = "garbage"
