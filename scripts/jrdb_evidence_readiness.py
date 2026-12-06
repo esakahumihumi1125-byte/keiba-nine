@@ -5,6 +5,7 @@ prediction. Missing records are NOT fabricated, including first-time starters.
 This module cannot decide whether a horse is fit, fast, or suitable.
 """
 from datetime import datetime
+import math
 import re
 
 from jrdb_coverage import CoverageError, audit_race_coverage
@@ -22,7 +23,15 @@ LAST_WEEK_FIELDS = ("oikirisisu_lastweek", "oikiri_course_lastweek")
 
 
 def _present(value):
-    return value is not None and value != "" and value != " "
+    # Presence only, not quality: no whitespace, booleans, containers or
+    # nonfinite numeric placeholders may inflate training coverage.
+    if type(value) is str:
+        return bool(value.strip())
+    if type(value) is int:
+        return True
+    if type(value) is float:
+        return math.isfinite(value)
+    return False
 
 
 def _missing_previous_date(value):
@@ -89,14 +98,18 @@ def audit_evidence_coverage(programme, entries, training, previous, requested_da
             num, hid = row.get("horse_number"), row.get("horse_id")
             identity_number = by_number.get((key, num)) if isinstance(num, str) and NUMBER.fullmatch(num) else None
             identity_id = by_id.get((key, hid)) if isinstance(hid, str) and HORSE_ID.fullmatch(hid) else None
-            if isinstance(hid, str) and hid and not HORSE_ID.fullmatch(hid):
-                raise CoverageError("Malformed horse ID")
-            if isinstance(num, str) and num and not NUMBER.fullmatch(num):
-                raise CoverageError("Malformed horse number")
-            if hid and identity_id is None:
-                raise CoverageError("Unmatched horse ID")
-            if identity_id and identity_number and identity_id != identity_number:
-                raise CoverageError("Horse ID and horse number disagree")
+            if hid is not None and hid != "":
+                if type(hid) is not str or not HORSE_ID.fullmatch(hid):
+                    raise CoverageError("Malformed horse ID")
+                if identity_id is None:
+                    raise CoverageError("Unmatched horse ID")
+            if num is not None and num != "":
+                if type(num) is not str or not NUMBER.fullmatch(num):
+                    raise CoverageError("Malformed horse number")
+                # A supplied horse number must agree even when the number
+                # is absent from the roster, not just when both resolve.
+                if identity_id is not None and identity_number != identity_id:
+                    raise CoverageError("Horse ID and horse number disagree")
             identity = identity_id or identity_number
             if identity is None:
                 # No evidence is counted if its horse identity cannot be verified.

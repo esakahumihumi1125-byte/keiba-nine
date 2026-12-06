@@ -147,6 +147,16 @@ class AutomaticFactorTests(unittest.TestCase):
             self.assertTrue(all(h['factors']['pace']['points'] is not None
                                 for h in guarded['races'][0]['horses']))
 
+    def test_rotation_rejects_conflicting_or_malformed_horse_coordinates(self):
+        for number in ("18", "02", False, 1):
+            data = fixture()
+            data[2][0]["horse_number"] = number
+            with self.assertRaises(CoverageError):
+                self.score(data)
+        data = fixture()
+        data[2][0]["horse_number"] = None
+        self.assertEqual(self.score(data)["races"][0]["horses"][0]["factors"]["rotation"]["points"],.8)
+
     def test_odds_and_popularity_have_no_effect(self):
         data = fixture()
         before = self.score(data)

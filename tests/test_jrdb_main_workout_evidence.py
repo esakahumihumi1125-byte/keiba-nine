@@ -96,6 +96,9 @@ class MainWorkoutEvidenceTests(unittest.TestCase):
             [dict(workouts[0], oikirisisu=2500)],
             [dict(workouts[0], shimai=object())],
             [dict(workouts[0], horse_number="18", horse_id=None)],
+            [dict(workouts[0], horse_number="18")],
+            [dict(workouts[1], horse_id="2328aaa95a99")],
+            [dict(workouts[1], horse_id="2328aaa95a05")],
         ]
         for rows in invalid:
             with self.subTest(i=invalid.index(rows)), self.assertRaises(CoverageError):

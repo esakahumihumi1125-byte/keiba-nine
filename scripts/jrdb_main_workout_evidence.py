@@ -82,6 +82,12 @@ def audit_main_workouts(programme, entries, workouts, day):
             raise CoverageError("Invalid main workout id")
         number_link = num if (key, num) in by_number else None
         horse_link = by_id.get((key, hid)) if hid not in (None, "") else None
+        # When supplied, each identifier must independently match the
+        # same runner. One valid identifier cannot rescue a contradictory one.
+        if num not in (None, "") and number_link is None:
+            raise CoverageError("Unmatched main workout number")
+        if hid not in (None, "") and horse_link is None:
+            raise CoverageError("Unmatched main workout id")
         if number_link and horse_link and number_link != horse_link:
             raise CoverageError("Main workout identity conflict")
         matched = horse_link or number_link
