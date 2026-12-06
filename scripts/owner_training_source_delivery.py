@@ -85,10 +85,17 @@ def observe_training_source_delivery(programme, entries, training, recent, day,
                                 and NUMBER.fullmatch(num)
                                 and (key, num) in valid_entries) else None
         horse_id = by_id.get((key, hid)) if isinstance(hid, str) else None
-        # The independent research validator would reject unknown nonempty
-        # IDs. Never use a horse-number fallback to disguise an ID conflict.
-        if (isinstance(hid, str) and hid and horse_id is None
-                or num_id is not None and horse_id is not None and num_id != horse_id):
+        # Match the independent evidence/grade validator: each supplied
+        # identifier must be well formed, and an ID cannot rescue a supplied
+        # number that points outside the roster (or to another runner).
+        supplied_id = hid is not None and hid != ""
+        supplied_num = num is not None and num != ""
+        if (supplied_id and (type(hid) is not str
+                            or not HORSE_ID.fullmatch(hid)
+                            or horse_id is None)
+                or supplied_num and (type(num) is not str
+                                     or not NUMBER.fullmatch(num))
+                or supplied_id and supplied_num and num_id != horse_id):
             mismatched += 1
             continue
         identity = horse_id or num_id
