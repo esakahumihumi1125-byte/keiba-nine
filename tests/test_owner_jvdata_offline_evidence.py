@@ -441,6 +441,32 @@ class OfflineEvidenceTests(unittest.TestCase):
                         JvLocalCheckError, "OFFLINE_EVIDENCE_TARGET_CONFLICT"):
                     save_offline_review(chosen)
 
+    def test_revisioned_review_preserves_old_outputs_and_rejects_tampering(self):
+        report = self.report()
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {"LOCALAPPDATA": folder}):
+                source = save_private_local(report).with_suffix(".json")
+                raw = source.read_bytes()
+                legacy, _ = save_offline_review(source)
+                legacy_html = legacy.read_bytes()
+                legacy_json = legacy.with_suffix(".json").read_bytes()
+                first, _ = save_offline_review(source, revisioned=True)
+                self.assertNotEqual(first, legacy)
+                self.assertEqual(save_offline_review(source, revisioned=True)[0], first)
+                with patch("windows_arc_race_saved_history_review.render_evidence_html",
+                           return_value="<html>updated renderer</html>"):
+                    second, _ = save_offline_review(source, revisioned=True)
+                    self.assertNotEqual(first, second)
+                    self.assertEqual(save_offline_review(source, revisioned=True)[0], second)
+                self.assertEqual(source.read_bytes(), raw)
+                self.assertEqual(legacy.read_bytes(), legacy_html)
+                self.assertEqual(legacy.with_suffix(".json").read_bytes(), legacy_json)
+                first.write_text("<script>tampered</script>", encoding="utf-8")
+                with self.assertRaisesRegex(JvLocalCheckError,
+                                            "OFFLINE_EVIDENCE_TARGET_CONFLICT"):
+                    save_offline_review(source, revisioned=True)
+                self.assertEqual(list(source.parent.glob(".arc-race-evidence-*.tmp")), [])
+
     def test_no_saved_file_really_does_not_start_provider_read(self):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaisesRegex(

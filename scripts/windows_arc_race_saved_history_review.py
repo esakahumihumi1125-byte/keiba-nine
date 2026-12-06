@@ -5,6 +5,7 @@ HTTP, providers, payment, betting, GitHub or Render. It creates new
 research-only sanitized evidence views beside the original report.
 """
 import argparse
+import hashlib
 from datetime import datetime
 import json
 import os
@@ -53,11 +54,11 @@ def private_source(day=None, *, appdata=None):
     return max(options, key=lambda x: (x.stat().st_mtime_ns, x.name))
 
 
-def save_offline_review(source):
+def save_offline_review(source, *, revisioned=False):
     """Safe, atomic, create-only static HTML + sanitized evidence JSON."""
     if not isinstance(source, Path) or not (FILE.fullmatch(source.name) or DAY_FILE.fullmatch(source.name)):
         raise JvLocalCheckError("OFFLINE_EVIDENCE_BAD_INPUT")
-    if source.is_symlink() or not source.is_file():
+    if source.is_symlink() or source.parent.is_symlink() or not source.is_file():
         raise JvLocalCheckError("OFFLINE_EVIDENCE_BAD_INPUT")
     all_flat = DAY_FILE.fullmatch(source.name)
     if source.stat().st_size > (8_000_000 if all_flat else MAX_SAVED_BYTES):
@@ -69,11 +70,21 @@ def save_offline_review(source):
             raise CoverageError("Private report/date mismatch")
         html = render_saved_day_html(evidence) if all_flat else render_evidence_html(evidence)
         json_body = json.dumps(evidence, ensure_ascii=False, indent=2)
-    except (OSError, UnicodeError, ValueError, TypeError, CoverageError):
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError, CoverageError):
         raise JvLocalCheckError("OFFLINE_EVIDENCE_BAD_INPUT") from None
+    suffix = "-evidence"
+    if revisioned:
+        # Bind both rendered outputs, not just the source. A renderer
+        # update can produce a new review without overwriting old files.
+        digest = hashlib.sha256()
+        for body in (json_body, html):
+            encoded = body.encode("utf-8")
+            digest.update(len(encoded).to_bytes(8, "big"))
+            digest.update(encoded)
+        suffix += "-" + digest.hexdigest()[:24]
     targets = (
-        source.with_name(source.stem + "-evidence.json"),
-        source.with_name(source.stem + "-evidence.html"),
+        source.with_name(source.stem + suffix + ".json"),
+        source.with_name(source.stem + suffix + ".html"),
     )
     if all(p.is_file() and not p.is_symlink() for p in targets):
         # A pre-existing view is safe to reopen only if it still matches
@@ -120,7 +131,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         source = local_path(args.date) if args.all_flat else private_source(args.date)
-        target, result = save_offline_review(source)
+        target, result = save_offline_review(source, revisioned=True)
     except JvLocalCheckError as error:
         print("ARC_RACE_OFFLINE_EVIDENCE=" + str(error))
         return 1
