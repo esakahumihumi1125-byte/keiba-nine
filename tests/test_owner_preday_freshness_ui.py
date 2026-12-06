@@ -1,14 +1,33 @@
 """Owner forecast must not show old races as if they were current."""
 import sys
+import json
+from datetime import datetime, timezone, timedelta
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from owner_preday_forecast_ui import HTML, JS
+from owner_preday_forecast_ui import HTML, JS, with_chat_reference
 from private_service import HTML as HOME
 
 
 class OwnerForecastFreshnessTests(unittest.TestCase):
+    def test_chat_reference_is_separate_date_limited_and_never_changes_forecast(self):
+        jst = timezone(timedelta(hours=9))
+        now = datetime(2026, 12, 6, 14, 32, tzinfo=jst)
+        data = {"date":"2026-12-06","track":"中京","race":11,"time":"15:40",
+                "first":[11,5],"second":[11,5,12,10,13],"third":[11,5,12,10,13,7,4]}
+        page = with_chat_reference(HTML, json.dumps(data), now=now)
+        self.assertIn("チャット分析版（別枠・参考）", page)
+        self.assertIn("参考組合せ 40点", page)
+        self.assertIn("4,000円", page)
+        self.assertIn("既存予想・収支には反映しません", page)
+        self.assertNotIn("fpChatReference", JS)
+        self.assertEqual(with_chat_reference(HTML,json.dumps(data),now=now+timedelta(days=1)),HTML)
+        self.assertIn("発走予定時刻を経過",with_chat_reference(HTML,json.dumps(data),now=now+timedelta(hours=2)))
+        for bad in ({**data,"track":"<script>"},{**data,"first":[11,11]},
+                    {**data,"third":list(range(1,19))}):
+            self.assertEqual(with_chat_reference(HTML,json.dumps(bad),now=now),HTML)
+
     def test_stale_races_hidden_before_any_cards_are_rendered(self):
         self.assertIn("function todayJst()", JS)
         self.assertIn("timeZone:'Asia/Tokyo'", JS)
