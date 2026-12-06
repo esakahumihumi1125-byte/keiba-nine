@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from owner_preday_forecast_ui import HTML, JS, with_chat_reference, chat_reference_history
+from owner_preday_forecast_ui import (HTML, JS, with_chat_reference,
+                                      chat_reference_history, with_current_chat_references)
 from private_service import HTML as HOME
 
 
@@ -75,6 +76,25 @@ class OwnerForecastFreshnessTests(unittest.TestCase):
             self.assertNotIn("中京11R",view)
             self.assertIn("形式を確認できません",view)
         self.assertNotIn("中京11R",chat_reference_history(raw,selected_day="<script>",now=now))
+
+    def test_current_chat_reference_set_filters_and_groups_validated_today(self):
+        now = datetime(2026,12,6,16,8,tzinfo=timezone(timedelta(hours=9)))
+        item = {"date":"2026-12-06","track":"中京","race":11,"time":"15:40",
+                "first":[11,5],"second":[11,5,12,10,13],"third":[11,5,12,10,13,7,4]}
+        other = {**item,"track":"阪神","race":12}
+        old = {**item,"date":"2026-12-05","track":"中山"}
+        page = with_current_chat_references(HTML,json.dumps([item,other,old]),now=now)
+        self.assertIn("登録済み 2R",page)
+        self.assertIn("中京11R｜チャット分析",page)
+        self.assertIn("阪神12R｜チャット分析",page)
+        self.assertNotIn("中山11R｜チャット分析",page)
+        self.assertEqual(page.count('id="fpChatReference"'),1)
+        self.assertEqual(page.count("参考組合せ 40点"),2)
+        self.assertIn("発走予定時刻を経過",page)
+        self.assertIn("登録済み 1R",with_current_chat_references(HTML,json.dumps(item),now=now))
+        for invalid in ([item,item],[item,{**old,"race":13}],[item,{**other,"date":"2026-12-07"}]):
+            self.assertEqual(with_current_chat_references(HTML,json.dumps(invalid),now=now),HTML)
+        self.assertEqual(with_current_chat_references(HTML,json.dumps(old),now=now),HTML)
 
     def test_stale_races_hidden_before_any_cards_are_rendered(self):
         self.assertIn("function todayJst()", JS)
