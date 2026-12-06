@@ -1553,7 +1553,18 @@ def create_app(settings=None):
                 '/owner-preday-forecast.css': (FORECAST_CSS, 'text/css; charset=utf-8'),
             }[path]
             if path == '/owner-preday-forecast':
-                page = with_chat_reference(page, settings.get("KEIBA_OWNER_CHAT_REFERENCE_JSON"))
+                chat_raw = settings.get("KEIBA_OWNER_CHAT_REFERENCE_JSON")
+                compare_forecast = None
+                if chat_raw:
+                    try:
+                        plain = settings.get("KEIBA_OWNER_FORECAST_JSON", "")
+                        compressed = settings.get(OWNER_FORECAST_ENV_KEY, "")
+                        if plain or compressed:
+                            compare_forecast = (decode_plain_owner_snapshot(plain)
+                                                if plain else decode_forecast(compressed))
+                    except OwnerForecastError:
+                        pass
+                page = with_chat_reference(page, chat_raw, forecast=compare_forecast)
             return response('200 OK', page, mime)
         if method == 'GET' and path in ('/owner-races', '/owner-race-workbench.js', '/owner-race-workbench.css'):
             code, mime = {
