@@ -53,6 +53,8 @@ class MainWorkoutEvidenceTests(unittest.TestCase):
         self.assertEqual(report["summary"]["runnersWithRecentWorkout"], 2)
         self.assertEqual(report["summary"]["runnersWithIndex"], 1)
         self.assertEqual(report["summary"]["runnersWithDatedIndexTime"], 1)
+        self.assertEqual(report["summary"]["runnersWithPriorSevenDaysIndexTime"], 1)
+        self.assertFalse(report["priorSevenDaysPairPrestartAvailabilityVerified"])
         tokyo = next(x for x in report["races"] if x["track"] == "東京")
         self.assertEqual(tokyo["registered"], 2)
         self.assertEqual(tokyo["sourceWorkoutRows"], 2)
@@ -81,6 +83,29 @@ class MainWorkoutEvidenceTests(unittest.TestCase):
         self.assertEqual(report["summary"]["workoutRows"], 3)
         self.assertEqual(report["summary"]["runnersWithWorkout"], 2)
         self.assertEqual(report["summary"]["runnersWithIndex"], 1)
+
+    def test_recent_complete_pair_must_be_on_one_strictly_prior_week_row(self):
+        _, programme, entries, workouts = fixture()
+        base = workouts[0]
+        for date, expected in (("20261025",1),("20261024",0),
+                               ("20261031",1),("20261101",0),(None,0)):
+            report = audit_main_workouts(programme,entries,
+                                         [dict(base,exercise_date=date)],DAY)
+            self.assertEqual(report["summary"]["runnersWithPriorSevenDaysIndexTime"],expected)
+            self.assertEqual(report["summary"]["runnersWithDatedIndexTime"],int(date is not None))
+            self.assertFalse(report["trainingGradeReady"])
+        rows = [dict(base,exercise_date="20261024"),
+                dict(base,exercise_date="20261030",shimai=None),
+                dict(base,exercise_date="20261031",oikirisisu=0)]
+        report = audit_main_workouts(programme,entries,rows,DAY)
+        horse = next(x for x in report["races"] if x["track"]=="東京")["runners"][0]
+        self.assertTrue(horse["withinSevenDaysRecorded"])
+        self.assertTrue(horse["datedIndexTimePairRecorded"])
+        self.assertFalse(horse["priorSevenDaysIndexTimePairRecorded"])
+        self.assertIsNone(horse["trainingScore30"])
+        self.assertEqual(report["summary"]["runnersWithPriorSevenDaysIndexTime"],0)
+        report = audit_main_workouts(programme,entries,rows+[dict(base,exercise_date="20261031")],DAY)
+        self.assertEqual(report["summary"]["runnersWithPriorSevenDaysIndexTime"],1)
 
     def test_identity_errors_future_dates_and_invalid_indexes_fail_closed(self):
         _, programme, entries, workouts = fixture()
