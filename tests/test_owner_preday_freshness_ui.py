@@ -28,6 +28,32 @@ class OwnerForecastFreshnessTests(unittest.TestCase):
                     {**data,"third":list(range(1,19))}):
             self.assertEqual(with_chat_reference(HTML,json.dumps(bad),now=now),HTML)
 
+    def test_chat_comparison_uses_only_same_date_race_and_time(self):
+        now = datetime(2026,12,6,16,8,tzinfo=timezone(timedelta(hours=9)))
+        item = {"date":"2026-12-06","track":"中京","race":11,"time":"15:40",
+                "first":[11,5],"second":[11,5,12,10,13],"third":[11,5,12,10,13,7,4]}
+        race = {"track":"中京","race":11,"time":"15:40","course":"ダ1800","field":16,
+                "rank":[11,5,12,10,13,7,4],"first":[11,5],"second":[11,5,12,10,13],
+                "third":[11,5,12,10,13,7,4],"points":40,"confidence":3,"status":"買い候補",
+                "headNames":[None,None],"note":"研究用","provisional":True,
+                "jraOfficialConfirmed":False,"fullFactorVerified":False}
+        forecast = {"schema":"keiba-nine-private-preday-review-v1","date":item["date"],"races":[race]}
+        page = with_chat_reference(HTML,json.dumps(item),forecast=forecast,now=now)
+        self.assertIn("共通 40点／チャットのみ 0点／ARCのみ 0点",page)
+        self.assertIn("発走予定時刻を経過",page)
+        for other in ({**forecast,"date":"2026-12-05"},
+                      {**forecast,"races":[{**race,"race":10}]},
+                      {**forecast,"races":[{**race,"time":"15:45"}]},
+                      {**forecast,"races":[{**race,"points":41}]}):
+            page = with_chat_reference(HTML,json.dumps(item),forecast=other,now=now)
+            self.assertIn("比較は保留",page)
+            self.assertNotIn("共通 40点",page)
+        other = {**race,"rank":[5,11,12,10,13,7,4],
+                 "first":[5],"second":[5,11,12,10,13],"third":[5,11,12,10,13,7,4],
+                 "headNames":[None],"points":20}
+        page = with_chat_reference(HTML,json.dumps(item),forecast={**forecast,"races":[other]},now=now)
+        self.assertIn("共通 20点／チャットのみ 20点／ARCのみ 0点",page)
+
     def test_stale_races_hidden_before_any_cards_are_rendered(self):
         self.assertIn("function todayJst()", JS)
         self.assertIn("timeZone:'Asia/Tokyo'", JS)
