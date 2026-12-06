@@ -91,6 +91,68 @@ def with_chat_reference(page, raw, *, forecast=None, now=None, selected_day=None
     return page.replace('<details class="warning forecast-notice">', body+'<details class="warning forecast-notice">',1)
 
 
+def _chat_reference_sections(raw, *, forecast=None, now=None):
+    """Validate the entire configured reference set before showing any entry."""
+    import json
+    import re
+    from datetime import datetime, date, timezone, timedelta
+    clock = (now or datetime.now(timezone(timedelta(hours=9)))).astimezone(
+        timezone(timedelta(hours=9)))
+    today = clock.date().isoformat()
+    if not isinstance(raw, str) or not 0 < len(raw) <= 100000:
+        raise ValueError("Missing reference set")
+    parsed = json.loads(raw)
+    entries = parsed if isinstance(parsed,list) else [parsed]
+    if not 1 <= len(entries) <= 72:
+        raise ValueError("Invalid reference count")
+    valid, seen = [], set()
+    marker = '<details class="warning forecast-notice">'
+    for entry in entries:
+        if not isinstance(entry,dict):
+            raise ValueError("Invalid reference entry")
+        day = entry.get("date")
+        if not isinstance(day,str) or not re.fullmatch(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}",day):
+            raise ValueError("Invalid reference date")
+        if date.fromisoformat(day).isoformat() != day or day > today:
+            raise ValueError("Future or invalid reference date")
+        rendered = with_chat_reference(marker,json.dumps(entry),forecast=forecast,
+                                       selected_day=day,now=clock)
+        if rendered == marker:
+            raise ValueError("Invalid reference formation")
+        key = day,entry["track"],entry["race"]
+        if key in seen:
+            raise ValueError("Duplicate reference race")
+        seen.add(key)
+        section = rendered.removesuffix(marker).replace(' id="fpChatReference"','',1)
+        valid.append((key,section))
+    return sorted(valid)
+
+
+def with_current_chat_references(page, raw, *, forecast=None, now=None):
+    """Show only today's validated references; past days use the history page."""
+    from datetime import datetime, timezone, timedelta
+    jst = timezone(timedelta(hours=9))
+    clock = (now or datetime.now(jst)).astimezone(jst)
+    marker = '<details class="warning forecast-notice">'
+    try:
+        sections = _chat_reference_sections(raw, forecast=forecast, now=clock)
+    except (ValueError,TypeError,KeyError,OverflowError):
+        return page
+    today = clock.date().isoformat()
+    sections = [(key,section) for key,section in sections if key[0] == today]
+    if not sections:
+        return page
+    # A concise grouped view prevents a multi-race reference set from
+    # burying the existing meeting/race navigation.
+    body = '<section id="fpChatReference"><h2>本日のチャット分析（参考）</h2>'
+    body += '<p class="hint">登録済み '+str(len(sections))+'R。正式採点・固定記録・収支とは別。</p>'
+    for key,section in sections:
+        body += ('<details><summary>'+key[1]+str(key[2])+'R｜チャット分析</summary>'
+                 +section+'</details>')
+    body += '</section>'
+    return page.replace(marker,body+marker,1)
+
+
 def chat_reference_history(raw, *, forecast=None, selected_day=None, now=None):
     """Standalone read-only history, deliberately separate from current forecast JS."""
     import json
@@ -109,34 +171,7 @@ def chat_reference_history(raw, *, forecast=None, selected_day=None, now=None):
             '<p class="hint">設定に保存された資料のみ。発走前署名・正式結果・'
             '100円収支ではありません。過去の記録を新しい予想として表示しません。</p>')
     try:
-        if not isinstance(raw, str) or not 0 < len(raw) <= 100000:
-            raise ValueError()
-        parsed = json.loads(raw)
-        entries = parsed if isinstance(parsed,list) else [parsed]
-        if not 1 <= len(entries) <= 72:
-            raise ValueError()
-        valid = []
-        seen = set()
-        marker = '<details class="warning forecast-notice">'
-        for entry in entries:
-            if not isinstance(entry,dict):
-                raise ValueError()
-            day = entry.get("date")
-            if not isinstance(day,str) or not re.fullmatch(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}",day):
-                raise ValueError()
-            if date.fromisoformat(day).isoformat() != day or day > today:
-                raise ValueError()
-            rendered = with_chat_reference(marker,json.dumps(entry),forecast=forecast,
-                                           selected_day=day,now=clock)
-            if rendered == marker:
-                raise ValueError()
-            key = day,entry["track"],entry["race"]
-            if key in seen:
-                raise ValueError()
-            seen.add(key)
-            # Only the strictly validated static section is used, with unique id.
-            rendered = rendered.removesuffix(marker).replace(' id="fpChatReference"','',1)
-            valid.append((key,rendered))
+        valid = _chat_reference_sections(raw, forecast=forecast, now=clock)
         days = sorted({key[0] for key,_ in valid},reverse=True)
         day = selected_day if selected_day is not None else days[0]
         if day not in days:

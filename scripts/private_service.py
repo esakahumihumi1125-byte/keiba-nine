@@ -156,7 +156,7 @@ from manual_purchase_book import HTML as PURCHASE_HTML, JS as PURCHASE_JS, CSS a
 from owner_backup import HTML as BACKUP_HTML, JS as BACKUP_JS, CSS as BACKUP_CSS
 from owner_factor_scorecard import HTML as SCORE_HTML, JS as SCORE_JS, CSS as SCORE_CSS
 from owner_race_workbench import HTML as WORKBENCH_HTML, JS as WORKBENCH_JS, CSS as WORKBENCH_CSS
-from owner_preday_forecast_ui import HTML as FORECAST_HTML, JS as FORECAST_JS, CSS as FORECAST_CSS, with_chat_reference, chat_reference_history
+from owner_preday_forecast_ui import HTML as FORECAST_HTML, JS as FORECAST_JS, CSS as FORECAST_CSS, with_chat_reference, chat_reference_history, with_current_chat_references
 from owner_decision_receipt import (issue_decision_captures, verify_decision_captures,
                                     DecisionReceiptError)
 from owner_decision_audit_ui import HTML as DECISION_HTML, JS as DECISION_JS, CSS as DECISION_CSS
@@ -1573,7 +1573,7 @@ def create_app(settings=None):
                     page = chat_reference_history(chat_raw, forecast=compare_forecast,
                                                   selected_day=None if query == {"chat_history":["1"]} else "")
                 else:
-                    page = with_chat_reference(page, chat_raw, forecast=compare_forecast)
+                    page = with_current_chat_references(page, chat_raw, forecast=compare_forecast)
                     page = page.replace('<details class="warning forecast-notice">',
                         '<p class="hint"><a href="/owner-preday-forecast?chat_history=1">チャット分析履歴を見る（参考）</a></p>'
                         '<details class="warning forecast-notice">',1)
