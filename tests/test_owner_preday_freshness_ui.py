@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from owner_preday_forecast_ui import HTML, JS, with_chat_reference
+from owner_preday_forecast_ui import HTML, JS, with_chat_reference, chat_reference_history
 from private_service import HTML as HOME
 
 
@@ -53,6 +53,28 @@ class OwnerForecastFreshnessTests(unittest.TestCase):
                  "headNames":[None],"points":20}
         page = with_chat_reference(HTML,json.dumps(item),forecast={**forecast,"races":[other]},now=now)
         self.assertIn("共通 20点／チャットのみ 20点／ARCのみ 0点",page)
+
+    def test_chat_history_separates_days_and_rejects_invalid_archive(self):
+        now = datetime(2026,12,7,9,0,tzinfo=timezone(timedelta(hours=9)))
+        item = {"date":"2026-12-06","track":"中京","race":11,"time":"15:40",
+                "first":[11,5],"second":[11,5,12,10,13],"third":[11,5,12,10,13,7,4]}
+        other = {**item,"date":"2026-12-05","track":"阪神"}
+        raw = json.dumps([item,other])
+        page = chat_reference_history(raw,selected_day="2026-12-06",now=now)
+        self.assertIn("中京11R",page)
+        self.assertNotIn("阪神11R",page)
+        self.assertIn("発走予定時刻を経過",page)
+        self.assertIn("chat_date=2026-12-05",page)
+        self.assertNotIn("<script",page)
+        self.assertNotIn("fpFreeze",page)
+        self.assertEqual(with_chat_reference(HTML,json.dumps(item),now=now),HTML)
+        self.assertIn("中京11R",chat_reference_history(json.dumps(item),now=now))
+        for bad in ([item,item],[item,{**other,"date":"2026-12-08"}],
+                    [item,{**other,"track":"<script>"}]):
+            view = chat_reference_history(json.dumps(bad),now=now)
+            self.assertNotIn("中京11R",view)
+            self.assertIn("形式を確認できません",view)
+        self.assertNotIn("中京11R",chat_reference_history(raw,selected_day="<script>",now=now))
 
     def test_stale_races_hidden_before_any_cards_are_rendered(self):
         self.assertIn("function todayJst()", JS)
