@@ -108,7 +108,7 @@ function table(headers,rows){const root=el('div',undefined,'table-scroll');
  const tbody=el('tbody');for(const values of rows){const tr=el('tr');
   for(const v of values)tr.append(el('td',v));tbody.append(tr);}t.append(tbody);
  root.append(t);return root;}
-function check(v){
+function check(v,day){
  if(!v||v.version!=='keiba-100yen-review-1'||v.unitYen!==100||
   v.actualPurchase!==false||!Array.isArray(v.races)||
   !Array.isArray(v.venueBreakdown)||!Number.isInteger(v.reviewedRaces)||
@@ -117,12 +117,59 @@ function check(v){
   v.totalInvestedYen<0||!Number.isSafeInteger(v.pendingStakeYen)||
   v.pendingStakeYen<0||!Number.isSafeInteger(v.totalReturnedYen)||
   v.totalReturnedYen<0)throw Error('集計形式が一致しません');
+ const seen=new Set(),venues=new Map();
+ let reviewed=0,pending=0,invested=0,returned=0,pendingStake=0;
+ const money=x=>Number.isSafeInteger(x)&&x>=0;
+ const ratioMatches=(roi,paid,stake)=>stake?
+  typeof roi==='number'&&Number.isFinite(roi)&&Math.abs(roi-paid/stake*100)<=0.0500001:
+  roi===null;
+ for(const row of v.races){
+  if(!row||row.date!==day||!JRA_TRACKS.has(row.track)||
+     !Number.isInteger(row.race)||row.race<1||row.race>12||
+     !['pending','verified_result'].includes(row.status)||
+     [row.trifectaPoints,row.trioPoints].some(n=>!Number.isInteger(n)||n<0||n>48)||
+     row.trifectaPoints+row.trioPoints===0)
+   throw Error('対象日・レース・点数が不一致');
+  const key=row.track+'|'+row.race;
+  if(seen.has(key))throw Error('レースが重複');
+  seen.add(key);
+  const stake=(row.trifectaPoints+row.trioPoints)*100;
+  const a=venues.get(row.track)||{reviewed:0,pending:0,invested:0,returned:0,pendingStake:0};
+  if(row.status==='pending'){
+   if(row.investedYen!==null||row.returnedYen!==null)
+    throw Error('結果待ちを確定収支に算入できません');
+   pending++;pendingStake+=stake;a.pending++;a.pendingStake+=stake;
+  }else{
+   if(row.investedYen!==stake||!money(row.returnedYen)||row.returnedYen>2000000000)
+    throw Error('確認済みの収支が不一致');
+   reviewed++;invested+=stake;returned+=row.returnedYen;
+   a.reviewed++;a.invested+=stake;a.returned+=row.returnedYen;
+  }
+  venues.set(row.track,a);
+ }
+ if(v.reviewedRaces!==reviewed||v.pendingRaces!==pending||
+    v.totalInvestedYen!==invested||v.totalReturnedYen!==returned||
+    v.pendingStakeYen!==pendingStake||v.totalProfitYen!==returned-invested||
+    !ratioMatches(v.roiPercent,returned,invested)||
+    v.venueBreakdown.length!==venues.size)
+  throw Error('全体集計がレース別記録と不一致');
+ const seenVenues=new Set();
+ for(const row of v.venueBreakdown){
+  const a=venues.get(row?.track);
+  if(!a||seenVenues.has(row.track)||row.reviewedRaces!==a.reviewed||
+     row.pendingRaces!==a.pending||row.investedYen!==a.invested||
+     row.returnedYen!==a.returned||row.pendingStakeYen!==a.pendingStake||
+     row.profitYen!==a.returned-a.invested||
+     !ratioMatches(row.roiPercent,a.returned,a.invested))
+   throw Error('開催場別集計が不一致');
+  seenVenues.add(row.track);
+ }
  return v;
 }
 function clear(){for(const k of ['summary','venue','races'])$(k).replaceChildren();
  $('coverage').textContent='';}
-function draw(input){
- const v=check(input),total=$('summary');clear();
+function draw(input,day){
+ const v=check(input,day),total=$('summary');clear();
  total.append(stat('結果確認済み',v.reviewedRaces+'R'),
   stat('結果待ち',v.pendingRaces+'R'),
   stat('固定済み100円仮想投資（結果待ち含む）',
@@ -877,12 +924,12 @@ $('load').onclick=async()=>{
  button.disabled=true;$('status').textContent='本人用の固定済み予想を確認中…';
  try{
   const {body,signed,serverArchived}=await readReport(day);
-  if(seq!==request)return;
+  if(seq!==request||$('day').value!==day)return;
   if(!body.available){
    $('status').textContent='この日の発走前固定済み買い目は未登録です（この端末・接続先で未確認）。別端末の記録は未確認です。仮想収支を作成していません。';
    return;
   }
-  draw(body.review);
+  draw(body.review,day);
   $('status').textContent=serverArchived?
    '非公開サーバーに保存した署名付き研究記録。公式発走時刻と結果は未照合・実購入ではありません。':
    signed?

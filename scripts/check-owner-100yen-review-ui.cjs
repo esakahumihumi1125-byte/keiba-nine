@@ -463,7 +463,9 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
    {date:'2099-01-02',track:'東京',race:2,status:'pending',
     trifectaPoints:30,trioPoints:0,investedYen:null,returnedYen:null,
     trifectaMissReason:null}
-  ],venueBreakdown:[],reviewedRaces:1,pendingRaces:1,
+  ],venueBreakdown:[{track:'東京',reviewedRaces:1,pendingRaces:1,
+    investedYen:4000,returnedYen:0,profitYen:-4000,pendingStakeYen:3000,
+    trifectaHits:0,trioHits:0,roiPercent:0}],reviewedRaces:1,pendingRaces:1,
   totalInvestedYen:4000,totalReturnedYen:0,totalProfitYen:-4000,
   roiPercent:0,firstCandidateHits:0,firstCandidateEligibleRaces:1,
   pendingStakeYen:3000,note:'架空の検証'
@@ -480,6 +482,25 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  await new Promise(r=>setImmediate(r));
  assert.equal(badStake.get('summary').children.length,0);
  assert.match(badStake.get('status').textContent,/安全な集計ができません/);
+ for(const mutate of [
+  x=>x.races[0].date='2099-01-03',
+  x=>x.races[1].race=1,
+  x=>x.races[1].investedYen=3000,
+  x=>x.pendingStakeYen=0,
+  x=>x.totalReturnedYen=1000,
+  x=>x.totalProfitYen=2000,
+  x=>x.roiPercent=123,
+  x=>x.venueBreakdown[0].pendingStakeYen=0,
+  x=>x.venueBreakdown[0].track='阪神',
+ ]){
+  const invalid=JSON.parse(JSON.stringify(fake));mutate(invalid);
+  const rejected=boot('?date=2099-01-02',invalid);
+  await new Promise(r=>setImmediate(r));
+  assert.equal(rejected.get('summary').children.length,0);
+  assert.equal(rejected.get('races').children.length,0);
+  assert.match(rejected.get('status').textContent,/安全な集計ができません/);
+  assert.equal(rejected.storage.size,0);
+ }
  const t=d.get('races').children[0].children[0];
  const head=t.children[0].children[0];
  assert.ok(head.children.some(x=>x.textContent==='3連単の検証'));
