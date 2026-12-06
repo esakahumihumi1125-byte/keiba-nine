@@ -65,6 +65,7 @@ def audit_main_workouts(programme, entries, workouts, day):
     per_horse = {(key, num): {
         "rows": 0, "dated": False, "recent": False,
         "index": False, "finish": False, "paired": False,
+        "prior_week_pair": False,
     } for key, num in by_number}
     race_rows = {key: 0 for key in keys}
     today = datetime.strptime(day, "%Y%m%d").date()
@@ -100,6 +101,7 @@ def audit_main_workouts(programme, entries, workouts, day):
             raise CoverageError("Too many workouts for one runner")
         raw_date = row.get("exercise_date")
         dated = False
+        days = None
         if raw_date not in (None, ""):
             if not _valid_date(raw_date):
                 raise CoverageError("Invalid main workout exercise date")
@@ -121,6 +123,12 @@ def audit_main_workouts(programme, entries, workouts, day):
         observed["finish"] |= finish
         if has_index and finish and dated:
             observed["paired"] = True
+            # Strictly preceding seven calendar days; same-day records
+            # lack independent proof of availability before the start.
+            # An old complete row and a recent incomplete row must not
+            # be combined into a fictitious recent complete workout.
+            if 1 <= days <= 7:
+                observed["prior_week_pair"] = True
     by_coord = {(r["track"], r["race"]): r["racekey"] for r in programme}
     result = []
     for race in base["races"]:
@@ -138,6 +146,7 @@ def audit_main_workouts(programme, entries, workouts, day):
                 "mainIndexRecorded": stats["index"],
                 "finalTimeRecorded": stats["finish"],
                 "datedIndexTimePairRecorded": stats["paired"],
+                "priorSevenDaysIndexTimePairRecorded": stats["prior_week_pair"],
                 "trainingGrade": "未評価",
                 "trainingScore30": None,
                 "modelCalibrated": False,
@@ -154,6 +163,8 @@ def audit_main_workouts(programme, entries, workouts, day):
             "runnersWithFinalTime": sum(r["finalTimeRecorded"] for r in runners),
             "runnersWithDatedIndexTime": sum(
                 r["datedIndexTimePairRecorded"] for r in runners),
+            "runnersWithPriorSevenDaysIndexTime": sum(
+                r["priorSevenDaysIndexTimePairRecorded"] for r in runners),
             "runners": runners,
             "workoutIndexCalibrated": False,
             "officialJraVerified": False,
@@ -172,7 +183,10 @@ def audit_main_workouts(programme, entries, workouts, day):
             "runnersWithIndex": sum(r["runnersWithIndex"] for r in result),
             "runnersWithDatedIndexTime": sum(
                 r["runnersWithDatedIndexTime"] for r in result),
+            "runnersWithPriorSevenDaysIndexTime": sum(
+                r["runnersWithPriorSevenDaysIndexTime"] for r in result),
         },
+        "priorSevenDaysPairPrestartAvailabilityVerified": False,
         "sourceRequestsRequired": ["tra", "tky", "tch"],
         "sourceFamily": "jrdb_tch_owner_prestart",
         "researchOnly": True, "privateOwnerOnly": True,
@@ -184,6 +198,8 @@ def audit_main_workouts(programme, entries, workouts, day):
         "changesExistingReceipts": False, "changesExistingRoi": False,
         "additionalPaidReadsAfterSource": 0,
         "note": ("JRDB本追切の調教日・終い・追切指数の記録有無だけを集計。"
+                 "発走日の前1〜7日に指数と終いが同一行にある頭数も別集計。"
+                 "当日・古い調教はこの件数から除外し、公開時刻は未認証。"
                  "指数0や未発表は観測扱いにしません。未評価を勝手に補完せず、"
                  "正式な調教30点や3連単・購入・回収率には反映しません。"),
     }
