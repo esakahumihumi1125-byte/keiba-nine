@@ -195,7 +195,7 @@ class EvidenceReadinessTests(unittest.TestCase):
                 self.audit(p,e,t,z)
 
     def test_training_placeholders_do_not_inflate_coverage(self):
-        for bad in ("   ", "\\t", False, [], {}, float("nan"), float("inf")):
+        for bad in ("   ", "\t", "\n", False, [], {}, float("nan"), float("inf")):
             p,e,t,z = sample()
             t[0]["oikirisisu"] = bad
             t[0]["oikirisisu_lastweek"] = bad
