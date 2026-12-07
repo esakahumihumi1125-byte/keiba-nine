@@ -8,6 +8,7 @@ Never publish the resulting hints or return horse-level provider records.
 """
 import math
 from collections import defaultdict
+from evaluation_policy import OWNER_FORMAL_FACTORS
 from jrdb_coverage import audit_race_coverage, CoverageError
 from jrdb_evidence_readiness import audit_evidence_coverage, HORSE_ID, NUMBER
 
@@ -33,7 +34,7 @@ def _grade(oikiri, finish):
     return next(grade for boundary, grade in THRESHOLDS if lower >= boundary)
 
 
-def build_training_hints(programme, entries, training, requested_date):
+def _build_training_hints(programme, entries, training, requested_date, *, numeric=False):
     """Return an INTERNAL number-level candidate grade, with no published data.
 
     Requires an unambiguous horse-id or horse-number join. Audit first, then
@@ -52,6 +53,7 @@ def build_training_hints(programme, entries, training, requested_date):
 
     matched = {}
     statuses = {}
+    lower_indices = {}
     for row in training:
         key, num, hid = row["racekey"], row.get("horse_number"), row.get("horse_id")
         if key not in valid_keys:
@@ -67,7 +69,10 @@ def build_training_hints(programme, entries, training, requested_date):
         race_number = (key, number)
         if race_number in matched:
             raise CoverageError("Duplicate workout analysis for same runner")
-        matched[race_number] = _grade(_index(row.get("oikirisisu")), _index(row.get("siagarisisu")))
+        oikiri, finish = _index(row.get("oikirisisu")), _index(row.get("siagarisisu"))
+        matched[race_number] = _grade(oikiri, finish)
+        if numeric and oikiri is not None and finish is not None:
+            lower_indices[race_number] = min(oikiri, finish)
         statuses[race_number] = ("missing_training_indices"
             if matched[race_number] == "未評価" else "assessed")
 
@@ -77,14 +82,79 @@ def build_training_hints(programme, entries, training, requested_date):
         grades = {}
         for number in sorted(roster[key]):
             grades[number] = matched.get((key, number), "未評価")
-        by_race.append({
+        result = {
             "racekey": key, "track": race["track"], "race": race["race"],
             "gradesByNumber": grades,
             "assessmentStatusByNumber": {n: statuses.get((key, n), "no_linked_training_record") for n in grades},
             "researchOnly": True,
             "predictionReady": False
-        })
+        }
+        if numeric:
+            result = _numeric_research_race(race, roster[key], lower_indices)
+        by_race.append(result)
     return by_race
+
+
+def build_training_hints(programme, entries, training, requested_date):
+    return _build_training_hints(programme, entries, training, requested_date)
+
+
+def _numeric_research_race(race, roster, lower_indices):
+    """A separate within-field numeric comparator, not a calibrated grade.
+
+    The weaker of the two provider indices is the same conservative signal
+    used by the existing bands. Midrank retains distinctions within a band
+    without breaking genuine ties. Only a complete active cohort is compared.
+    """
+    key = race["racekey"]
+    weight = OWNER_FORMAL_FACTORS["training"]
+    active = sorted(n for n, entry in roster.items()
+                    if entry.get("withdrawn_flag") == "0")
+    reason = None
+    if (type(race.get("headcount")) is not int
+            or race["headcount"] != len(roster)
+            or not 4 <= len(roster) <= 18):
+        reason = "roster_incomplete"
+    elif any(entry.get("withdrawn_flag") not in ("0", "1")
+             for entry in roster.values()):
+        reason = "withdrawal_unknown"
+    elif len(active) < 4:
+        reason = "too_few_active"
+    elif any((key, n) not in lower_indices for n in active):
+        reason = "missing_training_indices"
+    points = {n: None for n in active}
+    if reason is None:
+        values = [lower_indices[key, n] for n in active]
+        for n, value in zip(active, values):
+            below = sum(x < value for x in values)
+            tied = sum(x == value for x in values)
+            points[n] = round(weight * (2 * below + tied - 1)
+                              / (2 * (len(values) - 1)), 4)
+    return {
+        "track": race["track"], "race": race["race"],
+        "researchPointsByNumber": points,
+        "weight": weight, "holdReason": reason,
+        "researchOnly": True, "modelCalibrated": False,
+        "prestartAvailabilityVerified": False,
+        "formalGradeReady": False, "predictionReady": False,
+    }
+
+
+def build_training_numeric_research(programme, entries, training, requested_date):
+    """Internal comparison for later validation; never publish as provider grades.
+
+    No new reads, no results, no time-of-publication assertion, no changes
+    to existing band assessments or forecasts. Raw indices are not returned.
+    """
+    return {
+        "version": "training-numeric-research-1",
+        "date": requested_date,
+        "races": _build_training_hints(programme, entries, training,
+                                       requested_date, numeric=True),
+        "researchOnly": True, "modelCalibrated": False,
+        "formalGradeReady": False, "predictionReady": False,
+        "newProviderRequests": 0,
+    }
 
 
 def summarize_training_hints(hints):
