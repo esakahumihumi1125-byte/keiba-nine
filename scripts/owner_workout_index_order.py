@@ -11,7 +11,9 @@ import re
 
 from jrdb_coverage import CoverageError
 from jrdb_evidence_readiness import NUMBER, HORSE_ID
-from jrdb_training_hypothesis import build_training_hints, _index, _grade
+from jrdb_training_hypothesis import (
+    build_training_hints, build_training_numeric_research, _index, _grade,
+)
 
 VERSION = "owner-workout-index-order-1"
 JST = timezone(timedelta(hours=9))
@@ -178,3 +180,75 @@ def workout_index_order(programme, entries, training, report, day, *, now):
             continue
     result["studiedRaceCount"] = len(result["races"])
     return result
+
+
+def workout_numeric_comparison(programme, entries, training, order, day, *, now):
+    """Derive a separate 30-point research view from a same-request order.
+
+    Never changes the signed order, draft, or official assessment. The
+    caller has already checked the draft roster via workout_index_order.
+    Repeat time and exact number checks before exposing derived points.
+    """
+    if (not isinstance(order, dict) or order.get("version") != VERSION
+            or order.get("date") != day
+            or order.get("researchOnly") is not True
+            or order.get("privateOwnerOnly") is not True
+            or order.get("scoreReady") is not False
+            or order.get("officialJraVerified") is not False
+            or order.get("sourcePublicationTimeVerified") is not False
+            or not isinstance(order.get("races"), list)
+            or order.get("studiedRaceCount") != len(order["races"])
+            or order.get("raceCount") != len(programme)
+            or not isinstance(now, datetime) or now.tzinfo is None
+            or now.utcoffset() is None):
+        raise CoverageError("Invalid same-request workout order")
+    by_coord = {}
+    for row in order["races"]:
+        coordinate = row["track"], row["race"]
+        if coordinate in by_coord:
+            raise CoverageError("Duplicate workout comparison race")
+        by_coord[coordinate] = row
+    rows = []
+    for race in programme:
+        coordinate = race["track"], race["race"]
+        prior = by_coord.get(coordinate)
+        if prior is None:
+            continue
+        post = race.get("post_time")
+        if not isinstance(post, str) or not POST.fullmatch(post):
+            continue
+        try:
+            off = datetime.fromisoformat(
+                f"{day[:4]}-{day[4:6]}-{day[6:]}T{post}:00+09:00")
+            if now >= off:
+                continue
+            key = race["racekey"]
+            one_entries = [x for x in entries if x.get("racekey") == key]
+            one_training = [x for x in training if x.get("racekey") == key]
+            candidate = build_training_numeric_research(
+                [race], one_entries, one_training, day)["races"][0]
+            numbers = {f"{h['number']:02d}" for h in prior["runners"]}
+            if (candidate["holdReason"] is not None
+                    or len(numbers) != prior["runnerCount"]
+                    or set(candidate["researchPointsByNumber"]) != numbers):
+                continue
+            rows.append({
+                "track": coordinate[0], "race": coordinate[1],
+                "postTime": post, "runnerCount": len(numbers),
+                "runners": [
+                    {"number": int(n), "trainingResearch30": v}
+                    for n, v in sorted(candidate["researchPointsByNumber"].items(),
+                                       key=lambda item: (-item[1], item[0]))
+                ],
+            })
+        except (CoverageError, ValueError, TypeError, KeyError, IndexError):
+            continue
+    return {
+        "version": "owner-workout-numeric-comparison-1", "date": day,
+        "raceCount": len(programme), "studiedRaceCount": len(rows), "races": rows,
+        "weight": 30, "researchOnly": True, "privateOwnerOnly": True,
+        "modelCalibrated": False, "formalGradeReady": False,
+        "officialJraVerified": False, "sourcePublicationTimeVerified": False,
+        "predictionReady": False, "newProviderRequests": 0,
+        "changesExistingReceipts": False,
+    }

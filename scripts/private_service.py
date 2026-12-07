@@ -52,7 +52,10 @@ from owner_held_tie_48_preview import preview_held_ties_48
 from owner_training_source_delivery import observe_training_source_delivery
 from owner_tky_training_index_study import tky_training_index_study
 from owner_tky_arrow_formation_preview import preview_tky_arrow_formations
-from owner_workout_index_order import workout_index_order, unavailable as unavailable_workout_order
+from owner_workout_index_order import (
+    workout_index_order, workout_numeric_comparison,
+    unavailable as unavailable_workout_order,
+)
 from owner_workout_order_receipts import (issue_workout_locks, verify_workout_locks,
                                          WorkoutLockError)
 from owner_workout_order_provider_pairs import compare_workout_order_with_provider
@@ -3110,6 +3113,14 @@ def create_app(settings=None):
                 # provider study possible without revising existing bet slips
                 # or retaining raw licensed /tcy index numbers.
                 report['workoutOrderReceipts'] = []
+                # Separate numeric research, never signed or used as a
+                # formal score. Reuse the same request's verified order.
+                try:
+                    report['workoutNumericComparison'] = workout_numeric_comparison(
+                        programme, entries, training, report['workoutIndexOrder'],
+                        day, now=final_prestart_checked_at)
+                except (CoverageError, ValueError, TypeError, KeyError):
+                    logging.warning('KEIBA_WORKOUT_NUMERIC_COMPARISON=unavailable')
                 stage = 'workout_order_locks'
                 try:
                     report['workoutOrderReceipts'] = issue_workout_locks(
