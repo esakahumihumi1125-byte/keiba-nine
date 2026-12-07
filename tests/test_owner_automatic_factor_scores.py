@@ -147,6 +147,26 @@ class AutomaticFactorTests(unittest.TestCase):
             self.assertTrue(all(h['factors']['pace']['points'] is not None
                                 for h in guarded['races'][0]['horses']))
 
+    def test_malformed_going_coordinates_do_not_erase_other_scores(self):
+        data = fixture()
+        data[0][0].update(surface='芝', distance_m=1600)
+        data[1][0]['mudder_cd'] = '1'
+        row = {'track':'東京','race':1,'surface':'芝','going':'重',
+               'goingAvailable':True,'conditionSnapshotPresent':True}
+        for bad in ({'track':[]},{'race':{}},{'race':True},{'race':13},
+                    {'track':None},{'race':'1'},{}):
+            context = {'version':'race-context-1','date':DAY,'raceCount':2,
+                       'conditionProviderFetchStatus':'received',
+                       'races':[row,dict(row,**bad)]}
+            before = copy.deepcopy(context)
+            report = automatic_factor_scores(*data,DAY,now=NOW,race_context=context)
+            for horse in report['races'][0]['horses']:
+                self.assertIsNone(horse['factors']['ground']['points'])
+                self.assertIsNotNone(horse['factors']['pace']['points'])
+                self.assertIsNotNone(horse['factors']['rotation']['points'])
+            self.assertEqual(context,before)
+            self.assertFalse(report['overallPredictionReady'])
+
     def test_rotation_rejects_conflicting_or_malformed_horse_coordinates(self):
         for number in ("18", "02", False, 1):
             data = fixture()
