@@ -22,6 +22,10 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <button id="load" type="button">この日の100円仮想収支を確認</button>
 <p class="muted">直近の土日ボタンは日付選択と保存済み記録の再表示だけ。変則開催は日付を選んでください。新しいJRDBの有料照会や予想・購入はしません。</p>
 <p id="status" class="muted" role="status">開催日を選んで確認してください。</p><p class="muted">端末内だけの固定記録は、別端末・ブラウザでは見られない場合があります。<a href="/owner-backup">発走前記録のバックアップ・復元</a></p></section>
+<section><h2>週末の振り返り用ファイル</h2>
+<p class="muted">開催日を選び、発走前に固定した3連単を1日分のJSONにまとめます。保存されたレースだけが対象です。週末分は土曜・日曜をそれぞれ保存してください。</p>
+<button id="exportLocked" type="button">この日の発走前買い目を保存</button>
+<p id="exportLockedStatus" class="muted" role="status"></p></section>
 <section><h2>全体の集計</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
 <section><h2>競馬場別</h2><div id="venue"></div></section>
@@ -57,7 +61,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 </details>
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
-</main><script src="/owner-100yen-review.js?v=20261127-r79-race-link" defer></script></body></html>"""
+</main><script src="/owner-100yen-review.js?v=20261207-review-export" defer></script></body></html>"""
 
 CSS = """*{box-sizing:border-box}html{color-scheme:dark}
 body{background:#09172b;color:#edf4ff;margin:0;font:15px/1.6 system-ui,sans-serif}
@@ -361,6 +365,44 @@ async function signedForPreliminary(day){
  if(chosen.length<1||chosen.length>36)throw Error('対象日の固定記録なし');
  return {receipts:chosen,source:'この端末の固定',coverageNote:' 端末内の記録のみ。別端末の記録は含みません。'};
 }
+$('exportLocked').onclick=async()=>{
+ const day=$('day').value, status=$('exportLockedStatus'), button=$('exportLocked');
+ if(!validDay(day)){status.textContent='開催日を選択してください。';return;}
+ button.disabled=true;
+ status.textContent=day+'の署名付き固定記録を確認中…';
+ try{
+  const {receipts,source,coverageNote}=await signedForPreliminary(day);
+  expectedPreliminaryRaces(receipts,day);
+  const res=await fetch('/api/owner-100yen-verify-receipts',{
+   method:'POST',credentials:'same-origin',cache:'no-store',
+   headers:{'X-Keiba-Request':'private','Content-Type':'application/json','Accept':'application/json'},
+   body:JSON.stringify({date:day,receipts})
+  });
+  if(!res.ok)throw Error('verification');
+  const proof=await res.json();
+  if(proof.serverSigned!==true||proof.available!==true||
+     proof.review?.races?.length!==receipts.length)throw Error('coverage');
+  if($('day').value!==day){status.textContent='開催日が変更されました。もう一度押してください。';return;}
+  const races=receipts.map(({snapshot:s})=>({
+   date:day,track:s.track,race:s.race,lockedAt:s.lockedAt,
+   scheduledOffAt:s.scheduledOffAt,trifectaTickets:s.trifectaTickets,
+   points:s.trifectaTickets.length
+  }));
+  const blob=new Blob([JSON.stringify({
+   version:'arc-weekend-trifecta-export-1',date:day,source,raceCount:races.length,
+   serverSignatureCheckedAtExport:true,officialScheduleVerified:false,
+   actualPurchase:false,unitYen:100,races
+  },null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob), link=document.createElement('a');
+  try{
+   link.href=url;link.download='arc-race-'+day+'-fixed-trifecta.json';
+   document.body.append(link);link.click();
+  }finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+  status.textContent=day+'：'+races.length+'Rのファイル保存を開始しました。'+coverageNote;
+ }catch(_){
+  status.textContent=day+'：対象の固定記録がないか、署名を確認できません。ファイルは作成していません。';
+ }finally{button.disabled=false;}
+};
 function showPreliminary(data){
  const p=$('provisionalRaces');p.replaceChildren();
  p.append(el('p','JRDB暫定着順で比較できた '+data.observedRaceCount+
