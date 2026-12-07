@@ -5741,6 +5741,43 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  const afterCard=indexAfter.get('autoRaces').children[0].children[0];
  assert.equal(afterCard.children.some(x=>x.className==='real-workout-band-order'),false,
   'after provisional post time, new granular index order is hidden');
+ const numericOrder=structuredClone(indexOrder);
+ numericOrder.workoutNumericComparison={
+  version:'owner-workout-numeric-comparison-1',date:day,raceCount:1,
+  studiedRaceCount:1,weight:30,researchOnly:true,privateOwnerOnly:true,
+  modelCalibrated:false,formalGradeReady:false,officialJraVerified:false,
+  sourcePublicationTimeVerified:false,predictionReady:false,
+  newProviderRequests:0,changesExistingReceipts:false,
+  races:[{track:'東京',race:1,postTime:numericOrder.races[0].postTime,
+   runnerCount:7,runners:[30,25,17.5,17.5,10,5,0].map(
+    (v,i)=>({number:i+1,trainingResearch30:v}))}]
+ };
+ const numericView=boot({initialServerRaw:numericOrder});
+ await new Promise(r=>setImmediate(r));
+ const numericPanel=numericView.get('autoRaces').children[0].children[0]
+  .children.find(x=>x.className==='real-workout-band-order');
+ assert.ok(numericPanel.children.some(x=>x.textContent==='1番：30.00 / 30点'));
+ assert.ok(numericPanel.children.some(x=>x.textContent==='3番：17.50 / 30点'));
+ assert.ok(numericPanel.children.some(x=>x.textContent==='4番：17.50 / 30点'));
+ assert.equal(numericView.storage.has('keiba-nine-owner-real-purchases-v1'),false);
+ for(const change of [
+  x=>x.races[0].runners[2].trainingResearch30=18,
+  x=>x.races[0].runners[1].number=1,
+  x=>x.formalGradeReady=true,
+  x=>x.races[0].postTime='01:00'
+ ]){
+  const bad=structuredClone(numericOrder);change(bad.workoutNumericComparison);
+  const invalidNumeric=boot({initialServerRaw:bad});
+  await new Promise(r=>setImmediate(r));
+  const panel=invalidNumeric.get('autoRaces').children[0].children[0]
+   .children.find(x=>x.className==='real-workout-band-order');
+  assert.ok(panel);
+  assert.equal(panel.children.some(x=>x.textContent==='1番：30.00 / 30点'),false);
+ }
+ const numericAfter=boot({initialServerRaw:numericOrder,initialClock:'2099-01-01T03:00:00Z'});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(numericAfter.get('autoRaces').children[0].children[0].children
+  .some(x=>x.className==='real-workout-band-order'),false);
  const forgedOrder=structuredClone(indexOrder);
  forgedOrder.workoutIndexOrder.races[0].runners[0].trainingBand='C';
  const invalidIndex=boot({initialServerRaw:forgedOrder});
