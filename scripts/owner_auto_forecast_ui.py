@@ -1949,12 +1949,30 @@ function formalGateShadowStatus(data,day){
   }
   coverageText=' 発走前の対象 '+n+'頭／正式評価資料 未確認 '+10*n+'項目枠。対象外のRは頭数集計に含めません。';
  }
+ let prerequisiteText='';
+ const prereq=p.formalPrerequisiteCoverage;
+ if(prereq!==undefined){
+  const keys=['jra_starters_verified','jra_scratches_verified','jra_going_verified',
+   'jra_posttime_verified','starter_roster_matches','assessmentValidated','predictionValidated'];
+  const n=p.prestartFormalGateRuns,counts=prereq?.missingAssertionRaceCounts;
+  if(!prereq||prereq.checkedRaceCount!==n||
+     prereq.uncheckedRaceCount!==p.raceCount-n||
+     prereq.assertionsAreNotIndependentVerification!==true||
+     prereq.actualIndependentJraFeedConnected!==false||
+     prereq.productionReady!==false||!counts||
+     Object.keys(counts).length!==keys.length||
+     keys.some(k=>counts[k]!==n))return unavailable;
+  prerequisiteText=n>0?
+   ' 正式評価に進む条件：JRA出走馬・取消・馬場・発走時刻・馬番一致 各'+n+
+   'R未照合／採点根拠・予測検証 各'+n+'R未完了。':
+   ' 正式評価条件の対象Rなし（公式照合の完了を意味しません）。';
+ }
  return '正式10項目ゲートへの当日資料接続：発走前の照合試験 '+
   p.prestartFormalGateRuns+'/'+p.raceCount+'R／'+
   '検証済み10項目 0／正式採点 0R／正式3連単 0点。'+
   '発走済み '+p.pastOffRaces+'R・馬番/時刻不足 '+
   p.rosterOrTimeUnavailableRaces+'R。'+
-  'JRDBの研究用S/A/B/Cは正式点に流用せず、JRA公式最終照合も未完了です。'+coverageText+
+  'JRDBの研究用S/A/B/Cは正式点に流用せず、JRA公式最終照合も未完了です。'+coverageText+prerequisiteText+
   (venues.size?' 会場別：'+Array.from(venues,([track,n])=>track+' '+(n[0]+n[1]+n[2])+'R（資料不足 '+n[0]+'R／発走済 '+n[1]+'R／馬番・時刻不足 '+n[2]+'R）').join(' ／ ')+'。':'');
 }
 function renderTenHeader(p){

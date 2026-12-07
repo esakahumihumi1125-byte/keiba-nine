@@ -56,6 +56,12 @@ class LiveFormalShadowTests(unittest.TestCase):
         self.assertTrue(all(x["unassessedRunnerCount"] == n
                             and x["traceableRunnerCount"] == 0
                             for x in coverage["byFactor"].values()))
+        prereq = out["formalPrerequisiteCoverage"]
+        self.assertEqual(prereq["checkedRaceCount"], 1)
+        self.assertEqual(prereq["uncheckedRaceCount"], 0)
+        self.assertEqual(len(prereq["missingAssertionRaceCounts"]), 7)
+        self.assertTrue(all(v == 1 for v in prereq["missingAssertionRaceCounts"].values()))
+        self.assertFalse(prereq["actualIndependentJraFeedConnected"])
         self.assertEqual(out["verifiedFormalFactorCount"], 0)
         self.assertEqual(out["verifiedTotalScoreCount"], 0)
         self.assertEqual(out["formalTrifectaCount"], 0)
@@ -89,6 +95,9 @@ class LiveFormalShadowTests(unittest.TestCase):
         self.assertEqual(report, before)
         self.assertEqual(out["prestartFormalGateRuns"], 0)
         self.assertEqual(out["pastOffRaces"], 1)
+        self.assertEqual(out["formalPrerequisiteCoverage"]["checkedRaceCount"],0)
+        self.assertEqual(out["formalPrerequisiteCoverage"]["uncheckedRaceCount"],1)
+        self.assertTrue(all(v==0 for v in out["formalPrerequisiteCoverage"]["missingAssertionRaceCounts"].values()))
         self.assertEqual(out["formalEvidenceCoverage"]["checkedRunnerCount"], 0)
         self.assertEqual(out["formalEvidenceCoverage"]["uncheckedRaceCount"], 1)
         self.assertEqual(out["formalEvidenceCoverage"]["missingEvidencePriority"], [])
@@ -145,6 +154,10 @@ const assert=require('node:assert/strict');
 const day=report.date;
 const text=formalGateShadowStatus(report,day);
 assert.match(text,/正式評価資料 未確認/);
+assert.match(text,/JRA出走馬・取消・馬場・発走時刻・馬番一致 各1R未照合/);
+const forged=JSON.parse(JSON.stringify(report));
+forged.formalGateShadow.formalPrerequisiteCoverage.missingAssertionRaceCounts.jra_going_verified=0;
+assert.match(formalGateShadowStatus(forged,day),/この取得では未確認/);
 assert.ok(text.includes('発走前の対象 '+report.races[0].runners.length+'頭'));
 assert.ok(text.includes('東京 1R（資料不足 1R／発走済 0R／馬番・時刻不足 0R）'));
 const multi=JSON.parse(JSON.stringify(report));
@@ -154,6 +167,7 @@ const shadow=multi.formalGateShadow;
 shadow.races.push({...shadow.races[0],track:'京都',race:2,status:'roster_or_schedule_unavailable'});
 shadow.raceCount=2;shadow.rosterOrTimeUnavailableRaces=1;
 shadow.formalEvidenceCoverage.uncheckedRaceCount=1;
+shadow.formalPrerequisiteCoverage.uncheckedRaceCount=1;
 const multiText=formalGateShadowStatus(multi,day);
 assert.ok(multiText.includes('京都 1R（資料不足 0R／発走済 0R／馬番・時刻不足 1R）'));
 shadow.races[1].race=3;

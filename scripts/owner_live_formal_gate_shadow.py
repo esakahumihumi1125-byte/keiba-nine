@@ -22,6 +22,7 @@ from jrdb_owner_auto_draft import VERSION as DRAFT_VERSION
 from jrdb_program_preview import TRACKS
 from owner_ten_factor_contract import VERSION as TEN_VERSION
 from owner_full_ten_day_gate import full_ten_day_research
+from owner_formal_assessment_input import OFFICIAL_FLAGS
 
 VERSION = "owner-live-formal-shadow-1"
 JST = timezone(timedelta(hours=9))
@@ -198,6 +199,17 @@ def live_formal_gate_shadow(report, day, *, now):
                    or item["weight"] != FACTORS[key]
                    for key, item in coverage["byFactor"].items())):
         raise CoverageError("Formal shadow evidence totals inconsistent")
+    # All seven prerequisites remain absent in this shadow run.
+    diag = checked["completionDiagnostics"]
+    prerequisite_keys = (*OFFICIAL_FLAGS, "starter_roster_matches",
+                         "assessmentValidated", "predictionValidated")
+    if (diag["prerequisiteCheckedRaceCount"] != len(candidates)
+            or diag["prerequisiteUncheckedRaceCount"] != 0
+            or diag["missingAssertionRaceCounts"] != dict.fromkeys(prerequisite_keys, len(candidates))
+            or diag["assertionsAreNotIndependentVerification"] is not True
+            or diag["actualIndependentJraFeedConnected"] is not False
+            or diag["productionReady"] is not False):
+        raise CoverageError("Formal shadow prerequisite totals inconsistent")
     # Return only aggregate race statuses, not a 10-factor assessment or
     # the internal source/provisional grades. No horse identities or keys.
     statuses = {key: "blocked_missing_verified_evidence"
@@ -221,6 +233,14 @@ def live_formal_gate_shadow(report, day, *, now):
             "coverageIsNotAbilityScore": True,
             "byFactor": coverage["byFactor"],
             "missingEvidencePriority": coverage["missingEvidencePriority"],
+        },
+        "formalPrerequisiteCoverage": {
+            "checkedRaceCount": len(candidates),
+            "uncheckedRaceCount": len(original) - len(candidates),
+            "missingAssertionRaceCounts": diag["missingAssertionRaceCounts"],
+            "assertionsAreNotIndependentVerification": True,
+            "actualIndependentJraFeedConnected": False,
+            "productionReady": False,
         },
         "verifiedFormalFactorCount": 0, "verifiedTotalScoreCount": 0,
         "formalTrifectaCount": 0, "officialJraVerified": False,
