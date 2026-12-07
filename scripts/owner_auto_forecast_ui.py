@@ -11122,11 +11122,12 @@ function validateMainWorkoutEvidence(raw,day){
     raw.actualPurchase!==false||raw.changesExistingTickets!==false||
     raw.changesExistingReceipts!==false||raw.changesExistingRoi!==false||
     raw.additionalPaidReadsAfterSource!==0||
+    raw.priorSevenDaysPairPrestartAvailabilityVerified!==false||
     !raw.summary||typeof raw.summary!=='object')
   throw Error('本追切の資料契約に不整合');
  const sums={workoutRows:0,runnersWithWorkout:0,
     runnersWithRecentWorkout:0,runnersWithIndex:0,
-    runnersWithDatedIndexTime:0},seen=new Set();
+    runnersWithDatedIndexTime:0,runnersWithPriorSevenDaysIndexTime:0},seen=new Set();
  for(const r of raw.races){
   const id=r?.track+'|'+r?.race;
   if(!eligible.has(id)||seen.has(id)||
@@ -11140,23 +11141,26 @@ function validateMainWorkoutEvidence(raw,day){
   seen.add(id);
   const counts={runnersWithWorkout:0,runnersWithRecentWorkout:0,
                 runnersWithIndex:0,runnersWithFinalTime:0,
-                runnersWithDatedIndexTime:0};
+                runnersWithDatedIndexTime:0,runnersWithPriorSevenDaysIndexTime:0};
   const numbers=new Set();
   for(const h of r.runners){
-   if(!h||Object.keys(h).length!==10||
+   if(!h||Object.keys(h).length!==11||
       !Number.isInteger(h.number)||h.number<1||h.number>18||
       numbers.has(h.number)||h.trainingGrade!=='未評価'||
       h.trainingScore30!==null||h.modelCalibrated!==false||
       ['mainWorkoutsRecorded','datedWorkoutRecorded',
        'withinSevenDaysRecorded','mainIndexRecorded',
-       'finalTimeRecorded','datedIndexTimePairRecorded']
+       'finalTimeRecorded','datedIndexTimePairRecorded',
+       'priorSevenDaysIndexTimePairRecorded']
       .some(k=>typeof h[k]!=='boolean')||
       (h.datedWorkoutRecorded&&!h.mainWorkoutsRecorded)||
       (h.withinSevenDaysRecorded&&!h.datedWorkoutRecorded)||
       ((h.mainIndexRecorded||h.finalTimeRecorded)&&
         !h.mainWorkoutsRecorded)||
       (h.datedIndexTimePairRecorded&&
-       !(h.datedWorkoutRecorded&&h.mainIndexRecorded&&h.finalTimeRecorded)))
+       !(h.datedWorkoutRecorded&&h.mainIndexRecorded&&h.finalTimeRecorded))||
+      (h.priorSevenDaysIndexTimePairRecorded&&
+       !(h.datedIndexTimePairRecorded&&h.withinSevenDaysRecorded)))
     throw Error('本追切の馬番と観測状態が不正');
    numbers.add(h.number);
    counts.runnersWithWorkout+=Number(h.mainWorkoutsRecorded);
@@ -11164,6 +11168,7 @@ function validateMainWorkoutEvidence(raw,day){
    counts.runnersWithIndex+=Number(h.mainIndexRecorded);
    counts.runnersWithFinalTime+=Number(h.finalTimeRecorded);
    counts.runnersWithDatedIndexTime+=Number(h.datedIndexTimePairRecorded);
+   counts.runnersWithPriorSevenDaysIndexTime+=Number(h.priorSevenDaysIndexTimePairRecorded);
   }
   if(Object.keys(counts).some(k=>r[k]!==counts[k])||
      r.sourceWorkoutRows<r.runnersWithWorkout)
@@ -11203,12 +11208,14 @@ $('autoMainWorkoutCheck').onclick=async()=>{
     '頭／7日以内 '+r.runnersWithRecentWorkout+
     '頭／追切指数 '+r.runnersWithIndex+
     '頭／日付・指数・終いが揃う '+r.runnersWithDatedIndexTime+
+    '頭／前1〜7日・指数と終いが同一資料に揃う '+r.runnersWithPriorSevenDaysIndexTime+
     '頭（調教30点は未評価）','muted'));
   }
   $('autoMainWorkoutStatus').textContent=
    '本追切を'+data.raceCount+'R照合。記録あり '+
    data.summary.runnersWithWorkout+'頭／追切指数あり '+
-   data.summary.runnersWithIndex+'頭。資料取得は予想採点ではなく、'+
+   data.summary.runnersWithIndex+'頭／前1〜7日の指数・終い資料が揃う '+
+   data.summary.runnersWithPriorSevenDaysIndexTime+'頭。公開時刻未認証。資料取得は予想採点ではなく、'+
    'JRA公式未照合。買い目・保存履歴・回収率は変更していません。';
  }catch(_){
   if(seq===tchStudySeq){
@@ -11230,6 +11237,7 @@ function validateTrainingCrosscheck(raw,day){
     raw.rawWorkoutValuesIncluded!==false||
     raw.horseIdentifiersIncluded!==false||raw.oddsUsed!==false||
     raw.indexValuesCompared!==false||raw.jraOfficialVerified!==false||
+    raw.priorWeekPrestartAvailabilityVerified!==false||
     raw.trainingGradeCalibrated!==false||
     raw.formalTrainingScore30Ready!==false||
     raw.overallPredictionReady!==false||raw.bettingReady!==false||
@@ -11239,7 +11247,8 @@ function validateTrainingCrosscheck(raw,day){
   throw Error('調教比較の資料形式が不正');
  const keys=['registered','tcyComplete','tchComplete','bothComplete',
   'tcyOnly','tchOnly','neither','tchWorkoutPresent',
-  'tchRecentWorkoutPresent'];
+  'tchRecentWorkoutPresent','tchPriorWeekComplete','bothWithPriorWeekComplete',
+  'tcyWithoutPriorWeekComplete','priorWeekCompleteWithoutTcy','neitherWithPriorWeekComplete'];
  const totals=Object.fromEntries(keys.map(k=>[k,0])),seen=new Set();
  for(const row of raw.races){
   const id=row?.track+'|'+row?.race;
@@ -11248,6 +11257,8 @@ function validateTrainingCrosscheck(raw,day){
       (k==='registered'?row[k]>18:row[k]>row.registered))||
      row.bothSourcesForEveryRunner!==(row.registered>0&&
        row.bothComplete===row.registered)||
+     row.bothSourcesWithPriorWeekForEveryRunner!==(row.registered>0&&
+       row.bothWithPriorWeekComplete===row.registered)||
      row.trainingGradeCalibrated!==false||
      row.formalTrainingScore30Ready!==false||
      row.jraOfficialVerified!==false||row.trifectaReady!==false||
@@ -11256,7 +11267,14 @@ function validateTrainingCrosscheck(raw,day){
      row.registered!==row.bothComplete+row.tcyOnly+
        row.tchOnly+row.neither||
      row.tchComplete>row.tchWorkoutPresent||
-     row.tchRecentWorkoutPresent>row.tchWorkoutPresent)
+     row.tchRecentWorkoutPresent>row.tchWorkoutPresent||
+     row.tchPriorWeekComplete>row.tchComplete||
+     row.tchPriorWeekComplete>row.tchRecentWorkoutPresent||
+     row.bothWithPriorWeekComplete>row.bothComplete||
+     row.tcyComplete!==row.bothWithPriorWeekComplete+row.tcyWithoutPriorWeekComplete||
+     row.tchPriorWeekComplete!==row.bothWithPriorWeekComplete+row.priorWeekCompleteWithoutTcy||
+     row.registered!==row.bothWithPriorWeekComplete+row.tcyWithoutPriorWeekComplete+
+       row.priorWeekCompleteWithoutTcy+row.neitherWithPriorWeekComplete)
    throw Error('調教比較のレース別頭数が矛盾');
   seen.add(id);
   for(const k of keys)totals[k]+=row[k];
@@ -11295,12 +11313,14 @@ $('autoTcyTchCompare').onclick=async()=>{
     '頭／調教分析のみ '+race.tcyOnly+
     '頭／本追切のみ '+race.tchOnly+
     '頭／どちらも不足 '+race.neither+
-    '頭（正式調教30点は未評価）','muted'));
+    '頭／前1〜7日で両資料が揃う '+race.bothWithPriorWeekComplete+
+    '/'+race.registered+'頭（正式調教30点は未評価）','muted'));
   }
   $('autoTcyTchStatus').textContent=
    '調教2資料を'+data.raceCount+'Rで照合。両方揃う '+
    data.summary.bothComplete+'/'+data.summary.registered+
-   '頭。指数の一致・調教30点・JRA公式は未検証。'+
+   '頭／前1〜7日で両資料が揃う '+data.summary.bothWithPriorWeekComplete+
+   '/'+data.summary.registered+'頭。公開時刻・指数の一致・調教30点・JRA公式は未検証。'+
    '既存の買い目・保存記録・収支は変更していません。';
  }catch(_){
   if(seq===trainingCompareSeq){
