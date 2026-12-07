@@ -11271,6 +11271,7 @@ function validateTrainingCrosscheck(raw,day){
      row.tchPriorWeekComplete>row.tchComplete||
      row.tchPriorWeekComplete>row.tchRecentWorkoutPresent||
      row.bothWithPriorWeekComplete>row.bothComplete||
+     row.priorWeekCompleteWithoutTcy>row.tchOnly||
      row.tcyComplete!==row.bothWithPriorWeekComplete+row.tcyWithoutPriorWeekComplete||
      row.tchPriorWeekComplete!==row.bothWithPriorWeekComplete+row.priorWeekCompleteWithoutTcy||
      row.registered!==row.bothWithPriorWeekComplete+row.tcyWithoutPriorWeekComplete+
@@ -11306,7 +11307,14 @@ $('autoTcyTchCompare').onclick=async()=>{
      day!==$('autoDay').value.replaceAll('-',''))return;
   if(!response.ok)throw Error('調教比較資料の取得失敗');
   const races=validateTrainingCrosscheck(data,day);
-  for(const race of races){
+  // Missing proportion first, then missing headcount. No rating or
+  // predicted finish is inferred from incomplete source coverage.
+  const ordered=[...races].sort((a,b)=>
+   (b.registered?1-b.bothWithPriorWeekComplete/b.registered:0)-
+   (a.registered?1-a.bothWithPriorWeekComplete/a.registered:0)||
+   (b.registered-b.bothWithPriorWeekComplete)-(a.registered-a.bothWithPriorWeekComplete)||
+   a.track.localeCompare(b.track,'ja')||a.race-b.race);
+  for(const race of ordered){
    $('autoTcyTchRaces').append(dom('p',
     race.track+' '+race.race+'R｜両方の資料が揃う '+
     race.bothComplete+'/'+race.registered+
@@ -11314,13 +11322,15 @@ $('autoTcyTchCompare').onclick=async()=>{
     '頭／本追切のみ '+race.tchOnly+
     '頭／どちらも不足 '+race.neither+
     '頭／前1〜7日で両資料が揃う '+race.bothWithPriorWeekComplete+
-    '/'+race.registered+'頭（正式調教30点は未評価）','muted'));
+    '/'+race.registered+'頭／要確認 '+(race.registered-race.bothWithPriorWeekComplete)+
+    '頭（正式調教30点は未評価）','muted'));
   }
   $('autoTcyTchStatus').textContent=
    '調教2資料を'+data.raceCount+'Rで照合。両方揃う '+
    data.summary.bothComplete+'/'+data.summary.registered+
    '頭／前1〜7日で両資料が揃う '+data.summary.bothWithPriorWeekComplete+
-   '/'+data.summary.registered+'頭。公開時刻・指数の一致・調教30点・JRA公式は未検証。'+
+   '/'+data.summary.registered+'頭／要確認 '+(data.summary.registered-data.summary.bothWithPriorWeekComplete)+
+   '頭。資料不足率順に表示（能力順位ではありません）。公開時刻・指数の一致・調教30点・JRA公式は未検証。'+
    '既存の買い目・保存記録・収支は変更していません。';
  }catch(_){
   if(seq===trainingCompareSeq){

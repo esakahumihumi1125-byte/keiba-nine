@@ -120,6 +120,29 @@ class PairStudyTests(unittest.TestCase):
         self.assertEqual(r["comparablePairs"],6)
         self.assertFalse(result["formalTrainingGradeReady"])
 
+    def test_equal_race_weight_distinguishes_large_field_bias_and_missing(self):
+        first=[("a",1),("b",2),("c",3),("d",4)]
+        second=[("a",5),("b",4),("c",3),("d",2),("e",1)]
+        third=[("a",1),("b",2),("c",3),("d",4)]
+        source=[(day+"05010101",(day,"05","芝",1800,horses),None)
+                for day,horses in zip(("20260701","20260702","20260703"),(first,second,third))]
+        def observations(conn,spec,day,ids):
+            records={h:[obs(speed=110+10*i,gain=20-2*i)]
+                     for i,h in enumerate(sorted(ids))}
+            if day=="20260703":
+                records={h:[] for h in ids}
+            return {"byPrivateHorseId":records,"heldWorkoutKeys":0}
+        with patch("windows_jvlink_workout_pair_study.completed_races",return_value=source), \
+             patch("windows_jvlink_workout_pair_study.observations_before",side_effect=observations):
+            result=evaluate(None,{"SLOP":None},as_of_day="20261130")
+        self.assertEqual(result["runnerIndexStudy"]["holdout"]["directionalAgreementPercent"],37.5)
+        self.assertEqual(result["raceBalancedRunnerIndexStudy"]["holdout"],{
+            "eligibleRaces":3,"directionalComparableRaces":2,"raceMeanAgreementPercent":50.0})
+        self.assertEqual(result["raceBalancedRunnerIndexStudy"]["earlier"],{
+            "eligibleRaces":0,"directionalComparableRaces":0,"raceMeanAgreementPercent":None})
+        self.assertTrue(result["raceBalancedDescriptiveOnly"])
+        self.assertFalse(result["formalTrainingGradeReady"])
+
     def test_ties_and_disagreement_not_hidden(self):
         source=[("2026112805010101",("20261129","05","芝",1800,[("a",1),("b",2),("c",3),("d",4)]),None)]
         records={"a":[obs(speed=130,gain=8)],"b":[obs(speed=120,gain=8)],
