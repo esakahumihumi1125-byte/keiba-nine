@@ -82,6 +82,15 @@ def compact_comparisons(result):
         yield "CORNER_"+suffix+"_DIRECTION="+_comparison(
             corner["modelMeanSquaredError"], corner["midfieldMeanSquaredError"],
             corner["evaluatedRunners"], lower_is_better=True)
+        balanced = workout.get("raceBalancedRunnerIndexStudy", {}).get(period) if workout else None
+        yield "TRAINING_"+suffix+"_RACE_BALANCED_DIRECTION="+_comparison(
+            balanced["raceMeanAgreementPercent"] if balanced else None, 50,
+            balanced["directionalComparableRaces"] if balanced else 0, lower_is_better=False)
+        yield "TRAINING_"+suffix+"_RACE_BALANCED_AGREEMENT="+str(
+            balanced["raceMeanAgreementPercent"] if balanced else None)
+        yield "TRAINING_"+suffix+"_RACE_BALANCED_COVERAGE="+(
+            str(balanced["directionalComparableRaces"])+"/"+str(balanced["eligibleRaces"])
+            if balanced else "None")
         yield "GOING_"+suffix+"_COVERAGE="+str(going["observedRunners"])+"/"+str(going["fieldRunners"])
         yield "TRAINING_"+suffix+"_NON_TIED_PAIRS="+(
             str(training["comparablePairs"]-training["tied"]) if training else "None")

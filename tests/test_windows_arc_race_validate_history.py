@@ -90,10 +90,14 @@ class CombinedValidationTests(unittest.TestCase):
                 "modelBrier":0.2,"uniformBrier":0.22,
                 "observedModelBrier":0.18,"observedUniformBrier":0.22}},
             "workout":{"bySpec":{},"compositeStudy":dict.fromkeys(("earlier","holdout"),period),
-                       "runnerIndexStudy":dict.fromkeys(("earlier","holdout"),period)},
+                       "runnerIndexStudy":dict.fromkeys(("earlier","holdout"),period),
+                       "raceBalancedRunnerIndexStudy":dict.fromkeys(("earlier","holdout"),
+                           {"eligibleRaces":3,"directionalComparableRaces":2,"raceMeanAgreementPercent":50.0})},
         }
         lines = list(summary_lines(result))
         self.assertIn("TRAINING_HOLDOUT_DIRECTION=EQUAL_TO_BASELINE",lines)
+        self.assertIn("TRAINING_HOLDOUT_RACE_BALANCED_DIRECTION=EQUAL_TO_BASELINE",lines)
+        self.assertIn("TRAINING_HOLDOUT_RACE_BALANCED_COVERAGE=2/3",lines)
         self.assertIn("COURSE_HOLDOUT_DIRECTION=BETTER_THAN_BASELINE",lines)
         self.assertIn("GOING_HOLDOUT_DIRECTION=BETTER_THAN_BASELINE",lines)
         self.assertIn("CORNER_HOLDOUT_DIRECTION=BETTER_THAN_BASELINE",lines)

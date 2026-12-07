@@ -9,6 +9,7 @@ from collections import Counter
 from contextlib import closing
 from datetime import datetime
 from itertools import combinations
+from fractions import Fraction
 import os
 from pathlib import Path
 import sqlite3
@@ -46,6 +47,8 @@ def evaluate(race_conn, workout_conns, *, as_of_day):
     skipped = Counter()
     composite = {period: Counter() for period in ("earlier", "holdout")}
     runner_study = {period: Counter() for period in composite}
+    race_balanced = {period: {"eligible": 0, "comparable": 0,
+                             "sumAgreement": Fraction()} for period in composite}
     for key, race, reason in completed_races(race_conn, as_of_day=as_of_day):
         if reason:
             skipped[reason] += 1
@@ -88,13 +91,22 @@ def evaluate(race_conn, workout_conns, *, as_of_day):
             counts["tied" if direction == 0 else "concordant"
                    if (direction > 0) == (finish_a < finish_b) else "discordant"] += 1
         runner_counts["indexedRunners"] += sum(row["index"] is not None for row in runner_indices.values())
+        balanced = race_balanced[period]
+        balanced["eligible"] += 1
+        race_counts = Counter()
         for (a, finish_a), (b, finish_b) in pairs:
             x, y = runner_indices[a]["index"], runner_indices[b]["index"]
             runner_counts["totalPairs"] += 1
             if x is None or y is None:
                 continue
-            runner_counts["tied" if x == y else "concordant"
-                          if (x > y) == (finish_a < finish_b) else "discordant"] += 1
+            label = ("tied" if x == y else "concordant"
+                     if (x > y) == (finish_a < finish_b) else "discordant")
+            runner_counts[label] += 1
+            race_counts[label] += 1
+        directional = race_counts["concordant"] + race_counts["discordant"]
+        if directional:
+            balanced["comparable"] += 1
+            balanced["sumAgreement"] += Fraction(race_counts["concordant"], directional)
     for stat in results.values():
         for metric, counts in stat["metrics"].items():
             good, bad, tied = (counts[k] for k in ("concordant", "discordant", "tied"))
@@ -111,6 +123,14 @@ def evaluate(race_conn, workout_conns, *, as_of_day):
             "runnerIndexStudy": {period: {**_agreement(counts),
                 "totalRunners": counts["totalRunners"], "indexedRunners": counts["indexedRunners"],
                 "totalPairs": counts["totalPairs"]} for period, counts in runner_study.items()},
+            "raceBalancedRunnerIndexStudy": {
+                period: {"eligibleRaces": row["eligible"],
+                         "directionalComparableRaces": row["comparable"],
+                         "raceMeanAgreementPercent": round(float(
+                             100 * row["sumAgreement"] / row["comparable"]), 2)
+                         if row["comparable"] else None}
+                for period,row in race_balanced.items()},
+            "raceBalancedDescriptiveOnly": True,
             "holdoutStart": HOLDOUT_START, "weightsFitted": False,
             "retrospectiveFinalRoster":True,"prestartAvailabilityVerified":False,
             "formalTrainingGradeReady":False,"modelSaved":False,
@@ -165,6 +185,10 @@ def main():
             print("RUNNER_INDEX_"+period.upper()+"_COVERAGE="+str(values["indexedRunners"])+"/"+str(values["totalRunners"]))
             print("RUNNER_INDEX_"+period.upper()+"_PAIRS="+str(values["comparablePairs"])+"/"+str(values["totalPairs"]))
             print("RUNNER_INDEX_"+period.upper()+"_AGREEMENT_PERCENT="+str(values["directionalAgreementPercent"]))
+        for period, values in report["raceBalancedRunnerIndexStudy"].items():
+            prefix = "RACE_BALANCED_"+period.upper()
+            print(prefix+"_RACES="+str(values["directionalComparableRaces"])+"/"+str(values["eligibleRaces"]))
+            print(prefix+"_AGREEMENT_PERCENT="+str(values["raceMeanAgreementPercent"]))
         print("FORMAL_TRAINING_GRADE_READY=NO")
         return 0
     except Exception:

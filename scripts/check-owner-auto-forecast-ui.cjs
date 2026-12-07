@@ -6962,12 +6962,20 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.equal(pairStudy.get('autoTcyTchRaces').children.length,1);
  assert.match(pairStudy.get('autoTcyTchRaces').children[0].textContent,
   /東京 1R｜両方の資料が揃う 2\/7頭／調教分析のみ 2頭／本追切のみ 1頭／どちらも不足 2頭/);
- assert.match(pairStudy.get('autoTcyTchRaces').children[0].textContent,/前1〜7日で両資料が揃う 1\/7頭/);
+ assert.match(pairStudy.get('autoTcyTchRaces').children[0].textContent,/前1〜7日で両資料が揃う 1\/7頭／要確認 6頭/);
+ assert.match(pairStudy.get('autoTcyTchStatus').textContent,/資料不足率順に表示/);
  assert.deepEqual([...pairStudy.storage.entries()],savedBeforeCrosscheck);
  const malformedPrior=trainingCrosscheck();
  malformedPrior.races[0].bothWithPriorWeekComplete=3;
  malformedPrior.summary.bothWithPriorWeekComplete=3;
  pairStudy.setTrainingCrosscheck(malformedPrior);
+ await pairStudy.get('autoTcyTchCompare').onclick();
+ assert.equal(pairStudy.get('autoTcyTchRaces').children.length,0);
+ assert.match(pairStudy.get('autoTcyTchStatus').textContent,/比較を保留/);
+ const inconsistentSubset=trainingCrosscheck();
+ Object.assign(inconsistentSubset.races[0],{tchPriorWeekComplete:3,priorWeekCompleteWithoutTcy:2,neitherWithPriorWeekComplete:1});
+ Object.assign(inconsistentSubset.summary,{tchPriorWeekComplete:3,priorWeekCompleteWithoutTcy:2,neitherWithPriorWeekComplete:1});
+ pairStudy.setTrainingCrosscheck(inconsistentSubset);
  await pairStudy.get('autoTcyTchCompare').onclick();
  assert.equal(pairStudy.get('autoTcyTchRaces').children.length,0);
  assert.match(pairStudy.get('autoTcyTchStatus').textContent,/比較を保留/);
