@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
-from owner_workout_index_order import workout_index_order, unavailable
+from owner_workout_index_order import workout_index_order, workout_numeric_comparison, unavailable
 
 DAY = "20990101"
 BEFORE = datetime.fromisoformat("2099-01-01T09:00:00+09:00")
@@ -74,6 +74,37 @@ class WorkoutIndexOrderTests(unittest.TestCase):
         self.assertEqual(output["ticketsIssued"],0)
         self.assertEqual(output["newProviderRequests"],0)
         self.assertFalse(output["changesExistingReceipts"])
+
+    def test_numeric_comparison_requires_verified_roster_and_complete_active_cohort(self):
+        p,e,t,r=data()
+        for entry in e:
+            entry["withdrawn_flag"]="0"
+        order=workout_index_order(p,e,t,r,DAY,now=BEFORE)
+        before=copy.deepcopy((p,e,t,r,order))
+        result=workout_numeric_comparison(p,e,t,order,DAY,now=BEFORE)
+        self.assertEqual(result["studiedRaceCount"],1)
+        self.assertEqual(result["races"][0]["runners"],[
+            {"number":1,"trainingResearch30":30},
+            {"number":2,"trainingResearch30":22.5},
+            {"number":3,"trainingResearch30":11.25},
+            {"number":4,"trainingResearch30":11.25},
+            {"number":5,"trainingResearch30":0},
+        ])
+        self.assertEqual((p,e,t,r,order),before)
+        self.assertFalse(result["formalGradeReady"])
+        self.assertEqual(result["newProviderRequests"],0)
+        for forbidden in ("horse_id","racekey","oikirisisu","siagarisisu"):
+            self.assertNotIn(forbidden,repr(result))
+        self.assertEqual(workout_numeric_comparison(p,e,t,order,DAY,now=AFTER)
+                         ["studiedRaceCount"],0)
+        for mutation in ("withdrawal","missing_flag","missing_index","wrong_number"):
+            pp,ee,tt,rr,oo=copy.deepcopy(before)
+            if mutation=="withdrawal": ee[0]["withdrawn_flag"]="1"
+            if mutation=="missing_flag": ee[0].pop("withdrawn_flag")
+            if mutation=="missing_index": tt[0]["oikirisisu"]=None
+            if mutation=="wrong_number": oo["races"][0]["runners"][0]["number"]=18
+            self.assertEqual(workout_numeric_comparison(pp,ee,tt,oo,DAY,now=BEFORE)
+                             ["studiedRaceCount"],0)
 
     def test_post_time_including_boundary_never_creates_new_order(self):
         for date in (AFTER,datetime.fromisoformat("2099-01-01T12:00:00+09:00")):
