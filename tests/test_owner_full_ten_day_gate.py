@@ -91,6 +91,45 @@ class FullTenDayGateTests(unittest.TestCase):
                             item["unassessedRunnerCount"] == 0
                             for item in expired["byFactor"].values()))
 
+    def test_completion_diagnostics_separate_factor_and_official_blockers(self):
+        rows = batch()[:4]
+        first = rows[0]["snapshot"]
+        first["horses"][0]["assessments"].pop("training")
+        first["independentJra"]["jra_going_verified"] = False
+        first["independentJra"]["confirmedStarterNumbers"] = [1,2,3,4]
+        first["assessmentValidated"] = False
+        second = rows[1]["snapshot"]
+        second["independentJra"]["jra_scratches_verified"] = False
+        second["predictionValidated"] = False
+        rows[2]["snapshot"]["offAt"] = "2099-01-02T10:00:00+09:00"
+        expected = [{"track": row["track"],"race":row["race"]} for row in rows]
+        expected.append({"track":"東京","race":5})
+        report = full_ten_day_research(DATE, rows, now=NOW,
+                                      expected_coordinates=expected)
+        diag = report["completionDiagnostics"]
+        self.assertEqual(diag["prerequisiteCheckedRaceCount"],3)
+        self.assertEqual(diag["prerequisiteUncheckedRaceCount"],2)
+        self.assertEqual(diag["missingAssertionRaceCounts"],{
+            "jra_starters_verified":0,"jra_scratches_verified":1,
+            "jra_going_verified":1,"jra_posttime_verified":0,
+            "starter_roster_matches":1,"assessmentValidated":1,
+            "predictionValidated":1})
+        self.assertEqual(sum(diag["statusRaceCounts"].values()),5)
+        self.assertEqual(diag["statusRaceCounts"]["missing_evidence"],1)
+        self.assertEqual(diag["statusRaceCounts"]["missing_internal_snapshot"],1)
+        self.assertEqual(report["races"][0]["missingPrerequisiteAssertions"],
+                         ["jra_going_verified","starter_roster_matches","assessmentValidated"])
+        self.assertIsNone(report["races"][2]["missingPrerequisiteAssertions"])
+        self.assertEqual(report["races"][3]["missingPrerequisiteAssertions"],[])
+        self.assertIsNone(report["races"][4]["missingPrerequisiteAssertions"])
+        self.assertTrue(diag["assertionsAreNotIndependentVerification"])
+        self.assertFalse(diag["actualIndependentJraFeedConnected"])
+        self.assertFalse(diag["productionReady"])
+        expired = full_ten_day_research(DATE,rows,now=OFF)["completionDiagnostics"]
+        self.assertEqual(expired["prerequisiteCheckedRaceCount"],0)
+        self.assertEqual(expired["prerequisiteUncheckedRaceCount"],4)
+        self.assertTrue(all(n==0 for n in expired["missingAssertionRaceCounts"].values()))
+
     def test_expected_schedule_keeps_missing_races_visible(self):
         rows = batch()
         expected = [{"track": r["track"], "race": r["race"]} for r in rows]

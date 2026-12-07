@@ -12,7 +12,7 @@ from jrdb_coverage import CoverageError
 from evaluation_policy import OWNER_FORMAL_FACTORS as FACTORS
 from jrdb_program_preview import TRACKS
 from owner_full_ten_factor import full_ten_factor_preview, _clock, _empty
-from owner_formal_assessment_input import validate_formal_assessment_snapshot
+from owner_formal_assessment_input import validate_formal_assessment_snapshot, OFFICIAL_FLAGS
 
 VERSION = "owner-full-ten-day-gate-1"
 JST = timezone(timedelta(hours=9))
@@ -80,6 +80,13 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
         if not seen <= expected:
             raise CoverageError("Snapshot outside expected schedule")
     output = []
+    # Track independent prerequisites in parallel with factor evidence.
+    # These are INTERNAL snapshot assertions only, not authenticated JRA data.
+    prerequisite_keys = (*OFFICIAL_FLAGS, "starter_roster_matches",
+                         "assessmentValidated", "predictionValidated")
+    prerequisite_counts = dict.fromkeys(prerequisite_keys, 0)
+    prerequisite_checked = 0
+    prerequisites_by_race = {}
     for row in race_snapshots:
         assessment = row["snapshot"]
         try:
@@ -88,6 +95,18 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
                 expected_race=row["race"], day=day,
             )
             preview = full_ten_factor_preview(assessment, now=now)
+            if preview["status"] != "outside_prestart_window":
+                official = assessment["independentJra"]
+                expected_numbers = {h["number"] for h in assessment["horses"]}
+                supplied_numbers = official.get("confirmedStarterNumbers")
+                flags = {k: official[k] is True for k in OFFICIAL_FLAGS}
+                flags["starter_roster_matches"] = (
+                    isinstance(supplied_numbers, list)
+                    and len(supplied_numbers) == len(expected_numbers)
+                    and set(supplied_numbers) == expected_numbers)
+                for k in ("assessmentValidated", "predictionValidated"):
+                    flags[k] = assessment[k] is True
+                prerequisites_by_race[(row["track"], row["race"])] = flags
         except (CoverageError, ValueError, TypeError, KeyError, OverflowError):
             preview = _empty("invalid_internal_snapshot")
         points = preview["trifecta"]["points"]
@@ -97,8 +116,17 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
             # A broken internal engine contract is not a betting signal.
             preview = _empty("invalid_internal_snapshot")
             points = 0
+        flags = prerequisites_by_race.pop((row["track"],row["race"]), None)
+        if preview["status"] == "invalid_internal_snapshot":
+            flags = None
+        if flags is not None:
+            prerequisite_checked += 1
+            for key, value in flags.items():
+                prerequisite_counts[key] += int(not value)
         output.append({
             "track": row["track"], "race": row["race"],
+            "missingPrerequisiteAssertions": [k for k in prerequisite_keys if not flags[k]]
+                                             if flags is not None else None,
             "status": preview["status"],
             "fullTenResearchRankReady": preview["overallReady"],
             "reviewOnlyTicketCount": points,
@@ -112,6 +140,7 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
         output.append({
             "track": track, "race": race,
             "status": "missing_internal_snapshot",
+            "missingPrerequisiteAssertions": None,
             "fullTenResearchRankReady": False,
             "reviewOnlyTicketCount": 0,
             "unassessedHorseCount": 0,
@@ -157,6 +186,10 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
         key=lambda key: (-FACTORS[key] * factor_coverage[key]["unassessedRunnerCount"],
                          -FACTORS[key], key),
     )
+    status_counts = {}
+    for row in output:
+        status = row["status"]
+        status_counts[status] = status_counts.get(status, 0) + 1
     ready = sum(r["fullTenResearchRankReady"] for r in output)
     tickets = sum(r["reviewOnlyTicketCount"] > 0 for r in output)
     return {
@@ -174,6 +207,15 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
             "byFactor": factor_coverage,
             "missingEvidencePriority": priority,
             "coverageIsNotAbilityScore": True,
+        },
+        "completionDiagnostics": {
+            "statusRaceCounts": status_counts,
+            "prerequisiteCheckedRaceCount": prerequisite_checked,
+            "prerequisiteUncheckedRaceCount": len(output) - prerequisite_checked,
+            "missingAssertionRaceCounts": prerequisite_counts,
+            "assertionsAreNotIndependentVerification": True,
+            "actualIndependentJraFeedConnected": False,
+            "productionReady": False,
         },
         "researchFormationRaces": tickets,
         "heldOrIncompleteRaces": len(output) - tickets,
