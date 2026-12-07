@@ -135,7 +135,9 @@ def automatic_factor_scores(programme, entries, recent, day, *, now, race_contex
                 going_by_race = {}
                 break
             coordinate = ctx.get('track'), ctx.get('race')
-            if coordinate in going_by_race:
+            if (type(coordinate[0]) is not str or not coordinate[0]
+                    or type(coordinate[1]) is not int or not 1 <= coordinate[1] <= 12
+                    or coordinate in going_by_race):
                 going_by_race = {}
                 break
             going_by_race[coordinate] = {**ctx, 'conditionProviderFetchStatus': 'received'}
