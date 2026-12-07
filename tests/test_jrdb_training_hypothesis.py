@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from jrdb_training_hypothesis import (
-    build_training_hints, summarize_training_hints, VERSION
+    build_training_hints, build_training_numeric_research, summarize_training_hints, VERSION
 )
 from jrdb_coverage import CoverageError
 from test_jrdb_evidence_readiness import sample
@@ -92,6 +92,44 @@ class TrainingHypothesisTests(unittest.TestCase):
         t[0]["horse_id"] = "2328aaa95a99"
         with self.assertRaises(CoverageError):
             self.audit((p, e, t))
+
+    def test_numeric_training_comparator_separates_bands_without_breaking_ties(self):
+        day = "20261101"
+        p = [{"racekey": "05265501", "racedate": day, "track": "東京",
+              "race": 1, "post_time": "10:00", "headcount": 4}]
+        e = [{"racekey": p[0]["racekey"], "racedate": day,
+              "horse_number": f"{n:02d}", "horse_id": f"{n:012d}",
+              "withdrawn_flag": "0"} for n in range(1, 5)]
+        t = [{**{k: row[k] for k in ("racekey", "racedate", "horse_number", "horse_id")},
+              "oikirisisu": v, "siagarisisu": 95}
+             for row, v in zip(e, (76, 80, 80, 90))]
+        before = copy.deepcopy((p, e, t))
+        report = build_training_numeric_research(p, e, t, day)
+        self.assertEqual(report["races"][0]["researchPointsByNumber"],
+                         {"01": 0, "02": 15, "03": 15, "04": 30})
+        self.assertFalse(report["formalGradeReady"])
+        self.assertFalse(report["races"][0]["prestartAvailabilityVerified"])
+        self.assertEqual(report["newProviderRequests"], 0)
+        self.assertNotIn("oikirisisu", repr(report))
+        self.assertNotIn("horse_id", repr(report))
+        self.assertEqual((p, e, t), before)
+        self.assertEqual(set(build_training_hints(p, e, t, day)[0]
+                             ["gradesByNumber"].values()), {"S"})
+        for row in t:
+            row["oikirisisu"] = 80
+        equal = build_training_numeric_research(p, e, t, day)["races"][0]
+        self.assertEqual(set(equal["researchPointsByNumber"].values()), {15})
+        t[0]["siagarisisu"] = None
+        held = build_training_numeric_research(p, e, t, day)["races"][0]
+        self.assertEqual(held["holdReason"], "missing_training_indices")
+        self.assertEqual(set(held["researchPointsByNumber"].values()), {None})
+        e[0]["withdrawn_flag"] = "1"
+        held = build_training_numeric_research(p, e, t, day)["races"][0]
+        self.assertEqual(held["holdReason"], "too_few_active")
+        self.assertNotIn("01", held["researchPointsByNumber"])
+        e[0]["withdrawn_flag"] = "?"
+        held = build_training_numeric_research(p, e, t, day)["races"][0]
+        self.assertEqual(held["holdReason"], "withdrawal_unknown")
 
     def test_input_immutable(self):
         data = setup()
