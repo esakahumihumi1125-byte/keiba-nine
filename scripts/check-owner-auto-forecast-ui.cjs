@@ -5757,6 +5757,8 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  const numericPanel=numericView.get('autoRaces').children[0].children[0]
   .children.find(x=>x.className==='real-workout-band-order');
  assert.ok(numericPanel.children.some(x=>x.textContent==='1番：30.00 / 30点'));
+ assert.ok(numericPanel.children.some(x=>x.textContent.includes('指数の原数値・正式な換算点は表示していません。')));
+ assert.equal(numericPanel.children.some(x=>x.textContent.includes('換算30点は出していません。')),false);
  assert.ok(numericPanel.children.some(x=>x.textContent==='3番：17.50 / 30点'));
  assert.ok(numericPanel.children.some(x=>x.textContent==='4番：17.50 / 30点'));
  assert.equal(numericView.storage.has('keiba-nine-owner-real-purchases-v1'),false);
