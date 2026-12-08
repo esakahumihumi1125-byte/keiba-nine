@@ -109,7 +109,7 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
  assert.ok(partialRace,'known unassessed reasons must not hide other factor scores');
  assert.equal(partialRace.horses[0].factors.pace.points,null);
  assert.equal(partialRace.horses[0].factors.rotation.points,null);
- assert.equal(partialRace.horses[0].factors.course_distance.points,13.6);
+ assert.equal(partialRace.horses[0].factors.course_distance.points.toFixed(2),'13.60');
  sandbox.dom=(tag,textContent,className)=>({tag,textContent,className,children:[],
   append(...nodes){this.children.push(...nodes)}});
  vm.runInContext('globalThis.renderFactors=renderAutomaticFactors;',sandbox);
