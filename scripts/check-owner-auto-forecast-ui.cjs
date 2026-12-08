@@ -5731,7 +5731,7 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.ok(indexPanel);
  assert.match(indexPanel.children[0].textContent,/同評価内を指数で比較/);
  assert.match(indexPanel.children[1].textContent,/S評価内の指数順：1番（同S内1位）／2番（同S内2位）/);
- assert.match(indexPanel.children.at(-1).textContent,/換算30点は出していません/);
+ assert.match(indexPanel.children.at(-1).textContent,/正式な換算点は表示していません/);
  assert.equal(indexView.storage.has('keiba-nine-owner-real-purchases-v1'),false);
  const indexAfter=boot({
   initialServerRaw:structuredClone(indexOrder),
