@@ -1433,6 +1433,53 @@ function validateWorkoutIndexOrder(data,day){
  }
  return out;
 }
+// Optional 30-point relative workout research. Recompute points from
+// the independently validated same-request band ranks, including ties.
+function validateWorkoutNumericComparison(data,day,order){
+ const study=data.workoutNumericComparison;
+ if(study===undefined)return new Map();
+ if(!study||study.version!=='owner-workout-numeric-comparison-1'||
+    study.date!==day||study.raceCount!==data.raceCount||study.weight!==30||
+    study.researchOnly!==true||study.privateOwnerOnly!==true||
+    study.modelCalibrated!==false||study.formalGradeReady!==false||
+    study.officialJraVerified!==false||study.sourcePublicationTimeVerified!==false||
+    study.predictionReady!==false||study.newProviderRequests!==0||
+    study.changesExistingReceipts!==false||!Array.isArray(study.races)||
+    study.studiedRaceCount!==study.races.length||study.races.length>order.size)
+  throw Error('調教30点比較の形式不一致');
+ const drafts=new Map(data.races.map(r=>[r.track+'|'+r.race,r]));
+ const out=new Map();
+ for(const row of study.races){
+  const id=row?.track+'|'+row?.race,base=order.get(id),draft=drafts.get(id);
+  if(!base||!draft||out.has(id)||row.postTime!==draft.postTime||
+     row.runnerCount!==base.runnerCount||row.runnerCount<4||
+     !Array.isArray(row.runners)||row.runners.length!==row.runnerCount)
+   throw Error('調教30点比較のレース不一致');
+  const expected=new Map(),ranks=base.runners;
+  for(let i=0;i<ranks.length;){
+   let j=i+1;
+   while(j<ranks.length&&ranks[j].trainingBand===ranks[i].trainingBand&&
+         ranks[j].withinBandRank===ranks[i].withinBandRank)j++;
+   const peersBefore=ranks.slice(0,i).filter(h=>h.trainingBand===ranks[i].trainingBand).length;
+   if(ranks[i].withinBandRank!==peersBefore+1)
+    throw Error('調教30点比較の順位不一致');
+   const point=30*(2*(ranks.length-j)+(j-i)-1)/(2*(ranks.length-1));
+   for(let k=i;k<j;k++)expected.set(ranks[k].number,point);
+   i=j;
+  }
+  let previous=Infinity;const used=new Set();
+  for(const h of row.runners){
+   if(!h||!Number.isInteger(h.number)||used.has(h.number)||!expected.has(h.number)||
+      !Number.isFinite(h.trainingResearch30)||h.trainingResearch30<0||
+      h.trainingResearch30>30||h.trainingResearch30>previous||
+      Math.abs(h.trainingResearch30-expected.get(h.number))>0.000051)
+    throw Error('調教30点比較の得点不一致');
+   previous=h.trainingResearch30;used.add(h.number);
+  }
+  out.set(id,row);
+ }
+ return out;
+}
 function validate(data,day){
  if(!data||data.version!=='jrdb-owner-auto-draft-1'||data.date!==day||
   data.researchOnly!==true||data.privateOwnerOnly!==true||
@@ -3841,6 +3888,11 @@ function renderCombinedResearchRows(data,day,draftNodes,referenceRows,agreement=
 function render(input,day){
  const data=validate(input,day),p=data.tenFactorPreview,ctx=data.raceContext;
  const workoutOrder=validateWorkoutIndexOrder(data,day);
+ let workoutNumeric=new Map();
+ // An optional research display must never hide an otherwise valid racecard.
+ try{workoutNumeric=validateWorkoutNumericComparison(data,day,workoutOrder);}
+ catch(_){workoutNumeric=new Map();}
+
  renderUncertainRecent(data,day);
  renderHeldTie48(data,day);
  renderComparableFactorResearch(data,day);
@@ -4072,6 +4124,14 @@ function render(input,day){
    panel.append(dom('p','同じS評価でも追切・仕上の弱い方の指数で差を表示。'+
     '指数の原数値・換算30点は出していません。指数内の順位は正式な馬の強さ・'+
     '3連単の1着候補・総合100点ではありません。提供元の公開時刻も未検証。','muted'));
+   const numeric=workoutNumeric.get(key);
+   if(numeric){
+    panel.append(dom('p','調教相対比較（30点満点・研究用）',''));
+    for(const h of numeric.runners)
+     panel.append(dom('p',h.number+'番：'+h.trainingResearch30.toFixed(2)+' / 30点','muted'));
+    panel.append(dom('p','同一レース内の相対点。最高点でも勝率や正式採点ではありません。'+
+     '実データによる予測性能と提供元公開時刻は未検証。既存買い目・保存記録に反映しません。','muted'));
+   }
    detail.append(panel);
   }
   if(race.status==='hold'){
