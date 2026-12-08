@@ -99,6 +99,26 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
  missing.automaticFactorScores.races[0].horses[1].factors.ground=
   {score:null,points:null,grade:'未評価',weight:12,reason:'ground_good_not_scored'};
  assert.equal(check(missing).horses[1].factors.ground.points,null);
+ const partial=structuredClone(data);
+ for(const h of partial.automaticFactorScores.races[0].horses){
+  h.factors.pace={score:null,points:null,grade:'未評価',weight:17,reason:'pace_course_unsupported'};
+ }
+ partial.automaticFactorScores.races[0].horses[0].factors.rotation=
+  {score:null,points:null,grade:'未評価',weight:1,reason:'previous_date_order_conflict'};
+ const partialRace=check(partial);
+ assert.ok(partialRace,'known unassessed reasons must not hide other factor scores');
+ assert.equal(partialRace.horses[0].factors.pace.points,null);
+ assert.equal(partialRace.horses[0].factors.rotation.points,null);
+ assert.equal(partialRace.horses[0].factors.course_distance.points,13.6);
+ sandbox.dom=(tag,textContent,className)=>({tag,textContent,className,children:[],
+  append(...nodes){this.children.push(...nodes)}});
+ vm.runInContext('globalThis.renderFactors=renderAutomaticFactors;',sandbox);
+ const partialPanel=sandbox.renderFactors(partialRace);
+ assert.match(partialPanel.children[1].textContent,/距離 4\/4頭｜展開 0\/4頭/);
+ assert.match(partialPanel.children[1].textContent,/ローテ 3\/4頭/);
+ assert.ok(partialPanel.children[3].children.some(n=>
+  n.textContent?.includes('障害・直線コース')));
+
  // Source-bound 7-factor subtotal: same 4 runners, only research coverage.
  const partialRows=[1,2,3,4].map(number=>({
   number,researchSubtotal:77.6,assessedWeight:90,unassessedWeight:10,
