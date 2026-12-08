@@ -4122,7 +4122,7 @@ function render(input,day){
      h.number+'番（同'+band+'内'+h.withinBandRank+'位）').join('／'),'muted'));
    }
    panel.append(dom('p','同じS評価でも追切・仕上の弱い方の指数で差を表示。'+
-    '指数の原数値・換算30点は出していません。指数内の順位は正式な馬の強さ・'+
+    '指数の原数値・正式な換算点は表示していません。指数内の順位は正式な馬の強さ・'+
     '3連単の1着候補・総合100点ではありません。提供元の公開時刻も未検証。','muted'));
    const numeric=workoutNumeric.get(key);
    if(numeric){

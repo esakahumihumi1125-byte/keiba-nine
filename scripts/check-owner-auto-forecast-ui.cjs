@@ -5731,7 +5731,7 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.ok(indexPanel);
  assert.match(indexPanel.children[0].textContent,/同評価内を指数で比較/);
  assert.match(indexPanel.children[1].textContent,/S評価内の指数順：1番（同S内1位）／2番（同S内2位）/);
- assert.match(indexPanel.children.at(-1).textContent,/換算30点は出していません/);
+ assert.match(indexPanel.children.at(-1).textContent,/正式な換算点は表示していません/);
  assert.equal(indexView.storage.has('keiba-nine-owner-real-purchases-v1'),false);
  const indexAfter=boot({
   initialServerRaw:structuredClone(indexOrder),
@@ -5757,6 +5757,8 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  const numericPanel=numericView.get('autoRaces').children[0].children[0]
   .children.find(x=>x.className==='real-workout-band-order');
  assert.ok(numericPanel.children.some(x=>x.textContent==='1番：30.00 / 30点'));
+ assert.ok(numericPanel.children.some(x=>x.textContent.includes('指数の原数値・正式な換算点は表示していません。')));
+ assert.equal(numericPanel.children.some(x=>x.textContent.includes('換算30点は出していません。')),false);
  assert.ok(numericPanel.children.some(x=>x.textContent==='3番：17.50 / 30点'));
  assert.ok(numericPanel.children.some(x=>x.textContent==='4番：17.50 / 30点'));
  assert.equal(numericView.storage.has('keiba-nine-owner-real-purchases-v1'),false);
