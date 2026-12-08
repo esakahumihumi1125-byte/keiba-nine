@@ -1702,6 +1702,7 @@ function automaticFactorRace(data,day,race){
     a.overallPredictionReady!==false||a.newProviderRequests!==0||
     !Array.isArray(a.races)||a.races.length>120||
     !Number.isFinite(Date.parse(a.capturedAt)))return null;
+ if(a.races.some(x=>!x||typeof x!=='object'||Array.isArray(x)))return null;
  const rows=a.races.filter(x=>x.track===race.track&&x.race===race.race);
  if(rows.length!==1)return null;
  const row=rows[0];
@@ -1719,7 +1720,7 @@ function automaticFactorRace(data,day,race){
  }
  const seen=new Set();
  for(const h of row.horses){
-  if(!Number.isInteger(h.number)||h.number<1||h.number>18||seen.has(h.number)||
+  if(!h||typeof h!=='object'||Array.isArray(h)||!Number.isInteger(h.number)||h.number<1||h.number>18||seen.has(h.number)||
      !h.factors||Object.keys(h.factors).sort().join('|')!=='course_distance|ground|jockey_stable|pace|rotation')return null;
   seen.add(h.number);
   for(const [key,weight] of [['course_distance',17],['ground',12],['pace',17],['jockey_stable',10],['rotation',1]]){
