@@ -169,14 +169,18 @@ class ThreeFactorSourceGapTests(unittest.TestCase):
                 row["frontObserved"] += 1
             elif kind == "pressure":
                 row["pacePressureScenario"] = "single_front_observed"
-            elif kind == "band":
-                horse = next(h for h in row["runners"]
-                             if h["pastFourthCorner"] != "insufficient")
-                horse["scenarioFitBand"] = "S"
             else:
-                horse = next(h for h in row["runners"]
-                             if h["pastFourthCorner"] != "insufficient")
-                horse["reason"] = "possible_single_front_advantage"
+                # This fixture has fewer than three runners. Even a known
+                # front style must remain unassessed without field coverage.
+                horse = row["runners"][0]
+                previous = horse["pastFourthCorner"]
+                row[previous] -= 1
+                row["frontObserved"] += 1
+                horse["pastFourthCorner"] = "frontObserved"
+                if kind == "band":
+                    horse["scenarioFitBand"] = "S"
+                else:
+                    horse["reason"] = "possible_single_front_advantage"
             with self.subTest(kind=kind), self.assertRaises(CoverageError):
                 three_factor_source_gaps(history, pace)
 
