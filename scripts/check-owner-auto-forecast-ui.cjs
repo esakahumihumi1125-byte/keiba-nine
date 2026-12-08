@@ -82,6 +82,8 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
  for(const mutate of [
   x=>x.date='20990102', x=>x.officialJraVerified=true,
   x=>x.races.push(structuredClone(row)),x=>x.races[0].postTime='13:00',
+  x=>x.races.push(null), x=>x.races[0].horses[0]=null,
+  x=>x.races[0].horses[0]=[],
   x=>x.races[0].horses[1].number=1,
   x=>x.races[0].horses[0].factors.pace.points=17,
   x=>x.races[0].horses[0].factors.pace.grade='S',
