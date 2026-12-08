@@ -7,7 +7,7 @@ Source presence is NOT aptitude, a calibrated score or official JRA proof.
 """
 from evaluation_policy import OWNER_FORMAL_FACTORS
 from jrdb_coverage import CoverageError
-from jrdb_experimental_pace_scenarios import VERSION as PACE_VERSION
+from jrdb_experimental_pace_scenarios import VERSION as PACE_VERSION, _band
 
 VERSION = "owner-research6-three-factor-source-gaps-2"
 MIN_COMPARABLE_RUNS = 3
@@ -70,6 +70,8 @@ def _course_going(horse):
             or c["matchingCurrentGoingTopThreeRuns"] > c["matchingCurrentGoingRuns"]
             or c["wetGoingRuns"] > c["knownGoingRuns"]
             or c["wetTopThreeRuns"] > c["wetGoingRuns"]
+            or c["matchingCurrentGoingTopThreeRuns"] > c["comparableTopThreeRuns"]
+            or c["wetTopThreeRuns"] > c["comparableTopThreeRuns"]
             or (not c["currentGoingRecorded"]
                 and c["matchingCurrentGoingRuns"] != 0)):
         raise CoverageError("Contradictory course/going observations")
@@ -129,12 +131,28 @@ def three_factor_source_gaps(course_history, pace_scenarios):
             prows[horse["number"]] = horse
         if set(hrows) != set(prows):
             raise CoverageError("Horse identities differ between source reports")
-        past_count = sum(row["pastFourthCorner"] != "insufficient"
-                         for row in prows.values())
+        style_counts = {style: sum(row["pastFourthCorner"] == style
+                                   for row in prows.values()) for style in STYLES}
+        for style, count in style_counts.items():
+            if type(p.get(style)) is not int or p[style] != count:
+                raise CoverageError("Pace style totals disagree with runners")
+        past_count = len(prows) - style_counts["insufficient"]
         expected_coverage = (len(prows) >= 3 and past_count >= 3
                              and past_count * 5 >= len(prows) * 3)
         if p["coverageAdequate"] != expected_coverage:
             raise CoverageError("Pace coverage flag disagrees with runners")
+        front = style_counts["frontObserved"]
+        pressure = ("coverage_insufficient" if not expected_coverage else
+                    "no_front_observed" if front == 0 else
+                    "single_front_observed" if front == 1 else
+                    "two_front_observed" if front == 2 else
+                    "multiple_front_observed")
+        if p.get("pacePressureScenario") != pressure:
+            raise CoverageError("Pace pressure scenario disagrees with runners")
+        for row in prows.values():
+            band, reason = _band(row["pastFourthCorner"], pressure, expected_coverage)
+            if (row["scenarioFitBand"], row["reason"]) != (band, reason):
+                raise CoverageError("Pace hypothesis disagrees with observed styles")
         totals = {
             "courseComparableObserved": 0,
             "courseHistoryComplete": 0,
