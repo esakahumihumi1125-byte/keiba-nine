@@ -161,5 +161,40 @@ class ThreeFactorSourceGapTests(unittest.TestCase):
                 three_factor_source_gaps(history, pace)
 
 
+    def test_pace_hypothesis_must_match_observed_styles(self):
+        for kind in ("totals", "pressure", "band", "reason"):
+            history, pace = sample()
+            row = pace["races"][0]
+            if kind == "totals":
+                row["frontObserved"] += 1
+            elif kind == "pressure":
+                row["pacePressureScenario"] = "single_front_observed"
+            elif kind == "band":
+                horse = next(h for h in row["runners"]
+                             if h["pastFourthCorner"] != "insufficient")
+                horse["scenarioFitBand"] = "S"
+            else:
+                horse = next(h for h in row["runners"]
+                             if h["pastFourthCorner"] != "insufficient")
+                horse["reason"] = "possible_single_front_advantage"
+            with self.subTest(kind=kind), self.assertRaises(CoverageError):
+                three_factor_source_gaps(history, pace)
+
+    def test_going_top_three_must_be_subset_of_comparable_top_three(self):
+        for runs, top in (("matchingCurrentGoingRuns",
+                           "matchingCurrentGoingTopThreeRuns"),
+                          ("wetGoingRuns", "wetTopThreeRuns")):
+            history, pace = sample()
+            horse = history["races"][0]["runners"][0]
+            horse.update(comparableRuns=3, comparableTopThreeRuns=0,
+                         knownGoingRuns=3, currentGoingRecorded=True,
+                         matchingCurrentGoingRuns=0, matchingCurrentGoingTopThreeRuns=0,
+                         wetGoingRuns=0, wetTopThreeRuns=0)
+            horse[runs] = 1
+            horse[top] = 1
+            with self.subTest(top=top), self.assertRaises(CoverageError):
+                three_factor_source_gaps(history, pace)
+
+
 if __name__ == "__main__":
     unittest.main()
