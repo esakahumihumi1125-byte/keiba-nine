@@ -1701,6 +1701,7 @@ function automaticFactorRace(data,day,race){
     a.modelCalibrated!==false||a.officialJraVerified!==false||
     a.overallPredictionReady!==false||a.newProviderRequests!==0||
     !Array.isArray(a.races)||a.races.length>120||
+    typeof a.capturedAt!=='string'||!/(?:Z|[+-]\d\d:\d\d)$/.test(a.capturedAt)||
     !Number.isFinite(Date.parse(a.capturedAt)))return null;
  if(a.races.some(x=>!x||typeof x!=='object'||Array.isArray(x)))return null;
  const rows=a.races.filter(x=>x.track===race.track&&x.race===race.race);
@@ -1710,6 +1711,11 @@ function automaticFactorRace(data,day,race){
     !Array.isArray(row.horses)||row.horses.length<4||row.horses.length>18||
     !Array.isArray(race.runners)||race.runners.length!==row.horses.length)
   return null;
+ // Compare absolute timestamps: a previous-day capture may be valid,
+ // but a capture at or after the scheduled off cannot be a prestart view.
+ if(typeof row.postTime!=='string'||! /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.postTime))return null;
+ const off=Date.parse(day+'T'+row.postTime+':00+09:00');
+ if(!Number.isFinite(off)||Date.parse(a.capturedAt)>=off)return null;
  // A five-factor research score must reference the exact same runner numbers
  // as the already validated two-factor day snapshot, not just the same R.
  const sourceNumbers=new Set();
