@@ -476,6 +476,11 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  const d=boot('?date=2099-01-02',fake);
  await new Promise(r=>setImmediate(r));
  assert.equal(d.get('races').children.length,1);
+ const venueCard=d.get('venue').children[0];
+ assert.equal(venueCard.children[0].textContent,'東京');
+ assert.deepEqual(venueCard.children[2].children.map(cell=>cell.children[1].textContent),
+  ['4,000円','0円','-4,000円','0.0%']);
+ assert.match(venueCard.children[4].textContent,/3,000円/);
  const dashboard=d.get('summary').children;
  assert.equal(dashboard[2].children[1].textContent,'7,000円');
  assert.equal(dashboard[3].children[1].textContent,'4,000円');

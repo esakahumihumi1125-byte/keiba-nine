@@ -82,6 +82,7 @@ button{background:#e8ca83;color:#172a3d;border:0;font-weight:800}button:disabled
 .table-scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 td,th{padding:9px 5px;border-bottom:1px solid #405d76;white-space:nowrap;text-align:right}
 td:first-child,th:first-child{text-align:left}th{font-size:12px;color:#eace91}
+.venue-card+.venue-card{border-top:1px solid #405d76;margin-top:16px}.venue-card h3{margin-bottom:0}
 .pending{color:#edce91}.ok{color:#addcc5}
 @media(max-width:370px){.summary{grid-template-columns:1fr}td,th{font-size:12px}}
 """
@@ -195,9 +196,18 @@ function draw(input,day){
   stat('1着候補の的中',v.firstCandidateHits+'/'+v.firstCandidateEligibleRaces+'R'));
  $('coverage').textContent='結果待ち '+yen(v.pendingStakeYen)+'分の買い目は確定集計の対象外。'+v.note;
  if(v.venueBreakdown.length){
-  $('venue').append(table(['会場','確認','保留','3連単的中','3連複的中','仮想回収率'],
-   v.venueBreakdown.map(x=>[x.track,x.reviewedRaces+'R',x.pendingRaces+'R',
-    x.trifectaHits+'R',x.trioHits+'R',pct(x.roiPercent)])));
+  for(const x of v.venueBreakdown){
+   const card=el('article',undefined,'venue-card');
+   card.append(el('h3',x.track),el('p','結果確認済み '+x.reviewedRaces+'R ／ 結果待ち '+x.pendingRaces+'R'));
+   const figures=el('div',undefined,'summary');
+   figures.append(stat('確認済みの仮想投資',yen(x.investedYen)),
+    stat('確認済みの仮想払戻',yen(x.returnedYen)),
+    stat('仮想収支',x.reviewedRaces?yen(x.profitYen):'未確定'),
+    stat('仮想回収率',pct(x.roiPercent)));
+   card.append(figures,el('p','3連単的中 '+x.trifectaHits+'R ／ 3連複的中 '+x.trioHits+'R'),
+    el('small','結果待ちの仮想投資 '+yen(x.pendingStakeYen)));
+   $('venue').append(card);
+  }
  }else $('venue').append(el('p','対象となる固定済み買い目はありません。','empty'));
  if(v.races.length){
   $('races').append(table(['レース','状態','3連単点数','3連複点数','3連単の検証','仮想収支'],
