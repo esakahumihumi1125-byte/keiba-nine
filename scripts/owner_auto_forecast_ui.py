@@ -1670,12 +1670,14 @@ const AUTO_FACTOR_REASONS=Object.freeze({
  pace_slow:'先行型が4分の1以下：前に行く馬を加点する仮説',
  pace_balanced:'先行型の割合が中間：好位・自在性を加点する仮説',
  styles_missing:'脚質未確認の馬がいるため展開は未採点',
+ pace_course_unsupported:'障害・直線コースは現在の展開モデルの対象外。展開のみ未評価',
  staff_relative_midrank:'騎手指数・厩舎指数のレース内順位を等分（同値は同点）',
  staff_missing:'騎手・厩舎指数が全頭分そろわず比較保留',
  rotation_14_56:'前走から14〜56日：間隔を80/100とする仮説',
  rotation_7_90:'前走から7〜90日（14〜56日以外）：65/100とする仮説',
  rotation_outside:'前走から7日未満または90日超：50/100とする仮説',
  previous_date_missing:'前走日が未確認。新馬も0点にしません',
+ previous_date_order_conflict:'過去走の日付順に矛盾があるためローテのみ未評価',
  course_context_missing:'芝・ダートまたは距離の情報不足。障害戦は研究対象外',
  distance_code_missing:'距離適性コード不明のため未評価（0点扱いしない）',
  distance_only_versatile:'万能型の距離適性コード。コース実績は未反映',
@@ -1700,6 +1702,7 @@ function automaticFactorRace(data,day,race){
     a.overallPredictionReady!==false||a.newProviderRequests!==0||
     !Array.isArray(a.races)||a.races.length>120||
     !Number.isFinite(Date.parse(a.capturedAt)))return null;
+ if(a.races.some(x=>!x||typeof x!=='object'||Array.isArray(x)))return null;
  const rows=a.races.filter(x=>x.track===race.track&&x.race===race.race);
  if(rows.length!==1)return null;
  const row=rows[0];
@@ -1717,7 +1720,7 @@ function automaticFactorRace(data,day,race){
  }
  const seen=new Set();
  for(const h of row.horses){
-  if(!Number.isInteger(h.number)||h.number<1||h.number>18||seen.has(h.number)||
+  if(!h||typeof h!=='object'||Array.isArray(h)||!Number.isInteger(h.number)||h.number<1||h.number>18||seen.has(h.number)||
      !h.factors||Object.keys(h.factors).sort().join('|')!=='course_distance|ground|jockey_stable|pace|rotation')return null;
   seen.add(h.number);
   for(const [key,weight] of [['course_distance',17],['ground',12],['pace',17],['jockey_stable',10],['rotation',1]]){
@@ -1737,7 +1740,10 @@ function automaticFactorRace(data,day,race){
 }
 function renderAutomaticFactors(row){
  const panel=dom('details',undefined,'automatic-factors');
- panel.append(dom('summary','自動採点：距離適性・馬場適性・展開・騎手厩舎・ローテ（最大57点分）'));
+ panel.append(dom('summary','5項目の参考採点・根拠（最大57点分）'));
+ const coverage=[['course_distance','距離'],['pace','展開'],['ground','馬場'],['jockey_stable','騎手厩舎'],['rotation','ローテ']]
+  .map(([key,label])=>label+' '+row.horses.filter(h=>h.factors[key].points!==null).length+'/'+row.horses.length+'頭').join('｜');
+ panel.append(dom('p','参考点あり：'+coverage,'muted'));
  panel.append(dom('p','既存のJRDB資料から算出。採点ルールは検証前で、総合100点・勝率ではありません。'+
   '距離はコース実績を含まず、馬場は稍重以上でのみ参考採点。買い目には未反映です。','muted'));
  for(const h of row.horses){
