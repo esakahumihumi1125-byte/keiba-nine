@@ -75,6 +75,20 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.equal(direct.get('jraResultUrl').value,'');
  assert.equal(direct.requests.length,2,'navigation alone does not read JRA or JRDB');
  assert.equal(direct.storage.size,0);
+ const indexKey='keiba-nine-owner-research6-draft-receipts-v1';
+ const savedIndex=JSON.stringify([
+  {snapshot:{date:'20261108',track:'京都',race:8}},
+  {snapshot:{date:'20261107',track:'京都',race:1}}]);
+ direct.storage.set(indexKey,savedIndex);
+ await direct.get('load').onclick();
+ const section=direct.get('research79Index').children[0];
+ assert.match(section.children[0].textContent,/1R/);
+ assert.equal(section.children[2].children[1].href,
+  '?date=2026-11-08&mode=research79&track='+encodeURIComponent('京都')+'&race=8');
+ assert.equal(direct.storage.get(indexKey),savedIndex);
+ assert.equal(direct.requests.length,4);
+ direct.get('day').value='2026-11-09';direct.get('day').onchange();
+ assert.equal(direct.get('research79Index').children.length,0);
  const invalid=boot('?date=2026-11-08&mode=research79&track=%ZZ&race=8');
  await new Promise(r=>setImmediate(r));
  assert.notEqual(invalid.get('jraResultMode').value,'research79');

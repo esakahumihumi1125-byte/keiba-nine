@@ -22,6 +22,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <button id="load" type="button">この日の100円仮想収支を確認</button>
 <p class="muted">直近の土日ボタンは日付選択と保存済み記録の再表示だけ。変則開催は日付を選んでください。新しいJRDBの有料照会や予想・購入はしません。</p>
 <p id="status" class="muted" role="status">開催日を選んで確認してください。</p><p class="muted">端末内だけの固定記録は、別端末・ブラウザでは見られない場合があります。<a href="/owner-backup">発走前記録のバックアップ・復元</a></p></section>
+<div id="research79Index"></div>
 <section><h2>全体の集計</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
 <section><h2>競馬場別</h2><div id="venue"></div></section>
@@ -82,6 +83,7 @@ button{background:#e8ca83;color:#172a3d;border:0;font-weight:800}button:disabled
 .table-scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 td,th{padding:9px 5px;border-bottom:1px solid #405d76;white-space:nowrap;text-align:right}
 td:first-child,th:first-child{text-align:left}th{font-size:12px;color:#eace91}
+.research-race-links a{display:inline-block;min-width:44px;line-height:44px;text-align:center}
 .venue-card+.venue-card{border-top:1px solid #405d76;margin-top:16px}.venue-card h3{margin-bottom:0}
 .pending{color:#edce91}.ok{color:#addcc5}
 @media(max-width:370px){.summary{grid-template-columns:1fr}td,th{font-size:12px}}
@@ -181,7 +183,7 @@ function check(v,day){
  }
  return v;
 }
-function clear(){for(const k of ['summary','venue','races'])$(k).replaceChildren();
+function clear(){for(const k of ['summary','venue','races','research79Index'])$(k).replaceChildren();
  $('coverage').textContent='';}
 function draw(input,day){
  const v=check(input,day),total=$('summary');clear();
@@ -601,9 +603,11 @@ async function readReport(day){
   });
  if(!archivedResponse.ok)throw Error('サーバーの保存済み記録を確認できません。');
  const archived=await archivedResponse.json();
- if(archived&&archived.archiveEnabled===true&&archived.available===true){
-  return {body:archived,signed:true,serverArchived:true};
- }
+ if(typeof archived?.archiveEnabled!=='boolean'||typeof archived.available!=='boolean'||
+    (archived.available&&(!archived.archiveEnabled||!archived.review))||
+    (!archived.available&&archived.review!=null))
+  throw Error('サーバー保存状態を確認できません。');
+ if(archived.available)return {body:archived,signed:true,serverArchived:true};
  const raw=localStorage.getItem(LOCKED_STORAGE);
  if(raw){
   if(raw.length>650000)throw Error('固定記録が大きすぎます');
@@ -703,14 +707,47 @@ function validateJraCandidate(obj,day,track,race){
 // Only the server can confirm an HMAC signed *prestart* receipt.
 // Never compare browser-edited picks to public result candidates as an
 // apparent hit. This does not certify a JRA result or add virtual returns.
-async function matchJraCandidateToResearch79(report,day,track,race,seq){
- const compact=day.replaceAll('-','');
+function localResearch79(day){
  const raw=localStorage.getItem('keiba-nine-owner-research6-draft-receipts-v1');
  if(raw&&raw.length>2200000)throw Error('Research79 storage size');
  const all=JSON.parse(raw||'[]');
  if(!Array.isArray(all)||all.length>360)throw Error('Research79 storage shape');
- const chosen=all.filter(x=>x?.snapshot?.date===compact&&
-  x.snapshot.track===track&&x.snapshot.race===race);
+ return all.filter(x=>x?.snapshot?.date===day.replaceAll('-',''));
+}
+function showResearch79Index(day){
+ const box=$('research79Index');
+ try{
+  const records=localResearch79(day);
+  if(!records.length)return;
+  if(records.length>36)throw Error('Too many daily receipts');
+  const tracks=new Map();
+  for(const {snapshot:{track,race}} of records){
+   if(!JRA_TRACKS.has(track)||!Number.isInteger(race)||race<1||race>12)
+    throw Error('Invalid research race');
+   if(!tracks.has(track))tracks.set(track,new Set());
+   if(tracks.get(track).has(race))throw Error('Duplicate research race');
+   tracks.get(track).add(race);
+  }
+  const section=el('section');
+  section.append(el('h2','この端末の79点研究記録候補（'+records.length+'R）'),
+   el('p','レースを選ぶとJRA結果との照合欄が開きます。署名は照合時に検証します。'));
+  for(const [track,races] of tracks){
+   const group=el('p');
+   group.append(el('strong',track+' '));
+   for(const race of [...races].sort((a,b)=>a-b)){
+    const link=el('a',race+'R');
+    link.href='?date='+day+'&mode=research79&track='+encodeURIComponent(track)+'&race='+race;
+    group.append(link,el('span',' '));
+   }
+   group.className='research-race-links';
+   section.append(group);
+  }
+  box.append(section);
+ }catch(_){box.append(el('p','この端末の79点研究記録の一覧を読み取れませんでした。'));}
+}
+async function matchJraCandidateToResearch79(report,day,track,race,seq){
+ const compact=day.replaceAll('-','');
+ const chosen=localResearch79(day).filter(x=>x.snapshot.track===track&&x.snapshot.race===race);
  if(!chosen.length)return {kind:'no_receipt',text:'この端末に選択Rの79点固定予想はありません。結果候補だけ表示しています。'};
  if(chosen.length!==1)throw Error('Duplicate research79 receipt');
  const entry=chosen[0],p=entry.snapshot;
@@ -950,10 +987,12 @@ $('load').onclick=async()=>{
   const {body,signed,serverArchived}=await readReport(day);
   if(seq!==request||$('day').value!==day)return;
   if(!body.available){
-   $('status').textContent='この日の発走前固定済み買い目は未登録です（この端末・接続先で未確認）。別端末の記録は未確認です。仮想収支を作成していません。';
+   showResearch79Index(day);
+   $('status').textContent='この日の100円仮想収支の集計対象は未登録です（この端末・接続先で未確認）。別端末の記録は未確認です。仮想収支を作成していません。';
    return;
   }
   draw(body.review,day);
+  showResearch79Index(day);
   $('status').textContent=serverArchived?
    '非公開サーバーに保存した署名付き研究記録。公式発走時刻と結果は未照合・実購入ではありません。':
    signed?
