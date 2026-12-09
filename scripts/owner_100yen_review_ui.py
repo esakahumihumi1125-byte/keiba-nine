@@ -119,6 +119,7 @@ function check(v,day){
   v.totalReturnedYen<0)throw Error('集計形式が一致しません');
  const seen=new Set(),venues=new Map();
  let reviewed=0,pending=0,invested=0,returned=0,pendingStake=0;
+ let firstHits=0,firstEligible=0,trifectaHits=0,trioHits=0;
  const money=x=>Number.isSafeInteger(x)&&x>=0;
  const ratioMatches=(roi,paid,stake)=>stake?
   typeof roi==='number'&&Number.isFinite(roi)&&Math.abs(roi-paid/stake*100)<=0.0500001:
@@ -134,14 +135,23 @@ function check(v,day){
   if(seen.has(key))throw Error('レースが重複');
   seen.add(key);
   const stake=(row.trifectaPoints+row.trioPoints)*100;
-  const a=venues.get(row.track)||{reviewed:0,pending:0,invested:0,returned:0,pendingStake:0};
+  const a=venues.get(row.track)||{reviewed:0,pending:0,invested:0,returned:0,pendingStake:0,firstHits:0,firstEligible:0,trifectaHits:0,trioHits:0};
   if(row.status==='pending'){
-   if(row.investedYen!==null||row.returnedYen!==null)
+   if(row.investedYen!==null||row.returnedYen!==null||row.hitTrifecta!==null||
+      row.hitTrio!==null||row.firstCandidateHit!==null)
     throw Error('結果待ちを確定収支に算入できません');
    pending++;pendingStake+=stake;a.pending++;a.pendingStake+=stake;
   }else{
    if(row.investedYen!==stake||!money(row.returnedYen)||row.returnedYen>2000000000)
     throw Error('確認済みの収支が不一致');
+   if(typeof row.hitTrifecta!=='boolean'||typeof row.hitTrio!=='boolean'||
+      (row.trifectaPoints?typeof row.firstCandidateHit!=='boolean':row.firstCandidateHit!==null)||
+      (row.hitTrifecta&&(!row.trifectaPoints||row.firstCandidateHit!==true))||
+      (row.hitTrio&&!row.trioPoints))throw Error('的中件数の根拠が不一致');
+   if(row.trifectaPoints){firstEligible++;a.firstEligible++;}
+   if(row.firstCandidateHit===true){firstHits++;a.firstHits++;}
+   if(row.hitTrifecta){trifectaHits++;a.trifectaHits++;}
+   if(row.hitTrio){trioHits++;a.trioHits++;}
    reviewed++;invested+=stake;returned+=row.returnedYen;
    a.reviewed++;a.invested+=stake;a.returned+=row.returnedYen;
   }
@@ -150,6 +160,8 @@ function check(v,day){
  if(v.reviewedRaces!==reviewed||v.pendingRaces!==pending||
     v.totalInvestedYen!==invested||v.totalReturnedYen!==returned||
     v.pendingStakeYen!==pendingStake||v.totalProfitYen!==returned-invested||
+    v.firstCandidateHits!==firstHits||v.firstCandidateEligibleRaces!==firstEligible||
+    v.trifectaHits!==trifectaHits||v.trioHits!==trioHits||
     !ratioMatches(v.roiPercent,returned,invested)||
     v.venueBreakdown.length!==venues.size)
   throw Error('全体集計がレース別記録と不一致');
@@ -160,6 +172,8 @@ function check(v,day){
      row.pendingRaces!==a.pending||row.investedYen!==a.invested||
      row.returnedYen!==a.returned||row.pendingStakeYen!==a.pendingStake||
      row.profitYen!==a.returned-a.invested||
+     row.firstCandidateHits!==a.firstHits||row.firstCandidateEligibleRaces!==a.firstEligible||
+     row.trifectaHits!==a.trifectaHits||row.trioHits!==a.trioHits||
      !ratioMatches(row.roiPercent,a.returned,a.invested))
    throw Error('開催場別集計が不一致');
   seenVenues.add(row.track);

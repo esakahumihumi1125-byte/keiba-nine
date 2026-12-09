@@ -459,15 +459,18 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   races:[
    {date:'2099-01-02',track:'東京',race:1,status:'verified_result',
     trifectaPoints:40,trioPoints:0,investedYen:4000,returnedYen:0,
+    hitTrifecta:false,hitTrio:false,firstCandidateHit:false,
     trifectaMissReason:'winner_wrong_slot'},
    {date:'2099-01-02',track:'東京',race:2,status:'pending',
     trifectaPoints:30,trioPoints:0,investedYen:null,returnedYen:null,
+    hitTrifecta:null,hitTrio:null,firstCandidateHit:null,
     trifectaMissReason:null}
   ],venueBreakdown:[{track:'東京',reviewedRaces:1,pendingRaces:1,
     investedYen:4000,returnedYen:0,profitYen:-4000,pendingStakeYen:3000,
-    trifectaHits:0,trioHits:0,roiPercent:0}],reviewedRaces:1,pendingRaces:1,
+    trifectaHits:0,trioHits:0,firstCandidateHits:0,firstCandidateEligibleRaces:1,
+    roiPercent:0}],reviewedRaces:1,pendingRaces:1,
   totalInvestedYen:4000,totalReturnedYen:0,totalProfitYen:-4000,
-  roiPercent:0,firstCandidateHits:0,firstCandidateEligibleRaces:1,
+  roiPercent:0,firstCandidateHits:0,firstCandidateEligibleRaces:1,trifectaHits:0,trioHits:0,
   pendingStakeYen:3000,note:'架空の検証'
  };
  const d=boot('?date=2099-01-02',fake);
@@ -492,6 +495,14 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   x=>x.roiPercent=123,
   x=>x.venueBreakdown[0].pendingStakeYen=0,
   x=>x.venueBreakdown[0].track='阪神',
+  x=>x.firstCandidateHits=1,
+  x=>x.firstCandidateEligibleRaces=2,
+  x=>x.trifectaHits=1,
+  x=>x.venueBreakdown[0].trioHits=1,
+  x=>x.venueBreakdown[0].firstCandidateHits=1,
+  x=>x.races[1].firstCandidateHit=true,
+  x=>x.races[0].hitTrifecta=true,
+  x=>x.races[0].hitTrio=true,
  ]){
   const invalid=JSON.parse(JSON.stringify(fake));mutate(invalid);
   const rejected=boot('?date=2099-01-02',invalid);
