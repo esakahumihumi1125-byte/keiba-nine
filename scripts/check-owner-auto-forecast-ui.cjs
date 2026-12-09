@@ -72,6 +72,7 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
  const check=value=>sandbox.checkAuto(value,'2099-01-01',
   {...row,runners:fullRace.runners});
  assert.equal(check(data).horses.length,4);
+ assert.equal(sandbox.checkAuto(data,'20990101',{...row,runners:fullRace.runners}).horses.length,4);
  const priorDay=structuredClone(data);
  priorDay.automaticFactorScores.capturedAt='2098-12-31T20:00:00+09:00';
  assert.equal(check(priorDay).horses.length,4);
