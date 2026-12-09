@@ -95,6 +95,27 @@ class RetrospectiveTrainingStudyTests(unittest.TestCase):
         r = compare_one_historical_training_day(a, b, DAY)
         self.assertEqual(r["ineligibleReasons"]["single_winner_unconfirmed"], 1)
 
+    def test_finish_places_must_form_consistent_competition_ranks(self):
+        for positions in (("1", "2", "2", "3"), ("1", "2", "3", "18"),
+                          ("1", "3", "3", "4"), ("1", "4", "4", "4")):
+            a, b = samples()
+            for row, place in zip(b[:4], positions):
+                row["order_of_finish"] = place
+            with self.subTest(positions=positions):
+                r = compare_one_historical_training_day(a, b, DAY)
+                self.assertEqual(r["summary"]["eligibleRaces"], 0)
+                self.assertEqual(r["ineligibleReasons"]["finish_order_inconsistent"], 1)
+                self.assertEqual(r["summary"]["indexFinishConcordantPairs"], 0)
+                self.assertEqual(r["summary"]["uniqueIndexTopWon"], 0)
+        a, b = samples()
+        for row, place in zip(b[:4], ("1", "2", "2", "4")):
+            row["order_of_finish"] = place
+        r = compare_one_historical_training_day(a, b, DAY)
+        self.assertEqual(r["summary"]["eligibleRaces"], 1)
+        self.assertEqual(r["summary"]["uniqueIndexTopWon"], 1)
+        self.assertEqual(r["summary"]["indexFinishConcordantPairs"], 5)
+        self.assertEqual(r["summary"]["indexFinishDiscordantPairs"], 0)
+
     def test_mismatched_identity_duplicate_or_future_source_fails(self):
         a, b = samples()
         patches = [

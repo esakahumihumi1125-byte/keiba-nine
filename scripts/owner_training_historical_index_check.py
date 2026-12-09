@@ -151,6 +151,18 @@ def compare_one_historical_training_day(training_rows, finish_rows, day):
             reason = "race_result_incomplete"
         elif sum(x["finish"] == 1 for x in runners) != 1:
             reason = "single_winner_unconfirmed"
+        else:
+            # Competition ranks may share a place (1,2,2,4), but every
+            # distinct place must equal one plus the number finishing ahead.
+            # A complete-looking list with gaps or out-of-field ranks must
+            # never enter the retrospective accuracy denominator.
+            places = Counter(x["finish"] for x in runners)
+            expected = 1
+            for place, count in sorted(places.items()):
+                if place != expected:
+                    reason = "finish_order_inconsistent"
+                    break
+                expected += count
         max_index = max((x["training"] for x in runners
                          if x["training"] is not None), default=None)
         if reason is None and sum(x["training"] == max_index
