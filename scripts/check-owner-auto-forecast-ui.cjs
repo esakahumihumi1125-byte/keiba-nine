@@ -6161,6 +6161,11 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   'an already drafted race is not a held-race salvage');
  assert.equal(draftedView.get('autoRaces').children.length,1);
  assert.equal(draftedView.get('autoRaces').children[0].children[0].children[0].textContent.includes('見送り'),false);
+ const draftedCard=draftedView.get('autoRaces').children[0].children[0];
+ const formationIndex=draftedCard.children.findIndex(x=>x.className==='formation');
+ const factorIndex=draftedCard.children.findIndex(x=>x.className==='automatic-factors');
+ assert.ok(formationIndex>=0&&factorIndex>formationIndex,
+  'prestart formation must precede optional factor research on a populated race card');
  const preservedDraft=draftedView.storage.get(STORAGE);
  // A forged formal/official result must fail closed, leaving the
  // previously fixed two-factor receipt exactly as it was.
