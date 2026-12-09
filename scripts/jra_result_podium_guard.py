@@ -42,6 +42,8 @@ def podium_payout_consistency(rows, trifecta, trio):
             raise PodiumConsistencyError("Unexpected result row")
         cells = [_cell(c) for c in row]
         if "着順" in cells and "馬番" in cells:
+            if cells.count("着順") != 1 or cells.count("馬番") != 1:
+                raise PodiumConsistencyError("Ambiguous finishing table columns")
             headers.append((i, cells.index("着順"), cells.index("馬番")))
     if len(headers) != 1:
         raise PodiumConsistencyError("Unique finishing table not found")
@@ -49,6 +51,7 @@ def podium_payout_consistency(rows, trifecta, trio):
     index, placing_idx, number_idx = headers[0]
     places = {1: [], 2: [], 3: []}
     seen, started = set(), False
+    previous_place = 0
     for row in rows[index + 1:]:
         if len(row) <= max(placing_idx, number_idx):
             if started:
@@ -63,6 +66,10 @@ def podium_payout_consistency(rows, trifecta, trio):
         place, number = int(placing), int(horse)
         if place > 3:
             break
+        if (place < previous_place or
+                (place != previous_place and place != len(seen) + 1)):
+            raise PodiumConsistencyError("Inconsistent finishing rank order")
+        previous_place = place
         if number in seen or len(seen) >= MAX_RUNNERS:
             raise PodiumConsistencyError("Duplicate result horse")
         seen.add(number)
