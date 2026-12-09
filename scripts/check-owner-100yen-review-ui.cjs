@@ -60,7 +60,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   static now(){return Date.parse(clockISO);}
  }:Date;
  const context={document,localStorage,location:{search:query},fetch,
-   Date:TestDate,Intl,JSON,Number,Object,Array,String,RegExp,Set,Map,Error,Promise};
+   Date:TestDate,TextEncoder,Intl,JSON,Number,Object,Array,String,RegExp,Set,Map,Error,Promise};
  vm.runInNewContext(js,context);
  return {get,requests,storage,delay:p=>{pending=p}};
 }
@@ -212,6 +212,17 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   assert.equal(b.requests.filter(x=>x.url.includes('/api/owner-100yen-verify-receipts')).length,0);
   if(verified)assert.match(b.get('jraResultStatus').textContent,/固定79点研究予想.*予想内 1組/);
   else assert.match(b.get('jraResultStatus').textContent,/比較は保留/);
+ }
+ for(const [verification,expected] of [[r79verify,/1R・1点.*100円/],
+  [{...r79verify,recordCount:2},/署名は未確認/],[null,/署名は未確認/]]){
+  const b=boot('?date=2026-11-08',null,null,null,null,null,null,null,verification);
+  await new Promise(r=>setImmediate(r));
+  b.storage.set(r79key,JSON.stringify([r79receipt]));
+  await b.get('load').onclick();
+  await new Promise(r=>setImmediate(r));
+  assert.match(b.get('research79Index').children[0].children[1].textContent,expected);
+  assert.equal(b.requests.filter(x=>x.url==='/api/owner-research6-draft-verify').length,1);
+  assert.equal(b.get('summary').children.length,0);
  }
  const observed=boot('?date=2026-11-08',null,null,null,candidate);
  await new Promise(r=>setImmediate(r));
