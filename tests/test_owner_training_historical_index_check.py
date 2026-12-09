@@ -139,6 +139,40 @@ class RetrospectiveTrainingStudyTests(unittest.TestCase):
         with self.assertRaises(CoverageError):
             compare_one_historical_training_day(a, b, "20261032")
 
+    def test_descriptive_baseline_uses_only_eligible_races_and_equal_race_weights(self):
+        a, b = samples()
+        a, b = a[:4], b[:4]
+        for n in range(1, 6):
+            horse = {"racedate": DAY, "racekey": OTHER,
+                     "horse_number": f"{n:02d}", "horse_id": f"2328bbbb5a{n:02d}"}
+            a.append({**horse, "training_index": str(n)})
+            b.append({**horse, "order_of_finish": str(n)})
+        r = compare_one_historical_training_day(a, b, DAY)
+        d = r["descriptiveComparison"]
+        self.assertEqual(d["eligibleRaces"], 2)
+        self.assertEqual(d["observedTopIndexWinPercent"], 50)
+        self.assertEqual(d["uniformOneRunnerBaselinePercent"], 22.5)
+        self.assertEqual(d["comparablePairs"], 16)
+        self.assertEqual(d["pairWeightedAgreementPercent"], 37.5)
+        self.assertEqual(d["raceBalancedAgreementPercent"], 50)
+        self.assertEqual(d["raceBalancedComparableRaces"], 2)
+        self.assertTrue(d["descriptiveOnly"])
+        self.assertFalse(d["statisticalSignificanceVerified"])
+        self.assertFalse(r["calibrationReady"])
+        b[-1]["order_of_finish"] = "18"
+        d = compare_one_historical_training_day(a, b, DAY)["descriptiveComparison"]
+        self.assertEqual(d["eligibleRaces"], 1)
+        self.assertEqual(d["uniformOneRunnerBaselinePercent"], 25)
+        self.assertEqual(d["raceBalancedAgreementPercent"], 100)
+
+    def test_no_eligible_comparison_has_no_rates(self):
+        d = compare_one_historical_training_day([], [], DAY)["descriptiveComparison"]
+        self.assertEqual(d["eligibleRaces"], 0)
+        self.assertEqual(d["comparablePairs"], 0)
+        for key in ("observedTopIndexWinPercent", "uniformOneRunnerBaselinePercent",
+                    "pairWeightedAgreementPercent", "raceBalancedAgreementPercent"):
+            self.assertIsNone(d[key])
+
     def test_empty_day_is_not_faked_prediction(self):
         report = compare_one_historical_training_day([], [], DAY)
         self.assertEqual(report["raceCount"], 0)
