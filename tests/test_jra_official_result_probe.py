@@ -86,6 +86,20 @@ class PublicResultProbeTests(unittest.TestCase):
             self.assertNotIn(marker, repr(report))
         self.assertEqual(src, source())
 
+    def test_post_header_menu_and_html_declared_shift_jis(self):
+        html = source().replace("<head>", '<head><meta charset="Shift_JIS">')
+        html = html.replace("</header>", "</header><nav><p>払戻金</p></nav>")
+        response = MockResponse("", content_type="text/html")
+        response.content = html.encode("shift_jis")
+        opener = Mock()
+        opener.open.return_value = response
+        from unittest.mock import patch
+        with patch("jra_official_result_probe.datetime") as clock:
+            clock.now.return_value = datetime(2026, 11, 9, tzinfo=timezone.utc)
+            report = probe_official_result_page(URL, DAY, "京都", 8, opener=opener)
+        self.assertEqual(report["trifectaCandidates"][0]["payoutYen"], 26050)
+        self.assertFalse(report["settlementReady"])
+
     def test_discrepancy_changed_page_and_refunds_fail_closed(self):
         cases = [
             source().replace("8レース", "9レース"),
