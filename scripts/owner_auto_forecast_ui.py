@@ -1714,7 +1714,10 @@ function automaticFactorRace(data,day,race){
  // Compare absolute timestamps: a previous-day capture may be valid,
  // but a capture at or after the scheduled off cannot be a prestart view.
  if(typeof row.postTime!=='string'||! /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.postTime))return null;
- const off=Date.parse(day+'T'+row.postTime+':00+09:00');
+ const compactDay=day.replaceAll('-','');
+ if(!/^\d{8}$/.test(compactDay))return null;
+ const isoDay=compactDay.slice(0,4)+'-'+compactDay.slice(4,6)+'-'+compactDay.slice(6,8);
+ const off=Date.parse(isoDay+'T'+row.postTime+':00+09:00');
  if(!Number.isFinite(off)||Date.parse(a.capturedAt)>=off)return null;
  // A five-factor research score must reference the exact same runner numbers
  // as the already validated two-factor day snapshot, not just the same R.
