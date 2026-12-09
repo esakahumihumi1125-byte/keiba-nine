@@ -17,7 +17,7 @@ NOW = datetime.fromisoformat('2026-11-21T09:00:00+09:00')
 
 def fixture():
     p = [{'racekey': '05265501', 'racedate': DAY, 'track': '東京', 'race': 1,
-          'post_time': '10:00', 'headcount': 4}]
+          'post_time': '10:00', 'headcount': 4, 'surface': '芝', 'turn': '左'}]
     e = [{'racekey': p[0]['racekey'], 'racedate': DAY, 'horse_number': f'{n:02d}',
           'horse_id': f'{n:012d}', 'withdrawn_flag': '0', 'foottype_cd': str(n),
           'jockey_index': str(n), 'stable_index': str(n * 2)} for n in range(1, 5)]
@@ -246,6 +246,26 @@ class AutomaticFactorTests(unittest.TestCase):
         data = fixture()
         data[0][0].update(surface="芝", turn="右")
         self.assertTrue(all(h["factors"]["pace"]["points"] is not None
+                            for h in self.score(data)["races"][0]["horses"]))
+
+    def test_unknown_course_context_withholds_only_pace(self):
+        for context in ({"surface": None}, {"turn": None},
+                        {"surface": "不明"}, {"turn": "不明"}):
+            data = fixture()
+            data[0][0].update(context)
+            before = copy.deepcopy(data)
+            report = self.score(data)
+            self.assertEqual(report["races"][0]["status"], "scored")
+            for horse in report["races"][0]["horses"]:
+                self.assertIsNone(horse["factors"]["pace"]["points"])
+                self.assertEqual(horse["factors"]["pace"]["reason"],
+                                 "pace_course_context_missing")
+                self.assertIsNotNone(horse["factors"]["jockey_stable"]["points"])
+                self.assertEqual(horse["factors"]["rotation"]["points"], .8)
+            self.assertEqual(data, before)
+        data = fixture()
+        data[0][0].pop("turn")
+        self.assertTrue(all(h["factors"]["pace"]["points"] is None
                             for h in self.score(data)["races"][0]["horses"]))
 
     def test_rotation_does_not_score_contradictory_previous_run_order(self):

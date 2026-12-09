@@ -188,6 +188,8 @@ def automatic_factor_scores(programme, entries, recent, day, *, now, race_contex
         # The current front-pressure hypothesis was not designed for
         # obstacles or straight courses. Do not borrow the flat-turn model.
         unsupported_pace = race.get('surface') == '障害' or race.get('turn') == '直線'
+        pace_context_known = (race.get('surface') in ('芝', 'ダート')
+                              and race.get('turn') in ('右', '左'))
         front_fraction = sum(s in ('1', '2') for s in styles) / len(active)
         scenario = 'fast' if front_fraction >= .5 else 'slow' if front_fraction <= .25 else 'balanced'
         # Transparent model assumption: more early runners increase pressure.
@@ -209,8 +211,9 @@ def automatic_factor_scores(programme, entries, recent, day, *, now, race_contex
                 'course_distance': _slot('course_distance', distance_score, distance_reason),
                 'ground': _slot('ground', ground_score, ground_reason),
                 'pace': _slot('pace', pace_values[scenario][styles[i]]
-                              if known_styles and not unsupported_pace else None,
+                              if known_styles and pace_context_known else None,
                               'pace_course_unsupported' if unsupported_pace else
+                              'pace_course_context_missing' if not pace_context_known else
                               'pace_' + scenario if known_styles else 'styles_missing'),
                 'jockey_stable': _slot('jockey_stable', staff,
                                      'staff_relative_midrank' if staff_complete else 'staff_missing'),
