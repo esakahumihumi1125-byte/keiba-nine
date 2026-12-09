@@ -1671,6 +1671,7 @@ const AUTO_FACTOR_REASONS=Object.freeze({
  pace_balanced:'先行型の割合が中間：好位・自在性を加点する仮説',
  styles_missing:'脚質未確認の馬がいるため展開は未採点',
  pace_course_unsupported:'障害・直線コースは現在の展開モデルの対象外。展開のみ未評価',
+ pace_course_context_missing:'芝・ダートや右・左回りが未確認のため、展開のみ未評価',
  staff_relative_midrank:'騎手指数・厩舎指数のレース内順位を等分（同値は同点）',
  staff_missing:'騎手・厩舎指数が全頭分そろわず比較保留',
  rotation_14_56:'前走から14〜56日：間隔を80/100とする仮説',
