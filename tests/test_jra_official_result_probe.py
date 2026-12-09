@@ -214,6 +214,23 @@ class PublicResultProbeTests(unittest.TestCase):
             with self.subTest(index=index), self.assertRaises(JraPublicProbeError):
                 parse_public_result_candidate(bad, URL, DAY, "京都", 8)
 
+    def test_rank_order_and_duplicate_header_columns_are_rejected(self):
+        valid = source()
+        cases = [
+            valid.replace("<tr><td>1</td><td>7</td></tr><tr><td>2</td><td>8</td></tr>",
+                          "<tr><td>2</td><td>8</td></tr><tr><td>1</td><td>7</td></tr>"),
+            valid.replace("<tr><td>2</td><td>8</td></tr>\n<tr><td>3</td><td>2</td></tr>",
+                          "<tr><td>3</td><td>2</td></tr>\n<tr><td>2</td><td>8</td></tr>"),
+            valid.replace("<th>着順</th><th>馬番</th>",
+                          "<th>着順</th><th>馬番</th><th>着順</th>"),
+            valid.replace("<th>着順</th><th>馬番</th>",
+                          "<th>着順</th><th>馬番</th><th>馬番</th>"),
+        ]
+        for index, bad in enumerate(cases):
+            self.assertNotEqual(valid, bad)
+            with self.subTest(index=index), self.assertRaises(JraPublicProbeError):
+                parse_public_result_candidate(bad, URL, DAY, "京都", 8)
+
     def test_regular_podium_one_third_and_exact_one_payout(self):
         html = (source()
                 .replace("<tr><td>3</td><td>5</td></tr>", "")
