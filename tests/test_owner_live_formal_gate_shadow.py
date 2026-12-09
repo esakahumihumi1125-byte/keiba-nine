@@ -178,6 +178,23 @@ forged.formalGateShadow.formalPrerequisiteCoverage.missingAssertionRaceCounts.jr
 assert.match(formalGateShadowStatus(forged,day),/この取得では未確認/);
 assert.ok(text.includes('発走前の対象 '+report.races[0].runners.length+'頭'));
 assert.ok(text.includes('東京 1R（資料不足 1R／発走済 0R／馬番・時刻不足 0R）'));
+for(const mutate of [
+ x=>x.races[0].horseCount+=1,
+ x=>delete x.races[0].horseCount,
+ x=>x.races[0].runners[1].number=x.races[0].runners[0].number,
+ x=>x.races[0].runners.pop(),
+ x=>{
+  const cov=x.formalGateShadow.formalEvidenceCoverage;
+  cov.checkedRunnerCount+=1;
+  cov.factorSlotCount+=10;
+  cov.unassessedFactorSlotCount+=10;
+  for(const item of Object.values(cov.byFactor))item.unassessedRunnerCount+=1;
+ },
+]){
+ const bad=JSON.parse(JSON.stringify(report));
+ mutate(bad);
+ assert.match(formalGateShadowStatus(bad,day),/この取得では未確認/);
+}
 const multi=JSON.parse(JSON.stringify(report));
 const additional={...multi.races[0],track:'京都',race:2};
 multi.races.push(additional);multi.raceCount=2;
