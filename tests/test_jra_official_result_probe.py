@@ -98,6 +98,10 @@ class PublicResultProbeTests(unittest.TestCase):
             source().replace("<h2>払戻金</h2>", "<h2>払い戻し</h2>"),
             source().replace("<h2>勝馬の紹介</h2>", "<div>返還があります</div><h2>勝馬の紹介</h2>"),
             source().replace("26,050円", "10000000000円"),
+            source().replace("26,050円", "26,00,500円"),
+            source().replace("26,050円", "26.500円"),
+            source().replace("26,050円", "-26,050円"),
+            source().replace("26,050円", "26,050円と1円"),
             source().replace("26,050円", "26,050円と30,000円"),
         ]
         for n, html in enumerate(cases):

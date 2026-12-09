@@ -26,7 +26,7 @@ MAX_TEXT = 140_000
 LABELS = ("単勝", "複勝", "枠連", "ワイド", "馬連", "馬単", "3連複", "3連単")
 JST = timezone(timedelta(hours=9))
 TICKET = re.compile(r"(?<!\d)(\d{1,2})[-‐‑–—－→](\d{1,2})[-‐‑–—－→](\d{1,2})(?!\d)")
-YEN = re.compile(r"(?<!\d)(\d{1,3}(?:,\d{3})+|\d{2,9})\s*円")
+YEN = re.compile(r"(?<![\d.,+−－-])([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{2,10})\s*円")
 
 
 class JraPublicProbeError(ValueError):
@@ -142,7 +142,7 @@ def _payouts(section, kind):
         bound = matches[i+1].start() if i+1 < len(matches) else len(content)
         until_next = content[match.end():bound]
         amounts = YEN.findall(until_next)
-        if len(amounts) != 1:
+        if len(amounts) != 1 or until_next.count("円") != 1:
             raise JraPublicProbeError("Ambiguous amount for ticket")
         ticket = _validate_ticket(kind, match.groups())
         if ticket in seen:
