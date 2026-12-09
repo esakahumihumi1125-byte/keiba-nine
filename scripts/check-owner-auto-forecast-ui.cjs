@@ -72,6 +72,12 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
  const check=value=>sandbox.checkAuto(value,'2099-01-01',
   {...row,runners:fullRace.runners});
  assert.equal(check(data).horses.length,4);
+ const priorDay=structuredClone(data);
+ priorDay.automaticFactorScores.capturedAt='2098-12-31T20:00:00+09:00';
+ assert.equal(check(priorDay).horses.length,4);
+ const utc=structuredClone(data);
+ utc.automaticFactorScores.capturedAt='2099-01-01T02:59:00Z';
+ assert.equal(check(utc).horses.length,4);
  const visible=sandbox.eligibleResearchFactorPanel;
  // Populated pre-start races must not hide the four-factor drilldown.
  assert.equal(visible(check(data),'2099-01-01',fullRace,false,false),true);
@@ -81,6 +87,10 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
  assert.equal(check({}),null);
  for(const mutate of [
   x=>x.date='20990102', x=>x.officialJraVerified=true,
+  x=>x.capturedAt='2099-01-01T09:00:00',
+  x=>x.capturedAt='2099-01-01T12:00:00+09:00',
+  x=>x.capturedAt='2099-01-01T03:01:00Z',
+  x=>x.capturedAt='2099-01-02T09:00:00+09:00',
   x=>x.races.push(structuredClone(row)),x=>x.races[0].postTime='13:00',
   x=>x.races.push(null), x=>x.races[0].horses[0]=null,
   x=>x.races[0].horses[0]=[],
