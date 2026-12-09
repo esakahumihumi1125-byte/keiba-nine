@@ -10,6 +10,7 @@ leaves the authenticated private server.
 from collections import Counter
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 import re
 
 from jrdb_coverage import CoverageError
@@ -127,6 +128,8 @@ def compare_one_historical_training_day(training_rows, finish_rows, day):
         original["finish"] = _finish(row.get("order_of_finish"))
     totals = Counter()
     reason_counts = Counter()
+    random_winner_expectation = Fraction(0)
+    race_agreement = []
     races = []
     for track, race in sorted(by_race):
         runners = list(by_race[track, race].values())
@@ -186,6 +189,9 @@ def compare_one_historical_training_day(training_rows, finish_rows, day):
                         concordant += 1
                     else:
                         discordant += 1
+            random_winner_expectation += Fraction(1, n)
+            if concordant + discordant:
+                race_agreement.append(Fraction(concordant, concordant + discordant))
             totals["eligibleRaces"] += 1
             totals["uniqueIndexTopWon"] += bool(hit)
             totals["indexFinishConcordantPairs"] += concordant
@@ -212,11 +218,30 @@ def compare_one_historical_training_day(training_rows, finish_rows, day):
               "uniqueIndexTopWon", "indexFinishConcordantPairs",
               "indexFinishDiscordantPairs"):
         totals.setdefault(k, 0)
+    eligible_count = totals["eligibleRaces"]
+    pair_total = (totals["indexFinishConcordantPairs"] +
+                  totals["indexFinishDiscordantPairs"])
+
+    def percent(value, count):
+        return round(float(value / count) * 100, 4) if count else None
+
+    comparison = {
+        "eligibleRaces": eligible_count,
+        "observedTopIndexWinPercent": percent(totals["uniqueIndexTopWon"], eligible_count),
+        "uniformOneRunnerBaselinePercent": percent(random_winner_expectation, eligible_count),
+        "comparablePairs": pair_total,
+        "pairWeightedAgreementPercent": percent(totals["indexFinishConcordantPairs"], pair_total),
+        "raceBalancedAgreementPercent": percent(sum(race_agreement), len(race_agreement)),
+        "raceBalancedComparableRaces": len(race_agreement),
+        "descriptiveOnly": True,
+        "statisticalSignificanceVerified": False,
+    }
     # Validate historical dates via rows and strictly prohibit any
     # look-ahead claims; no per-horse index/finish/IDs ever leave memory.
     return {
         "version": VERSION, "date": day, "raceCount": len(races),
         "races": races, "summary": dict(totals),
+        "descriptiveComparison": comparison,
         "ineligibleReasons": dict(reason_counts),
         "sourceRequestsRequired": ["dky", "dse"],
         "researchOnly": True, "privateOwnerOnly": True,
