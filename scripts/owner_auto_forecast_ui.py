@@ -4095,7 +4095,6 @@ function render(input,day){
   const eligible=eligibleResearchFactorPanel(automatic,day,race,elapsed,changedLock);
   const seven=eligible?sevenFactorRace(data,day,race,automatic,
    materialByRace.get(key)):null;
-  if(eligible)detail.append(renderAutomaticFactors(automatic));
   const course=courseRows.get(race.track+'|'+race.race);
   const condition=course.goingAvailable?course.going+'（JRDB資料）':'馬場未確認';
   detail.append(dom('p','コース条件：'+(course.surface||'芝・ダート未確認')+
@@ -4105,6 +4104,7 @@ function render(input,day){
   // No formation can be recreated after the local provisional off-time.
   if(race.status==='provisional_draft'&&!elapsed&&!changedLock)
    detail.append(formation(race));
+  if(eligible)detail.append(renderAutomaticFactors(automatic));
   if(race.runners.length){
    const front=race.runners.filter(h=>h.pastFourthCorner==='frontObserved').length;
    const back=race.runners.filter(h=>h.pastFourthCorner==='backObserved').length;
