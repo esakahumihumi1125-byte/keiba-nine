@@ -4,10 +4,11 @@ No source retrieval, auto purchase, edits, data persistence or JRA validation.
 Only a separate trusted official-results connector may populate the verification
 flag. Missing/unverified results are PENDING, never recorded as a loss.
 """
-from datetime import datetime, date
+from datetime import date, datetime, timedelta, timezone
 
 VERSION = "keiba-100yen-review-1"
 STAKE = 100
+JST = timezone(timedelta(hours=9))
 VENUES = {"札幌", "函館", "福島", "新潟", "東京",
           "中山", "中京", "京都", "阪神", "小倉"}
 
@@ -74,7 +75,7 @@ def _official(record):
     # A three-horse finishing tuple is insufficient to settle dead heats,
     # scratched-ticket refunds or an abandoned race. Keep such races pending
     # until an official per-ticket settlement adapter is available.
-    if any(record.get(flag) is True for flag in (
+    if any(record.get(flag, False) is not False for flag in (
             "deadHeat", "refundRequired", "raceAbandoned")):
         return None
     final = record.get("finish")
@@ -151,6 +152,12 @@ def review_100yen(predictions, results):
             raise ReviewInputError("Not a frozen hypothetical prediction")
         locked = _time(p.get("lockedAt"))
         off = _time(p.get("scheduledOffAt"))
+        try:
+            off_day = off.astimezone(JST).date().isoformat()
+        except OverflowError:
+            raise ReviewInputError("Scheduled off date out of range") from None
+        if off_day != key[0]:
+            raise ReviewInputError("Scheduled off differs from race date")
         if locked >= off:
             raise ReviewInputError("Post-race or unverified prediction lock")
         triple = _tickets(p.get("trifectaTickets"), "trifecta")
