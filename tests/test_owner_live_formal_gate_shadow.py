@@ -119,6 +119,24 @@ class LiveFormalShadowTests(unittest.TestCase):
             self.assertEqual(out["rosterOrTimeUnavailableRaces"], 1)
             self.assertEqual(out["formalTrifectaCount"], 0)
 
+    def test_partial_or_unconfirmed_declared_roster_is_not_checked(self):
+        for declared in (None, 0, True, "7", 6, 8, 19):
+            report = production_shaped()
+            report["races"][0]["horseCount"] = declared
+            before = copy.deepcopy(report)
+            with self.subTest(declared=declared):
+                out = live_formal_gate_shadow(report, DAY, now=NOW)
+                self.assertEqual(report, before)
+                self.assertEqual(out["prestartFormalGateRuns"], 0)
+                self.assertEqual(out["rosterOrTimeUnavailableRaces"], 1)
+                self.assertEqual(out["formalEvidenceCoverage"]["checkedRunnerCount"], 0)
+                self.assertEqual(out["verifiedFormalFactorCount"], 0)
+                self.assertEqual(out["formalTrifectaCount"], 0)
+        report = production_shaped()
+        report["races"][0].pop("horseCount")
+        self.assertEqual(live_formal_gate_shadow(report, DAY, now=NOW)
+                         ["rosterOrTimeUnavailableRaces"], 1)
+
     def test_36_race_full_day_protects_ten_grade_and_hmac_history(self):
         report = production_shaped()
         rows = []
