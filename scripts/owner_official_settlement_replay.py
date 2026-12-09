@@ -210,6 +210,7 @@ def replay_attested_settlements(receipts, receipt_secret, day,
 
     out, done, pending, gross, received, refunded = [], 0, 0, 0, 0, 0
     trifecta_hit_races, trio_hit_races = 0, 0
+    pending_stake, payout_total, refund_total, cancelled_races = 0, 0, 0, 0
     for p in predictions:
         race = _identity(p)
         try:
@@ -222,9 +223,12 @@ def replay_attested_settlements(receipts, receipt_secret, day,
         verified = signed.get(race)
         if verified is None:
             pending += 1
+            pending_stake += stake
             out.append({"track": race[1], "race": race[2],
                         "status": "pending", "ticketCount": len(three)+len(trio),
                         "grossStakeYen": None, "returnedYen": None,
+                        "pendingStakeYen": stake, "payoutYen": None,
+                        "refundYen": None, "raceCancelled": None,
                         "trifectaHit": None, "trioHit": None,
                         "refundedTicketCount": None})
             continue
@@ -232,14 +236,18 @@ def replay_attested_settlements(receipts, receipt_secret, day,
         if finalized <= off or collected <= off or locked >= off:
             raise SettlementReplayError("Result chronology conflicts with locked forecast")
         if payload["status"] == "cancelled":
+            cancelled_races += 1
             tr_ref = dict.fromkeys(three, STAKE)
             tri_ref = dict.fromkeys(trio, STAKE)
         three_hits = [t for t in three if t in tr_payout]
         winning_trios = [t for t in trio if t in tri_payout]
         refunds = sum(t in tr_ref for t in three) + sum(t in tri_ref for t in trio)
-        returned = (sum(tr_payout[t] for t in three_hits)
-                    + sum(tri_payout[t] for t in winning_trios)
-                    + refunds * STAKE)
+        payout = (sum(tr_payout[t] for t in three_hits)
+                  + sum(tri_payout[t] for t in winning_trios))
+        refund_yen = refunds * STAKE
+        returned = payout + refund_yen
+        payout_total += payout
+        refund_total += refund_yen
         done += 1
         gross += stake
         received += returned
@@ -251,6 +259,8 @@ def replay_attested_settlements(receipts, receipt_secret, day,
             "status": "attested_replay",
             "ticketCount": len(three) + len(trio),
             "grossStakeYen": stake, "returnedYen": returned,
+            "pendingStakeYen": 0, "payoutYen": payout,
+            "refundYen": refund_yen, "raceCancelled": payload["status"] == "cancelled",
             "trifectaHit": bool(three_hits), "trioHit": bool(winning_trios),
             "refundedTicketCount": refunds,
         })
@@ -262,6 +272,9 @@ def replay_attested_settlements(receipts, receipt_secret, day,
         "pendingRaces": pending, "unitYen": STAKE,
         "grossStakeYen": gross, "returnedYen": received,
         "netYen": received - gross,
+        "pendingStakeYen": pending_stake,
+        "payoutYen": payout_total, "refundYen": refund_total,
+        "cancelledRaces": cancelled_races,
         "refundedTicketCount": refunded,
         "trifectaHitRaces": trifecta_hit_races,
         "trioHitRaces": trio_hit_races,
