@@ -124,6 +124,27 @@ class HypotheticalReviewTests(unittest.TestCase):
                 self.assertIsNone(report["roiPercent"])
                 self.assertEqual(report["pendingStakeYen"], 300)
 
+    def test_next_day_off_cannot_validate_a_postrace_lock(self):
+        p = snapshot()
+        p.update(lockedAt="2026-11-08T18:00:00+09:00",
+                 scheduledOffAt="2026-11-09T10:00:00+09:00")
+        with self.assertRaises(ReviewInputError):
+            review_100yen([p], [outcome()])
+
+    def test_off_date_is_compared_in_japan_time(self):
+        p = snapshot()
+        p["scheduledOffAt"] = "2026-11-07T23:55:00Z"
+        self.assertEqual(review_100yen([p], [outcome()])["reviewedRaces"], 1)
+
+    def test_ambiguous_official_exception_flags_keep_only_that_race_pending(self):
+        for flag in ("deadHeat", "refundRequired", "raceAbandoned"):
+            for value in (1, "true", None):
+                with self.subTest(flag=flag, value=value):
+                    report = review_100yen([snapshot(), snapshot(2)],
+                                           [{**outcome(), flag: value}, outcome(2)])
+                    self.assertEqual(report["pendingRaces"], 1)
+                    self.assertEqual(report["totalInvestedYen"], 300)
+
     def test_postoff_forecast_never_backtests_as_prerace(self):
         p=snapshot()
         p["lockedAt"] = p["scheduledOffAt"]
