@@ -1740,11 +1740,14 @@ function automaticFactorRace(data,day,race){
 }
 function renderAutomaticFactors(row){
  const panel=dom('details',undefined,'automatic-factors');
- panel.append(dom('summary','5項目の参考採点・根拠（最大57点分）'));
- const coverage=[['course_distance','距離'],['pace','展開'],['ground','馬場'],['jockey_stable','騎手厩舎'],['rotation','ローテ']]
-  .map(([key,label])=>label+' '+row.horses.filter(h=>h.factors[key].points!==null).length+'/'+row.horses.length+'頭').join('｜');
+ const factors=[['course_distance','距離'],['pace','展開'],['ground','馬場'],['jockey_stable','騎手厩舎'],['rotation','ローテ']];
+ const counts=factors.map(([key,label])=>({label,count:row.horses.filter(h=>h.factors[key].points!==null).length}));
+ const complete=counts.filter(x=>x.count===row.horses.length).length;
+ panel.append(dom('summary','5項目の参考採点・根拠（全頭分 '+complete+'/5項目）'));
+ const coverage=counts.map(x=>x.label+' '+x.count+'/'+row.horses.length+'頭').join('｜');
  panel.append(dom('p','参考点あり：'+coverage,'muted'));
- panel.append(dom('p','既存のJRDB資料から算出。採点ルールは検証前で、総合100点・勝率ではありません。'+
+ panel.append(dom('p','最大57点分の参考採点。全頭分が揃わない項目は馬によって比較条件が異なります。'+
+  '既存のJRDB資料から算出。採点ルールは検証前で、総合100点・勝率ではありません。'+
   '距離はコース実績を含まず、馬場は稍重以上でのみ参考採点。買い目には未反映です。','muted'));
  for(const h of row.horses){
   const horse=dom('details',undefined,'ten-horse');

@@ -116,6 +116,10 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
   append(...nodes){this.children.push(...nodes)}});
  vm.runInContext('globalThis.renderFactors=renderAutomaticFactors;',sandbox);
  const partialPanel=sandbox.renderFactors(partialRace);
+ assert.match(partialPanel.children[0].textContent,/全頭分 3\/5項目/);
+ assert.match(partialPanel.children[2].textContent,/最大57点分の参考採点/);
+ assert.match(partialPanel.children[2].textContent,/比較条件が異なります/);
+ assert.match(sandbox.renderFactors(check(data)).children[0].textContent,/全頭分 5\/5項目/);
  assert.match(partialPanel.children[1].textContent,/距離 4\/4頭｜展開 0\/4頭/);
  assert.match(partialPanel.children[1].textContent,/ローテ 3\/4頭/);
  assert.ok(partialPanel.children[3].children.some(n=>
