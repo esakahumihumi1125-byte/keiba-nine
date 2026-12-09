@@ -1729,8 +1729,20 @@ function automaticFactorRace(data,day,race){
   sourceNumbers.add(horse.number);
  }
  const seen=new Set();
- const paceScoredReasons=new Set(['pace_fast','pace_slow','pace_balanced']);
- const paceMissingReasons=new Set(['styles_missing','pace_course_unsupported','pace_course_context_missing']);
+ const scoredReasons={
+  pace:['pace_fast','pace_slow','pace_balanced'],
+  course_distance:['distance_only_versatile','distance_only_match','distance_only_adjacent','distance_only_far'],
+  ground:['ground_soft_mudder_1','ground_soft_mudder_2','ground_soft_mudder_3'],
+  jockey_stable:['staff_relative_midrank'],
+  rotation:['rotation_14_56','rotation_7_90','rotation_outside']
+ };
+ const missingReasons={
+  pace:['styles_missing','pace_course_unsupported','pace_course_context_missing'],
+  course_distance:['course_context_missing','distance_code_missing'],
+  ground:['ground_going_unknown','ground_source_after_cutoff','ground_good_not_scored','ground_mudder_code_missing'],
+  jockey_stable:['staff_missing'],
+  rotation:['previous_date_missing','previous_date_order_conflict']
+ };
  let commonPaceReason=null;
  for(const h of row.horses){
   if(!h||typeof h!=='object'||Array.isArray(h)||!Number.isInteger(h.number)||h.number<1||h.number>18||seen.has(h.number)||
@@ -1739,10 +1751,10 @@ function automaticFactorRace(data,day,race){
   for(const [key,weight] of [['course_distance',17],['ground',12],['pace',17],['jockey_stable',10],['rotation',1]]){
    const v=h.factors[key];
    if(!v||v.weight!==weight||!Object.hasOwn(AUTO_FACTOR_REASONS,v.reason))return null;
+   if(!(v.score===null?missingReasons[key]:scoredReasons[key]).includes(v.reason))return null;
    if(key==='pace'){
     // All horses share a single race-level pace scenario or missing-context reason.
-    if(!(v.score===null?paceMissingReasons:paceScoredReasons).has(v.reason)||
-       (commonPaceReason!==null&&commonPaceReason!==v.reason))return null;
+    if(commonPaceReason!==null&&commonPaceReason!==v.reason)return null;
     commonPaceReason=v.reason;
    }
    if(v.score===null){if(v.points!==null||v.grade!=='未評価')return null;}
