@@ -63,7 +63,7 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
  vm.runInContext(js.slice(start,end)+'\nglobalThis.checkAuto=automaticFactorRace;globalThis.checkSeven=sevenFactorRace;globalThis.eligibleResearchFactorPanel=eligibleResearchFactorPanel;',sandbox);
  const score=(weight)=>({score:80,points:weight*.8,grade:'A',weight,reason:'staff_relative_midrank'});
  const row={track:'東京',race:1,postTime:'12:00',status:'scored',reason:null,
-  horses:[1,2,3,4].map(number=>({number,factors:{course_distance:{...score(17),reason:'distance_only_match'},ground:{...score(12),reason:'ground_soft_mudder_1'},pace:score(17),jockey_stable:score(10),rotation:score(1)}}))};
+  horses:[1,2,3,4].map(number=>({number,factors:{course_distance:{...score(17),reason:'distance_only_match'},ground:{...score(12),reason:'ground_soft_mudder_1'},pace:{...score(17),reason:'pace_balanced'},jockey_stable:score(10),rotation:score(1)}}))};
  const data={automaticFactorScores:{version:'owner-automatic-factor-scores-3',policyVersion:'research-6',
   date:'20990101',maximumPoints:57,factorKeys:['pace','jockey_stable','rotation','course_distance','ground'],capturedAt:'2099-01-01T09:00:00+09:00',
   modelCalibrated:false,officialJraVerified:false,overallPredictionReady:false,
@@ -99,6 +99,10 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
   x=>x.races[0].horses[0].factors.pace.points=17,
   x=>x.races[0].horses[0].factors.pace.grade='S',
   x=>x.races[0].horses[0].factors.pace.score=null,
+  x=>x.races[0].horses[0].factors.pace.reason='pace_fast',
+  x=>x.races[0].horses[0].factors.pace.reason='pace_course_context_missing',
+  x=>x.races[0].horses[0].factors.pace.reason='staff_relative_midrank',
+  x=>x.races[0].horses[0].factors.pace={score:null,points:null,grade:'未評価',weight:17,reason:'styles_missing'},
   x=>x.races[0].horses[0].factors.rotation.reason='<script>',
    x=>x.races[0].horses[0].factors.course_distance.reason='unsafe',
    x=>x.races[0].horses[0].factors.ground.points=12,
@@ -118,6 +122,13 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
  }
  partial.automaticFactorScores.races[0].horses[0].factors.rotation=
   {score:null,points:null,grade:'未評価',weight:1,reason:'previous_date_order_conflict'};
+ const contextMissing=structuredClone(partial);
+ for(const h of contextMissing.automaticFactorScores.races[0].horses)
+  h.factors.pace.reason='pace_course_context_missing';
+ assert.ok(check(contextMissing));
+ const mixedMissing=structuredClone(contextMissing);
+ mixedMissing.automaticFactorScores.races[0].horses[0].factors.pace.reason='styles_missing';
+ assert.equal(check(mixedMissing),null);
  const partialRace=check(partial);
  assert.ok(partialRace,'known unassessed reasons must not hide other factor scores');
  assert.equal(partialRace.horses[0].factors.pace.points,null);
