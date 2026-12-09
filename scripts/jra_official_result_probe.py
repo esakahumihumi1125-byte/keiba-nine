@@ -186,10 +186,12 @@ def parse_public_result_candidate(html, url, date, track, race):
         raise JraPublicProbeError("Official race identity not found")
     # Navigation itself contains 払戻金. Only the payout heading after
     # the visible race results and their runner table is admissible.
-    cut = visible.find("払戻金", header.end())
-    if cut == -1 or "着順" not in visible[header.end():cut]:
+    standings = visible.find("着順", header.end())
+    payout_heading = re.compile(r"^[^\S\n]*払戻金[^\S\n]*$", re.MULTILINE)
+    heading = payout_heading.search(visible, standings) if standings >= 0 else None
+    if heading is None:
         raise JraPublicProbeError("Official result table not identified")
-    section = visible[cut+len("払戻金"):]
+    section = visible[heading.end():]
     if "返還" in section or "不成立" in section or "発売中止" in section:
         raise JraPublicProbeError("Refund/special settlement needs manual source review")
     trifecta = _payouts(section, "3連単")
@@ -254,7 +256,14 @@ def probe_official_result_page(url, date, track, race, *, opener=None):
             data = response.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 raise JraPublicProbeError("Official response over size limit")
-            encoding = response.headers.get_content_charset() or "utf-8"
+            encoding = response.headers.get_content_charset()
+            if not encoding:
+                # JRA sometimes sends only text/html and declares Shift_JIS
+                # in the HTML head. Prefer an explicit HTTP charset.
+                meta = re.search(
+                    rb"""<meta\s+charset\s*=\s*["']?([a-zA-Z0-9_-]+)""",
+                    data[:1024], re.IGNORECASE)
+                encoding = meta.group(1).decode("ascii") if meta else "utf-8"
             if encoding.lower() not in ("utf-8", "shift_jis", "shift-jis", "cp932"):
                 raise JraPublicProbeError("Unsupported official page encoding")
             html = data.decode(encoding)
