@@ -714,7 +714,7 @@ function localResearch79(day){
  if(!Array.isArray(all)||all.length>360)throw Error('Research79 storage shape');
  return all.filter(x=>x?.snapshot?.date===day.replaceAll('-',''));
 }
-function showResearch79Index(day){
+async function showResearch79Index(day){
  const box=$('research79Index');
  try{
   const records=localResearch79(day);
@@ -729,8 +729,8 @@ function showResearch79Index(day){
    tracks.get(track).add(race);
   }
   const section=el('section');
-  section.append(el('h2','この端末の79点研究記録候補（'+records.length+'R）'),
-   el('p','レースを選ぶとJRA結果との照合欄が開きます。署名は照合時に検証します。'));
+  const notice=el('p','保存時の署名を確認中…');
+  section.append(el('h2','この端末の79点研究記録候補（'+records.length+'R）'),notice);
   for(const [track,races] of tracks){
    const group=el('p');
    group.append(el('strong',track+' '));
@@ -743,7 +743,33 @@ function showResearch79Index(day){
    section.append(group);
   }
   box.append(section);
+  try{
+   await verifyResearch79Batch(day.replaceAll('-',''),records);
+   const points=records.reduce((sum,row)=>sum+row.snapshot.points,0);
+   notice.textContent='発走前の署名を確認：'+records.length+'R・'+points+
+    '点（1点100円で'+yen(points*100)+'）。レースを選んで結果を照合できます。';
+  }catch(_){notice.textContent='保存時の署名は未確認です。仮想収支には算入していません。';}
  }catch(_){box.append(el('p','この端末の79点研究記録の一覧を読み取れませんでした。'));}
+}
+async function verifyResearch79Batch(compact,chosen){
+ if(chosen.some(row=>!Number.isInteger(row.snapshot.points)||row.snapshot.points<1||
+    row.snapshot.points>40||row.snapshot.amountYen!==row.snapshot.points*100))
+  throw Error('Invalid research79 points');
+ const body=JSON.stringify({date:compact,receipts:chosen});
+ if(new TextEncoder().encode(body).length>250000)throw Error('Research79 batch too large');
+ const res=await fetch('/api/owner-research6-draft-verify',{
+  method:'POST',cache:'no-store',credentials:'same-origin',
+  headers:{'X-Keiba-Request':'private','Content-Type':'application/json','Accept':'application/json'},
+  body
+ });
+ if(!res.ok)throw Error('Research79 verification failed');
+ const v=await res.json();
+ if(!v||v.version!=='owner-research6-draft-verify-1'||v.serverSigned!==true||
+    v.recordCount!==chosen.length||v.researchOnly!==true||v.privateOwnerOnly!==true||
+    v.officialJraVerified!==false||v.independentJraScheduleVerified!==false||
+    v.formalPredictionReady!==false||v.resultComparisonReady!==false||
+    v.bettingReady!==false||v.actualPurchase!==false||v.autoPurchase!==false)
+  throw Error('Contradictory research79 verification');
 }
 async function matchJraCandidateToResearch79(report,day,track,race,seq){
  const compact=day.replaceAll('-','');
@@ -766,20 +792,8 @@ async function matchJraCandidateToResearch79(report,day,track,race,seq){
   throw Error('Invalid or not yet off research79 receipt');
  const picks=new Set(p.tickets.map(t=>t.join('-')));
  if(picks.size!==p.points)throw Error('Duplicate research79 tickets');
- const res=await fetch('/api/owner-research6-draft-verify',{
-  method:'POST',cache:'no-store',credentials:'same-origin',
-  headers:{'X-Keiba-Request':'private','Content-Type':'application/json','Accept':'application/json'},
-  body:JSON.stringify({date:compact,receipts:chosen})
- });
- if(!res.ok)throw Error('Research79 verification failed');
- const v=await res.json();
+ await verifyResearch79Batch(compact,chosen);
  if(seq!==jraCandidateRequest)return null;
- if(!v||v.version!=='owner-research6-draft-verify-1'||v.serverSigned!==true||
-    v.recordCount!==1||v.researchOnly!==true||v.privateOwnerOnly!==true||
-    v.officialJraVerified!==false||v.independentJraScheduleVerified!==false||
-    v.formalPredictionReady!==false||v.resultComparisonReady!==false||
-    v.bettingReady!==false||v.actualPurchase!==false||v.autoPurchase!==false)
-  throw Error('Contradictory research79 verification');
  const matched=report.trifectaCandidates.filter(x=>picks.has(x.ticket.join('-')));
  const stakeYen=p.points*100,candidateReturnedYen=matched.reduce((sum,row)=>sum+row.payoutYen,0);
  if(!Number.isSafeInteger(candidateReturnedYen)||candidateReturnedYen<0||
