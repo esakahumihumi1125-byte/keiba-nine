@@ -1987,7 +1987,22 @@ function formalGateShadowStatus(data,day){
   const weights={training:30,recent:3,course_distance:17,pace:17,ground:12,
    pedigree:6,draw_weight:3,jockey_stable:10,rotation:1,body_condition:1};
   const n=coverage?.checkedRunnerCount;
-  if(!coverage||!Number.isInteger(n)||n<0||n>18*p.prestartFormalGateRuns||
+  let expectedRunners=0;
+  for(const row of p.races){
+   if(row.status!=='blocked_missing_verified_evidence')continue;
+   const source=expected.get(row.track+'|'+row.race);
+   if(!source||!Number.isInteger(source.horseCount)||source.horseCount<4||
+      source.horseCount>18||!Array.isArray(source.runners)||
+      source.runners.length!==source.horseCount)return unavailable;
+   const numbers=new Set();
+   for(const horse of source.runners){
+    if(!horse||!Number.isInteger(horse.number)||horse.number<1||
+       horse.number>18||numbers.has(horse.number))return unavailable;
+    numbers.add(horse.number);
+   }
+   expectedRunners+=source.horseCount;
+  }
+  if(!coverage||!Number.isInteger(n)||n!==expectedRunners||n<0||n>18*p.prestartFormalGateRuns||
      n<4*p.prestartFormalGateRuns||
      coverage.checkedRaceCount!==p.prestartFormalGateRuns||
      coverage.uncheckedRaceCount!==p.raceCount-p.prestartFormalGateRuns||
