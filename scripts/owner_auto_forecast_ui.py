@@ -1729,6 +1729,9 @@ function automaticFactorRace(data,day,race){
   sourceNumbers.add(horse.number);
  }
  const seen=new Set();
+ const paceScoredReasons=new Set(['pace_fast','pace_slow','pace_balanced']);
+ const paceMissingReasons=new Set(['styles_missing','pace_course_unsupported','pace_course_context_missing']);
+ let commonPaceReason=null;
  for(const h of row.horses){
   if(!h||typeof h!=='object'||Array.isArray(h)||!Number.isInteger(h.number)||h.number<1||h.number>18||seen.has(h.number)||
      !h.factors||Object.keys(h.factors).sort().join('|')!=='course_distance|ground|jockey_stable|pace|rotation')return null;
@@ -1736,6 +1739,12 @@ function automaticFactorRace(data,day,race){
   for(const [key,weight] of [['course_distance',17],['ground',12],['pace',17],['jockey_stable',10],['rotation',1]]){
    const v=h.factors[key];
    if(!v||v.weight!==weight||!Object.hasOwn(AUTO_FACTOR_REASONS,v.reason))return null;
+   if(key==='pace'){
+    // All horses share a single race-level pace scenario or missing-context reason.
+    if(!(v.score===null?paceMissingReasons:paceScoredReasons).has(v.reason)||
+       (commonPaceReason!==null&&commonPaceReason!==v.reason))return null;
+    commonPaceReason=v.reason;
+   }
    if(v.score===null){if(v.points!==null||v.grade!=='未評価')return null;}
    else{
     if(!Number.isFinite(v.score)||v.score<0||v.score>100||
