@@ -90,6 +90,25 @@ class ResultLinkTests(unittest.TestCase):
                 resolve_result_link("2026-11-10", "京都", 8, today=TODAY)
             get.assert_not_called()
 
+    def test_private_day_link_route_does_not_read_payout_pages(self):
+        app = create_app(settings_for())
+        args = {"date": DAY, "races": [{"track": "京都", "race": 8}]}
+        route = "/api/jra/day-result-links"
+        report = resolve_day_result_links(
+            DAY, args["races"], today=TODAY,
+            fetch_html={HOME: HOME_HTML, INDEX: INDEX_HTML,
+                        MEETING: MEETING_HTML}.__getitem__)
+        with patch("private_service.resolve_day_result_links", return_value=report) as resolve, \
+             patch("private_service.probe_official_result_page") as probe:
+            self.assertEqual(call(app, route, method="POST", data=args, auth="")["status"],
+                             "401 Unauthorized")
+            resolve.assert_not_called()
+            r = call(app, route, method="POST", data=args)
+            self.assertEqual(r["status"], "200 OK")
+            self.assertIn(b"link_found", r["body"])
+            resolve.assert_called_once_with(DAY, args["races"])
+            probe.assert_not_called()
+
     def test_private_automatic_route_uses_only_discovered_url(self):
         app = create_app(settings_for())
         query = urlencode({"date": DAY, "track": "京都", "race": 8})
