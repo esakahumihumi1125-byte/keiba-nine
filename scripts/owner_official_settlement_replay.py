@@ -233,7 +233,12 @@ def replay_attested_settlements(receipts, receipt_secret, day,
                         "refundedTicketCount": None})
             continue
         payload, collected, finalized, tr_payout, tri_payout, tr_ref, tri_ref = verified
-        if finalized <= off or collected <= off or locked >= off:
+        # Cancellation may be officially announced before scheduled off.
+        # It must still postdate the immutable forecast; ordinary results
+        # always require finality and collection strictly after off.
+        if (locked >= off or finalized <= locked or collected <= locked
+                or (payload["status"] != "cancelled"
+                    and (finalized <= off or collected <= off))):
             raise SettlementReplayError("Result chronology conflicts with locked forecast")
         if payload["status"] == "cancelled":
             cancelled_races += 1
