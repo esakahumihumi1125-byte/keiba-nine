@@ -129,6 +129,32 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  // observation: never run automatically or certify a payout/ROI.
  const officialURL='https://www.jra.go.jp/JRADB/accessS.html?'+
   'CNAME=pw01sde0108202605020820261108%2FA0';
+ const urlSelection=boot('?date=2026-11-08');
+ await new Promise(r=>setImmediate(r));
+ urlSelection.get('jraResultUrl').value=officialURL;
+ urlSelection.get('jraResultUseUrl').onclick();
+ assert.equal(urlSelection.get('jraResultTrack').value,'京都');
+ assert.equal(urlSelection.get('jraResultRace').value,'8');
+ assert.match(urlSelection.get('jraResultStatus').textContent,/京都8Rを設定/);
+ assert.equal(urlSelection.requests.length,2);
+ urlSelection.get('jraResultRace').value='9';
+ await urlSelection.get('jraResultCheck').onclick();
+ assert.match(urlSelection.get('jraResultStatus').textContent,/一致しません/);
+ assert.equal(urlSelection.requests.length,2);
+ for(const invalidUrl of [
+  officialURL.replace('20261108','20261109'),
+  officialURL+'&other=1',
+  officialURL.replace('www.jra.go.jp','evil.test'),
+  officialURL.replace('20261108','20260231')
+ ]){
+  urlSelection.get('jraResultUrl').value=invalidUrl;
+  urlSelection.get('jraResultUseUrl').onclick();
+  assert.match(urlSelection.get('jraResultStatus').textContent,/確認してください/);
+  assert.equal(urlSelection.get('day').value,'2026-11-08');
+  assert.equal(urlSelection.get('jraResultRace').value,'9');
+  assert.equal(urlSelection.requests.length,2);
+ }
+ assert.equal(urlSelection.storage.size,0);
  const candidate={
   version:'owner-jra-public-result-probe-1',
   date:'2026-11-08',track:'京都',race:8,
