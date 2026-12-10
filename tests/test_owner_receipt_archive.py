@@ -15,6 +15,9 @@ from owner_prestart_receipt import issue_preview_receipts
 from test_owner_prestart_receipt import DAY, sample_race, forecast, setup, post
 from private_service import create_app
 from test_private_service import call, SETTINGS
+from owner_google_receipt_archive import (
+    FLAG as GOOGLE_FLAG, URL_KEY as GOOGLE_URL, TOKEN_KEY as GOOGLE_TOKEN,
+)
 
 ARCHIVE_CONFIG = {
     **setup(sample_race()),
@@ -97,6 +100,25 @@ class OwnerArchiveTests(unittest.TestCase):
         changed_login = {**ARCHIVE_CONFIG,
                          "KEIBA_OWNER_PASSWORD": "rotated-owner-login-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
         self.assertEqual(archive_config(changed_login), ARCHIVE_CONFIG[DSN_KEY])
+
+    def test_free_google_archive_reuses_signature_and_fails_closed(self):
+        config = {**ARCHIVE_CONFIG, FLAG: "0", GOOGLE_FLAG: "1",
+                  GOOGLE_URL: "https://script.google.com/macros/s/" + "A"*40 + "/exec",
+                  GOOGLE_TOKEN: "token_" + "a"*48}
+        with patch("owner_receipt_archive.save_google_first",
+                   return_value=self.receipts) as save:
+            self.assertEqual(save_first_and_read(
+                config, self.password, DAY, self.receipts), self.receipts)
+            save.assert_called_once_with(config, "prestart", DAY, self.receipts)
+        with patch("owner_receipt_archive.read_google_day",
+                   return_value=self.receipts) as read:
+            self.assertEqual(read_day(config, self.password, DAY), self.receipts)
+            read.assert_called_once_with(config, "prestart", DAY)
+        changed = copy.deepcopy(self.receipts)
+        changed[0]["signature"] = "0" * 64
+        with patch("owner_receipt_archive.read_google_day", return_value=changed):
+            with self.assertRaises(ArchiveUnavailable):
+                read_day(config, self.password, DAY)
 
     def test_first_saved_ticket_is_never_replaced_by_later_forecast(self):
         saved = save_first_and_read(

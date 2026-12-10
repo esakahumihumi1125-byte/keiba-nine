@@ -5,7 +5,7 @@ import sys
 import unittest
 from datetime import timedelta
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from owner_research79_archive import (
@@ -15,6 +15,9 @@ from owner_receipt_archive import ArchiveUnavailable, SIGNING_KEY
 from owner_research6_draft_receipts import issue_research6_draft_receipts
 from test_owner_research6_draft_receipts import setup, DAY, NOW, SECRET
 from test_owner_receipt_archive import ARCHIVE_CONFIG
+from owner_google_receipt_archive import (
+    FLAG as GOOGLE_FLAG, URL_KEY as GOOGLE_URL, TOKEN_KEY as GOOGLE_TOKEN,
+)
 
 
 class FakeArchive:
@@ -95,6 +98,20 @@ class Research79ArchiveTests(unittest.TestCase):
                             for sql in self.db.commands))
         self.assertTrue(all("UPDATE" not in sql and "DELETE" not in sql
                             for sql in self.db.commands))
+
+    def test_free_google_archive_uses_same_verified_research_receipts(self):
+        settings = {**self.settings, FLAG: "0", GOOGLE_FLAG: "1",
+                    GOOGLE_URL: "https://script.google.com/macros/s/" + "A"*40 + "/exec",
+                    GOOGLE_TOKEN: "token_" + "a"*48}
+        with patch("owner_research79_archive.save_google_first",
+                   return_value=self.receipts) as save:
+            self.assertEqual(save_research79_first(settings, DAY, self.receipts),
+                             self.receipts)
+            save.assert_called_once_with(settings, "research79", DAY, self.receipts)
+        with patch("owner_research79_archive.read_google_day",
+                   return_value=self.receipts) as read:
+            self.assertEqual(read_research79_day(settings, DAY), self.receipts)
+            read.assert_called_once_with(settings, "research79", DAY)
 
     def test_database_clock_rejects_before_capture_and_after_off(self):
         for now in (NOW - timedelta(seconds=1), NOW + timedelta(days=1)):

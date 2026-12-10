@@ -11,6 +11,10 @@
 'use strict';
 const KEIBA_TZ = 'Asia/Tokyo';
 const KEIBA_SCHEMA = 'keiba-nine-mail-bridge-v1';
+const ARC_ARCHIVE_SCHEMA = 'arc-race-google-archive-v1';
+const ARC_ARCHIVE_KINDS = ['prestart', 'research79'];
+const ARC_ARCHIVE_HEADERS = ['race_day', 'track', 'race_no', 'stored_at',
+                             'scheduled_off_at', 'receipt_sha256', 'receipt_json'];
 // All 10 JRA tracks. Race/date/time still must match the private forecast.
 const KEIBA_VENUES = ['札幌', '函館', '福島', '新潟', '東京',
                       '中山', '中京', '京都', '阪神', '小倉'];
@@ -157,13 +161,104 @@ function keibaSecureCompare_(actual, expected) {
     mismatch |= (actual.charCodeAt(i) || 0) ^ (expected.charCodeAt(i) || 0);
   return mismatch === 0;
 }
+function arcArchiveSheet_(kind) {
+  if (!ARC_ARCHIVE_KINDS.includes(kind)) throw new Error('Bad archive kind');
+  const properties = PropertiesService.getScriptProperties();
+  let id = properties.getProperty('ARC_RACE_ARCHIVE_SPREADSHEET_ID');
+  let book;
+  if (id) {
+    book = SpreadsheetApp.openById(id);
+  } else {
+    book = SpreadsheetApp.create('ARC RACE 発走前固定記録');
+    id = book.getId();
+    properties.setProperty('ARC_RACE_ARCHIVE_SPREADSHEET_ID', id);
+  }
+  const name = kind === 'prestart' ? '発走前固定' : '79点研究固定';
+  let sheet = book.getSheetByName(name);
+  if (!sheet) {
+    sheet = book.insertSheet(name);
+    sheet.getRange(1, 1, 1, ARC_ARCHIVE_HEADERS.length)
+      .setValues([ARC_ARCHIVE_HEADERS]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+function arcArchiveDigest_(text) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text,
+    Utilities.Charset.UTF_8).map(b => (b + 256) % 256)
+    .map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function arcArchiveIdentity_(receipt, date) {
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) ||
+      typeof receipt.signature !== 'string' || !/^[0-9a-f]{64}$/.test(receipt.signature) ||
+      !receipt.snapshot || typeof receipt.snapshot !== 'object' ||
+      Array.isArray(receipt.snapshot)) throw new Error('Bad receipt');
+  const s = receipt.snapshot;
+  const compact = date.replace(/-/g, '');
+  if (!KEIBA_VENUES.includes(s.track) || !Number.isInteger(s.race) ||
+      s.race < 1 || s.race > 12 || ![date, compact].includes(s.date) ||
+      typeof s.capturedAt !== 'string' || typeof s.scheduledOffAt !== 'string')
+    throw new Error('Bad receipt identity');
+  const captured = new Date(s.capturedAt), off = new Date(s.scheduledOffAt), now = new Date();
+  if (!Number.isFinite(captured.valueOf()) || !Number.isFinite(off.valueOf()) ||
+      captured >= off || now >= off || captured > now) throw new Error('Not prestart');
+  return {track: s.track, race: s.race, off: s.scheduledOffAt};
+}
+function arcArchiveRows_(sheet, date) {
+  const last = sheet.getLastRow();
+  if (last < 2) return [];
+  return sheet.getRange(2, 1, last - 1, ARC_ARCHIVE_HEADERS.length).getValues()
+    .filter(row => row[0] === date);
+}
+function arcArchiveRead_(kind, date) {
+  const rows = arcArchiveRows_(arcArchiveSheet_(kind), date);
+  if (rows.length > 36) throw new Error('Too many archive rows');
+  const seen = new Set();
+  return rows.sort((a, b) => String(a[1]).localeCompare(String(b[1])) || a[2] - b[2])
+    .map(row => {
+      const key = row[1] + ':' + row[2];
+      if (seen.has(key) || typeof row[6] !== 'string' ||
+          arcArchiveDigest_(row[6]) !== row[5]) throw new Error('Archive conflict');
+      seen.add(key);
+      return JSON.parse(row[6]);
+    });
+}
+function arcArchiveWrite_(kind, date, receipts) {
+  if (!Array.isArray(receipts) || receipts.length < 1 || receipts.length > 36)
+    throw new Error('Bad receipt batch');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) throw new Error('Archive busy');
+  try {
+    const sheet = arcArchiveSheet_(kind), existing = arcArchiveRows_(sheet, date);
+    const identities = new Map(existing.map(row => [row[1] + ':' + row[2], row]));
+    const additions = [];
+    for (const receipt of receipts) {
+      const identity = arcArchiveIdentity_(receipt, date);
+      const text = JSON.stringify(receipt), digest = arcArchiveDigest_(text);
+      if (text.length > 49000) throw new Error('Receipt too large');
+      const key = identity.track + ':' + identity.race, old = identities.get(key);
+      if (old) {
+        if (old[5] !== digest || old[6] !== text) throw new Error('First receipt wins');
+        continue;
+      }
+      const row = [date, identity.track, identity.race,
+        new Date().toISOString(), identity.off, digest, text];
+      additions.push(row);identities.set(key, row);
+    }
+    if (identities.size > 36) throw new Error('Too many archive rows');
+    if (additions.length)
+      sheet.getRange(sheet.getLastRow() + 1, 1, additions.length,
+        ARC_ARCHIVE_HEADERS.length).setValues(additions);
+    return arcArchiveRead_(kind, date);
+  } finally { lock.releaseLock(); }
+}
 /** Private POST reader for the authenticated Render backend. */
 function doPost(e) {
   let outgoing = {ok: false};
   // Private execution-log labels only; never log secrets, mail, or request data.
   let check = 'request_invalid';
   try {
-    if (!e || !e.postData || String(e.postData.contents || '').length > 1000)
+    if (!e || !e.postData || String(e.postData.contents || '').length > 250000)
       throw new Error('Bad request');
     const body = JSON.parse(e.postData.contents);
     const properties = PropertiesService.getScriptProperties();
@@ -173,9 +268,21 @@ function doPost(e) {
     check = 'token_mismatch';
     if (!keibaSecureCompare_(body.token, token)) throw new Error('Unauthorized');
     check = 'action_invalid';
-    if (body.action !== 'read') throw new Error('Unauthorized');
+    if (!['read', 'archive_read', 'archive_write'].includes(body.action))
+      throw new Error('Unauthorized');
     check = 'date_invalid';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(body.date)) throw new Error('Unauthorized');
+    if (body.action !== 'read') {
+      check = 'archive_request_invalid';
+      if (!ARC_ARCHIVE_KINDS.includes(body.kind)) throw new Error('Bad archive kind');
+      const receipts = body.action === 'archive_write'
+        ? arcArchiveWrite_(body.kind, body.date, body.receipts)
+        : arcArchiveRead_(body.kind, body.date);
+      outgoing = {ok: true, schema: ARC_ARCHIVE_SCHEMA, kind: body.kind,
+                  date: body.date, receipts: receipts};
+      return ContentService.createTextOutput(JSON.stringify(outgoing))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
     check = 'date_mismatch';
     if (body.date !== keibaDate_(new Date())) throw new Error('Unauthorized');
     check = 'stored_notes_invalid';

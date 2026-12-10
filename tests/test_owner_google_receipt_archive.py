@@ -1,0 +1,86 @@
+import io
+import json
+import unittest
+from unittest.mock import patch
+
+from owner_google_receipt_archive import (
+    FLAG, URL_KEY, TOKEN_KEY, GoogleArchiveUnavailable,
+    google_archive_enabled, save_google_first, read_google_day,
+)
+
+
+URL = "https://script.google.com/macros/s/" + "A" * 40 + "/exec"
+TOKEN = "token_" + "a" * 48
+SETTINGS = {
+    FLAG: "1", URL_KEY: URL, TOKEN_KEY: TOKEN,
+    "KEIBA_RENDER_PRIVATE_ONLY": "1", "KEIBA_RENDER_PREVIEW_ONLY": "0",
+}
+DAY = "2026-12-12"
+RECEIPT = {"snapshot": {"date": DAY, "track": "中山", "race": 1,
+                        "capturedAt": "2026-12-12T00:00:00+00:00",
+                        "scheduledOffAt": "2026-12-12T01:00:00+00:00"},
+           "signature": "a" * 64}
+
+
+class Reply:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def read(self, limit):
+        return self.body[:limit]
+
+
+def opener_for(receipts):
+    def open_request(request, timeout):
+        assert timeout == 8
+        sent = json.loads(request.data)
+        assert sent["token"] == TOKEN
+        body = {"ok": True, "schema": "arc-race-google-archive-v1",
+                "kind": sent["kind"], "date": sent["date"],
+                "receipts": receipts}
+        return Reply(json.dumps(body).encode())
+    return open_request
+
+
+class GoogleReceiptArchiveTests(unittest.TestCase):
+    def test_configuration_is_private_and_exact(self):
+        self.assertTrue(google_archive_enabled(SETTINGS))
+        for changed in ({**SETTINGS, FLAG: "0"},
+                        {**SETTINGS, URL_KEY: "https://example.com"},
+                        {**SETTINGS, TOKEN_KEY: "short"},
+                        {**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "0"},
+                        {**SETTINGS, "GITHUB_ACTIONS": "true"}):
+            self.assertFalse(google_archive_enabled(changed))
+
+    def test_write_and_read_are_bounded_authenticated_round_trips(self):
+        self.assertEqual(save_google_first(
+            SETTINGS, "prestart", DAY, [RECEIPT], opener=opener_for([RECEIPT])),
+            [RECEIPT])
+        self.assertEqual(read_google_day(
+            SETTINGS, "research79", DAY, opener=opener_for([RECEIPT])),
+            [RECEIPT])
+        with self.assertRaises(GoogleArchiveUnavailable):
+            save_google_first(SETTINGS, "prestart", DAY, [])
+        with self.assertRaises(GoogleArchiveUnavailable):
+            read_google_day(SETTINGS, "unknown", DAY)
+
+    def test_wrong_or_oversize_reply_fails_closed(self):
+        def wrong(_request, timeout):
+            return Reply(json.dumps({"ok": True, "schema": "wrong",
+                                     "kind": "prestart", "date": DAY,
+                                     "receipts": []}).encode())
+        with self.assertRaises(GoogleArchiveUnavailable):
+            read_google_day(SETTINGS, "prestart", DAY, opener=wrong)
+        with self.assertRaises(GoogleArchiveUnavailable):
+            read_google_day(SETTINGS, "prestart", DAY,
+                            opener=lambda *_args, **_kwargs: Reply(b"x" * 250001))
+
+
+if __name__ == "__main__":
+    unittest.main()
