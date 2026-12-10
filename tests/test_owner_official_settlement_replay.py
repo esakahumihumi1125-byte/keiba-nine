@@ -122,6 +122,34 @@ class MultiWinnerSettlementReplayTests(unittest.TestCase):
         self.assertEqual(out["refundYen"], 800)
         self.assertIsNone(out["officialRoiPercent"])
 
+    def test_pre_off_cancellation_after_lock_refunds_without_waiting_for_off(self):
+        saved = receipts()
+        cancel = payload(status="cancelled")
+        cancel.update(finalizedAt="2099-04-12T08:00:00+09:00",
+                      sourceCollectedAt="2099-04-12T08:05:00+09:00")
+        out = replay_attested_settlements(
+            saved, PASS, DAY, [attest(cancel)], RESULT_SECRET,
+            now=datetime(2099, 4, 12, 0, 0, tzinfo=timezone.utc))
+        self.assertEqual(out["refundYen"], 800)
+        self.assertEqual(out["payoutYen"], 0)
+        self.assertEqual(out["cancelledRaces"], 1)
+        self.assertFalse(out["officialJraVerified"])
+        self.assertIsNone(out["officialRoiPercent"])
+
+    def test_cancellation_at_or_before_forecast_lock_is_rejected(self):
+        saved = issue_preview_receipts(
+            forecast(sample_race()), PASS, DAY,
+            now=datetime(2099, 4, 12, 0, 0, tzinfo=timezone.utc)
+        )["receipts"]
+        for finalized in ("2099-04-12T08:59:00+09:00",
+                          "2099-04-12T09:00:00+09:00"):
+            cancel = payload(status="cancelled")
+            cancel.update(finalizedAt=finalized,
+                          sourceCollectedAt="2099-04-12T09:05:00+09:00")
+            with self.subTest(finalized=finalized), self.assertRaises(SettlementReplayError):
+                replay_attested_settlements(
+                    saved, PASS, DAY, [attest(cancel)], RESULT_SECRET, now=NOW)
+
     def test_no_authoritative_results_means_pending_not_zero_return(self):
         out = replay_attested_settlements(
             receipts(), PASS, DAY, [], RESULT_SECRET, now=NOW)
