@@ -6,13 +6,12 @@ clock must precede scheduled off and the first inserted receipt wins.
 Provision migration separately; default OFF, no DB access at startup.
 """
 import json
-from datetime import datetime, timezone
 
 from owner_receipt_archive import (
     ArchiveUnavailable, archive_config, archive_signing_secret, _connect, _stored_payload,
 )
 from owner_research6_draft_receipts import (
-    verify_research6_draft_receipts, DraftReceiptError,
+    verify_research6_draft_receipts,
 )
 from owner_rebound_receipts import _day
 
