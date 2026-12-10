@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const js=fs.readFileSync('/tmp/keiba-owner-100yen-review.js','utf8');
 function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=null,
- jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null,dayLinksFixture=null,initialStorage=[]){
+ jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null,dayLinksFixture=null,initialStorage=[],archiveReview=null){
  const elements=new Map(),requests=[],storage=new Map(initialStorage);
  let pending=null;
  function node(tag){
@@ -26,6 +26,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   requests.push({url,opts});
   const wait=pending;pending=null;
   if(wait)await wait;
+  if(url.startsWith('/api/owner-research79-archive-review?'))return archiveReview(url,opts);
   if(url==='/api/jra/day-result-links')return {ok:!!dayLinksFixture,json:async()=>dayLinksFixture};
   if(url.startsWith('/api/jra/result-candidate?')||url.startsWith('/api/jra/result-auto-candidate?'))return {
     ok:!!jraResultFixture&&!jraResultFixture.code,
@@ -68,6 +69,20 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  return {get,requests,storage,delay:p=>{pending=p}};
 }
 (async()=>{
+ const archiveDay=boot('?date=2026-11-08',null,null,null,null,null,null,
+  '2026-11-09T11:00:00+09:00',null,null,[],(url,opts)=>{
+   assert.equal(opts.headers['X-Keiba-Request'],'private');
+   const offset=Number(new URL(url,'https://example.test').searchParams.get('offset'));
+   const size=offset===0?4:1;
+   return {ok:true,json:async()=>({version:'owner-research79-archive-reference-batch-1',
+    date:'20261108',offset,archiveRaceCount:5,batchRaceCount:size,comparedRaces:size-1,
+    pendingRaces:1,pendingStakeYen:100,candidateReturnedYen:offset===0?700:null,
+    nextOffset:offset===0?4:null,settlementReady:false,officialJraVerified:false,officialRoiPercent:null})};
+  });
+ await archiveDay.get('archive79Review').onclick();
+ assert.match(archiveDay.get('archive79Status').textContent,/5R中 5R確認.*参考照合 3R.*700円.*2R.*200円/);
+ archiveDay.get('day').onchange();
+ assert.equal(archiveDay.get('archive79Status').textContent,'');
  const direct=boot('?date=2026-11-08&mode=research79&track='+encodeURIComponent('京都')+'&race=8');
  await new Promise(r=>setImmediate(r));
  assert.equal(direct.get('day').value,'2026-11-08');
