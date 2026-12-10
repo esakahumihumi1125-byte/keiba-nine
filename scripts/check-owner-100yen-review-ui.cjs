@@ -339,6 +339,19 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   assert.equal(resultRow.children[1].textContent.includes('1点／100円相当'),detail);
   assert.equal(resultRow.children[3].textContent,'—');
  }
+ for(const [refundNumbers,expected] of [[[7,8],true],[[8,9],false]]){
+  const refund={code:'refund_review_required',date:'2026-11-08',track:'京都',race:8,
+   officialJraVerified:false,settlementReady:false,nonstarterNumberCandidates:[7,8],
+   displayedRefundHorseNumbers:refundNumbers};
+  const b=boot('?date=2026-11-08&mode=research79&track='+encodeURIComponent('京都')+'&race=8',
+   null,null,null,refund,null,null,'2026-11-08T04:45:00Z',r79verify,dayLinks);
+  await new Promise(r=>setImmediate(r));
+  b.storage.set(r79key,JSON.stringify([r79receipt]));
+  await b.get('jraResultCheck').onclick();
+  const rows=b.get('jraResultCandidates').children;
+  assert.equal(rows.length,expected?2:0);
+  if(expected)assert.match(rows[1].textContent,/署名付き3連単 1点／参考返還 100円/);
+ }
  // Opening the review with verified, elapsed saved records triggers
  // one bounded read-only comparison, without pressing a button.
  const savedAuto=JSON.stringify([r79receipt]);
