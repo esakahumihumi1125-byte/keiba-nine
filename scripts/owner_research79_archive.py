@@ -1,0 +1,99 @@
+"""Opt-in, separate durable archive for signed research-79 receipts.
+
+Only already-issued server snapshots are accepted. No raw licensed provider
+rows, result data, purchases, or changes to legacy archives. The database
+clock must precede scheduled off and the first inserted receipt wins.
+Provision migration separately; default OFF, no DB access at startup.
+"""
+import json
+
+from owner_receipt_archive import (
+    ArchiveUnavailable, archive_config, archive_signing_secret, _connect, _stored_payload,
+)
+from owner_research6_draft_receipts import (
+    verify_research6_draft_receipts,
+)
+from owner_rebound_receipts import _day
+
+FLAG = "KEIBA_OWNER_RESEARCH79_ARCHIVE_ENABLED"
+INSERT = """
+INSERT INTO owner_research79_receipts
+ (race_day, track, race_no, receipt_json)
+SELECT %s, %s, %s, CAST(%s AS jsonb)
+WHERE clock_timestamp() < CAST(%s AS timestamptz)
+AND clock_timestamp() >= CAST(%s AS timestamptz)
+ON CONFLICT (race_day, track, race_no) DO NOTHING
+"""
+SELECT = """
+SELECT track, race_no, receipt_json FROM owner_research79_receipts
+WHERE race_day = %s ORDER BY track, race_no
+"""
+
+
+def research79_archive_enabled(settings):
+    return settings.get(FLAG) == "1"
+
+
+def _configuration(settings):
+    if not research79_archive_enabled(settings):
+        raise ArchiveUnavailable("Research archive disabled")
+    return archive_config(settings), archive_signing_secret(settings)
+
+
+def _read(cursor, day, secret):
+    cursor.execute(SELECT, (day,))
+    rows = cursor.fetchall()
+    if not isinstance(rows, list) or len(rows) > 36:
+        raise ArchiveUnavailable("Invalid research archive row count")
+    receipts = []
+    for row in rows:
+        if not isinstance(row, (tuple, list)) or len(row) != 3:
+            raise ArchiveUnavailable("Invalid research archive row")
+        track, race, raw = row
+        receipt = _stored_payload(raw)
+        p = receipt["snapshot"]
+        if not isinstance(p, dict) or (p.get("track"), p.get("race")) != (track, race):
+            raise ArchiveUnavailable("Research archive identity mismatch")
+        receipts.append(receipt)
+    verify_research6_draft_receipts(receipts, secret, day)
+    return receipts
+
+
+def save_research79_first(settings, day, receipts, *, connect=None):
+    """Archive a server-issued batch signed with the independent archive key.
+
+    Never import password-signed legacy client records here. A new table and
+    stable signature key keep those records and older receipt types separate.
+    """
+    try:
+        day = _day(day)
+        dsn, secret = _configuration(settings)
+        snapshots = verify_research6_draft_receipts(receipts, secret, day)
+        connector = connect or _connect
+        with connector(dsn) as conn:
+            with conn.cursor() as cursor:
+                for row, p in zip(receipts, snapshots):
+                    cursor.execute(INSERT, (day, p["track"], p["race"],
+                        json.dumps(row, ensure_ascii=False, separators=(",", ":")),
+                        p["scheduledOffAt"], p["capturedAt"]))
+                saved = _read(cursor, day, secret)
+                requested = {(p["track"], p["race"]) for p in snapshots}
+                archived = {(r["snapshot"]["track"], r["snapshot"]["race"]) for r in saved}
+                if not requested.issubset(archived):
+                    raise ArchiveUnavailable("Research archive incomplete")
+                return saved
+    except Exception:
+        raise ArchiveUnavailable("Research archive unavailable") from None
+
+
+def read_research79_day(settings, day, *, connect=None):
+    """Read-only verified archive lookup; never fallback to a newer draft."""
+    try:
+        day = _day(day)
+        dsn, secret = _configuration(settings)
+        connector = connect or _connect
+        with connector(dsn) as conn:
+            with conn.cursor() as cursor:
+                return _read(cursor, day, secret)
+    except Exception:
+        raise ArchiveUnavailable("Research archive unavailable") from None

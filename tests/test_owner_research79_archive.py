@@ -1,0 +1,133 @@
+"""Synthetic tests for separate research79 archive; no production database."""
+import copy
+import json
+import sys
+import unittest
+from datetime import timedelta
+from pathlib import Path
+from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from owner_research79_archive import (
+    FLAG, INSERT, SELECT, save_research79_first, read_research79_day,
+)
+from owner_receipt_archive import ArchiveUnavailable, SIGNING_KEY
+from owner_research6_draft_receipts import issue_research6_draft_receipts
+from test_owner_research6_draft_receipts import setup, DAY, NOW, SECRET
+from test_owner_receipt_archive import ARCHIVE_CONFIG
+
+
+class FakeArchive:
+    def __init__(self):
+        self.rows = {}
+        self.now = NOW + timedelta(minutes=1)
+        self.commands = []
+        self.fail = False
+
+    def connect(self, dsn):
+        assert "db.invalid" in dsn
+        return Transaction(self)
+
+
+class Transaction:
+    def __init__(self, db):
+        self.db = db
+        self.staged = copy.deepcopy(db.rows)
+        self.last = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, value, traceback):
+        if kind is None:
+            self.db.rows = self.staged
+        return False
+
+    def cursor(self):
+        return self
+
+    def execute(self, sql, params):
+        from datetime import datetime
+        self.db.commands.append(sql)
+        if self.db.fail:
+            raise RuntimeError("private error")
+        if sql == INSERT:
+            day, track, race, payload, off, capture = params
+            if datetime.fromisoformat(capture) <= self.db.now < datetime.fromisoformat(off):
+                self.staged.setdefault((day, track, race), json.loads(payload))
+        elif sql == SELECT:
+            day, = params
+            self.last = [(k[1], k[2], copy.deepcopy(v))
+                         for k, v in sorted(self.staged.items()) if k[0] == day]
+        else:
+            raise AssertionError("Unexpected statement")
+
+    def fetchall(self):
+        return self.last
+
+
+class Research79ArchiveTests(unittest.TestCase):
+    def setUp(self):
+        self.settings = {**ARCHIVE_CONFIG, FLAG: "1"}
+        self.db = FakeArchive()
+        self.p, self.h = setup()
+        self.secret = self.settings[SIGNING_KEY]
+        self.receipts = issue_research6_draft_receipts(
+            self.h, self.p, self.secret, DAY, now=NOW)["receipts"]
+
+    def save(self, receipts=None):
+        return save_research79_first(self.settings, DAY,
+            self.receipts if receipts is None else receipts, connect=self.db.connect)
+
+    def read(self):
+        return read_research79_day(self.settings, DAY, connect=self.db.connect)
+
+    def test_first_write_wins_and_reads_are_immutable(self):
+        self.assertEqual(self.save(), self.receipts)
+        later = issue_research6_draft_receipts(
+            self.h, self.p, self.secret, DAY,
+            now=NOW + timedelta(minutes=1))["receipts"]
+        self.assertNotEqual(later, self.receipts)
+        self.assertEqual(self.save(later), self.receipts)
+        self.assertEqual(self.read(), self.receipts)
+        self.assertEqual(len(self.db.rows), 1)
+        self.assertTrue(all("owner_research79_receipts" in sql
+                            for sql in self.db.commands))
+        self.assertTrue(all("UPDATE" not in sql and "DELETE" not in sql
+                            for sql in self.db.commands))
+
+    def test_database_clock_rejects_before_capture_and_after_off(self):
+        for now in (NOW - timedelta(seconds=1), NOW + timedelta(days=1)):
+            self.db.now = now
+            with self.assertRaises(ArchiveUnavailable):
+                self.save()
+            self.assertEqual(self.db.rows, {})
+
+    def test_disabled_or_password_signed_receipts_never_connect(self):
+        connect = Mock(side_effect=AssertionError("must not connect"))
+        for settings in ({**self.settings, FLAG: "0"},
+                         {**self.settings, "GITHUB_ACTIONS": "true"}):
+            with self.assertRaises(ArchiveUnavailable):
+                save_research79_first(settings, DAY, self.receipts, connect=connect)
+        legacy = issue_research6_draft_receipts(
+            self.h, self.p, SECRET, DAY, now=NOW)["receipts"]
+        with self.assertRaises(ArchiveUnavailable):
+            save_research79_first(self.settings, DAY, legacy, connect=connect)
+        connect.assert_not_called()
+
+    def test_tampering_and_database_failure_are_not_success(self):
+        self.save()
+        original = copy.deepcopy(self.db.rows)
+        self.db.fail = True
+        with self.assertRaisesRegex(ArchiveUnavailable, "^Research archive unavailable$"):
+            self.save()
+        self.assertEqual(self.db.rows, original)
+        self.db.fail = False
+        row = next(iter(self.db.rows.values()))
+        row["snapshot"]["amountYen"] = 0
+        with self.assertRaises(ArchiveUnavailable):
+            self.read()
+
+
+if __name__ == "__main__":
+    unittest.main()
