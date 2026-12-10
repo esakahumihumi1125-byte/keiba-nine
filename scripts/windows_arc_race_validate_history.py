@@ -14,6 +14,7 @@ from windows_jvlink_history_walkforward import evaluate as course_evaluate
 from windows_jvlink_workout_pair_study import evaluate as workout_evaluate, _open
 from windows_jvlink_2026_history_store import DATABASE
 from windows_jvlink_weekly_read import JST
+from windows_arc_race_support_validation import optional_support_validation, support_summary_lines
 
 
 def validate_local(base, *, as_of_day):
@@ -37,6 +38,7 @@ def validate_local(base, *, as_of_day):
                 continue
             workouts[spec] = stack.enter_context(closing(_open(folder, name)))
         return {
+            "support": optional_support_validation(folder, as_of_day=as_of_day),
             "course": course_evaluate(races, as_of_day=as_of_day),
             "workout": workout_evaluate(races, workouts, as_of_day=as_of_day)
                        if workouts else None,
@@ -104,6 +106,7 @@ def summary_lines(result):
     yield "WORKOUT_ARCHIVES_AVAILABLE="+(",".join(scope["available"]) or "NONE")
     yield "WORKOUT_ARCHIVES_MISSING="+(",".join(scope["missing"]) or "NONE")
     yield from compact_comparisons(result)
+    yield from support_summary_lines(result.get('support', {'status': 'capture_dataset_unavailable', 'report': None}))
     course, workout = result["course"], result["workout"]
     partial = course["partialCoverage"]
     yield "COURSE_STRICT_RACES="+str(course["evaluatedRaces"])
