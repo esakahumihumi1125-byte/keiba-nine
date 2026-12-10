@@ -147,12 +147,106 @@ def normalize_hr_day(records, day):
 
 def compare_research79_with_hr(receipts, secret, day, hr_records):
     """Reference-only 100-yen comparison; never writes official ROI or receipts."""
+    return _compare_research79(receipts, secret, day,
+                               normalize_hr_day(hr_records, day))
+
+
+def _validate_normalized_report(report, day):
+    """Accept only the exact sanitized JSON emitted by the local reader."""
+    day = _calendar(day)
+    if (not isinstance(report, dict)
+            or report.get("version") != "owner-jvlink-local-hr-day-reference-1"
+            or report.get("date") != day
+            or report.get("privateOwnerOnly") is not True
+            or report.get("localJvLinkRead") is not True
+            or report.get("recordStructureVerified") is not True
+            or report.get("jvDataSourceAuthenticityVerified") is not False
+            or report.get("officialJraWebsiteVerified") is not False
+            or report.get("settlementReady") is not False
+            or report.get("oddsUsed") is not False
+            or report.get("popularityUsed") is not False
+            or report.get("actualPurchase") is not False
+            or report.get("changesExistingReceipts") is not False
+            or report.get("changesOfficialRoi") is not False
+            or type(report.get("raceCount")) is not int
+            or not 1 <= report["raceCount"] <= MAX_RACES
+            or not isinstance(report.get("races"), list)
+            or len(report["races"]) != report["raceCount"]):
+        raise HrResultError("Invalid sanitized HR report")
+    keys = {
+        "version", "date", "track", "race", "recordCreatedDate",
+        "dataDivision", "status", "registeredRunnerCount", "starterCount",
+        "trifectaPayouts", "trifectaRefundHorseNumbers",
+        "trifectaUnestablished", "trifectaSpecialPayout",
+        "exactTrifectaReferenceReady", "recordStructureVerified",
+        "jvDataSourceAuthenticityVerified", "officialJraWebsiteVerified",
+        "settlementReady", "oddsUsed", "popularityUsed",
+    }
+    clean, seen_races = [], set()
+    for row in report["races"]:
+        if not isinstance(row, dict) or set(row) != keys:
+            raise HrResultError("Invalid sanitized HR race")
+        try:
+            created = _calendar(row["recordCreatedDate"])
+        except (KeyError, TypeError):
+            raise HrResultError("Invalid sanitized HR race") from None
+        track, race, division = row.get("track"), row.get("race"), row.get("dataDivision")
+        if (row.get("version") != VERSION or row.get("date") != day
+                or track not in set(TRACKS.values())
+                or type(race) is not int or not 1 <= race <= 12
+                or (track, race) in seen_races or created < day
+                or division not in ("1", "2", "9")
+                or row.get("status") != ("cancelled" if division == "9" else "settled")
+                or type(row.get("registeredRunnerCount")) is not int
+                or not 1 <= row["registeredRunnerCount"] <= 28
+                or type(row.get("starterCount")) is not int
+                or not 0 <= row["starterCount"] <= row["registeredRunnerCount"]
+                or any(row.get(flag) is not False for flag in (
+                    "jvDataSourceAuthenticityVerified", "officialJraWebsiteVerified",
+                    "settlementReady", "oddsUsed", "popularityUsed"))
+                or row.get("recordStructureVerified") is not True
+                or type(row.get("trifectaUnestablished")) is not bool
+                or type(row.get("trifectaSpecialPayout")) is not bool
+                or type(row.get("exactTrifectaReferenceReady")) is not bool):
+            raise HrResultError("Invalid sanitized HR race")
+        payouts, tickets = row.get("trifectaPayouts"), set()
+        if not isinstance(payouts, list) or len(payouts) > 6:
+            raise HrResultError("Invalid sanitized HR payouts")
+        for payout in payouts:
+            if (not isinstance(payout, dict) or set(payout) != {"ticket", "payoutYen"}
+                    or not isinstance(payout["ticket"], list) or len(payout["ticket"]) != 3
+                    or any(type(n) is not int or not 1 <= n <= 18 for n in payout["ticket"])
+                    or len(set(payout["ticket"])) != 3
+                    or tuple(payout["ticket"]) in tickets
+                    or type(payout["payoutYen"]) is not int
+                    or not 100 <= payout["payoutYen"] <= MAX_PAYOUT):
+                raise HrResultError("Invalid sanitized HR payouts")
+            tickets.add(tuple(payout["ticket"]))
+        refunds = row.get("trifectaRefundHorseNumbers")
+        if (not isinstance(refunds, list) or len(refunds) > 28
+                or any(type(n) is not int or not 1 <= n <= 28 for n in refunds)
+                or len(set(refunds)) != len(refunds)):
+            raise HrResultError("Invalid sanitized HR refunds")
+        exact = (division != "9" and not row["trifectaUnestablished"]
+                 and not row["trifectaSpecialPayout"] and bool(payouts))
+        if row["exactTrifectaReferenceReady"] != exact:
+            raise HrResultError("Invalid sanitized HR readiness")
+        seen_races.add((track, race)); clean.append(row)
+    return clean
+
+
+def compare_research79_with_sanitized_hr(receipts, secret, day, report):
+    """Compare a local sanitized export; uploaded values remain non-official."""
+    return _compare_research79(receipts, secret, day,
+                               _validate_normalized_report(report, day))
+
+
+def _compare_research79(receipts, secret, day, normalized_results):
     try:
         predictions = verify_research6_draft_receipts(receipts, secret, day)
     except DraftReceiptError:
         raise HrResultError("Invalid signed prestart receipts") from None
-    results = {(row["track"], row["race"]): row
-               for row in normalize_hr_day(hr_records, day)}
+    results = {(row["track"], row["race"]): row for row in normalized_results}
     rows, gross, returned, pending_stake = [], 0, 0, 0
     for prediction in predictions:
         key = prediction["track"], prediction["race"]

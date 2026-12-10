@@ -3758,6 +3758,39 @@ def create_app(settings=None):
             except (JRDBError, ValueError, TypeError, KeyError):
                 return response('502 Bad Gateway', {'error': 'JRDB払戻を安全に照合できません。'})
             return response('200 OK', report)
+        if method == 'POST' and path == '/api/owner-jvdata-hr-reference-review':
+            # The browser may upload only the sanitized JSON created locally.
+            # It remains an unauthenticated reference source: no official
+            # result/ROI state or archived receipt is written here.
+            from owner_jvdata_hr_result import (
+                compare_research79_with_sanitized_hr, HrResultError,
+            )
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
+                    or settings.get('GITHUB_ACTIONS') == 'true'):
+                return response('404 Not Found', {
+                    'error': '本人専用サービスでのみ利用できます。'})
+            if (environ.get('QUERY_STRING', '')
+                    or environ.get('CONTENT_TYPE', '').split(';')[0].strip().lower()
+                    != 'application/json'):
+                return response('400 Bad Request', {'error': '参考払戻の形式が不正です。'})
+            try:
+                length = int(environ.get('CONTENT_LENGTH', '0'))
+                if not 0 < length <= 350000:
+                    raise HrResultError('Invalid request size')
+                raw = environ['wsgi.input'].read(length)
+                if len(raw) != length:
+                    raise HrResultError('Incomplete request')
+                args = json.loads(raw)
+                if (not isinstance(args, dict)
+                        or set(args) != {'date', 'receipts', 'hrReport'}):
+                    raise HrResultError('Untrusted request fields')
+                report = compare_research79_with_sanitized_hr(
+                    args['receipts'], password, args['date'], args['hrReport'])
+            except (HrResultError, ValueError, TypeError, KeyError):
+                return response('400 Bad Request', {
+                    'error': '署名済み発走前記録とHR参考払戻を安全に照合できません。'})
+            return response('200 OK', report)
         if method == 'POST' and path == '/api/owner-research6-draft-verify':
             # Verify captured research tickets ONLY. No client-supplied signing,
             # source lookups, official results, purchase or ROI writes.
