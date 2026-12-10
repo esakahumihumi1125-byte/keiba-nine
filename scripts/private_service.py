@@ -189,6 +189,7 @@ from owner_prestart_receipt import (issue_preview_receipts, verify_preview_recei
                                     ReceiptError)
 from owner_archive_coordinate_summary import summarize_saved_races
 from owner_receipt_archive import (archive_enabled, archive_signing_secret,
+                                   archive_setup_status,
                                    save_first_and_read,
                                    read_day as read_archived_day, ArchiveUnavailable)
 from jrdb_one_race_trial import build_one_race_trial
@@ -1826,9 +1827,10 @@ def create_app(settings=None):
             except ValueError:
                 return response('400 Bad Request',
                                 {'error': '開催日を正しく選択してください。'})
+            setup = archive_setup_status(settings)
             if not archive_enabled(settings):
                 return response('200 OK', {
-                    'version': 'owner-prestart-storage-status-1',
+                    'version': 'owner-prestart-storage-status-2',
                     'date': selected, 'archiveEnabled': False,
                     'persistentStorageReady': False,
                     'serverSavedRaceCount': 0,
@@ -1837,7 +1839,7 @@ def create_app(settings=None):
                     'completeJraDayVerified': False,
                     'providerRequests': 0, 'officialJraVerified': False,
                     'finalResultsConnected': False,
-                    'actualPurchase': False,
+                    'actualPurchase': False, **setup,
                 })
             try:
                 signing_secret = archive_signing_secret(settings)
@@ -1853,7 +1855,7 @@ def create_app(settings=None):
                     'error': 'サーバー固定記録の安全な確認ができません。保存完了とは扱えません。'
                 })
             return response('200 OK', {
-                'version': 'owner-prestart-storage-status-1',
+                'version': 'owner-prestart-storage-status-2',
                 'date': selected, 'archiveEnabled': True,
                 'persistentStorageReady': True,
                 'serverSavedRaceCount': len(saved),
@@ -1863,6 +1865,7 @@ def create_app(settings=None):
                 'completeJraDayVerified': False,
                 'providerRequests': 0, 'officialJraVerified': False,
                 'finalResultsConnected': False, 'actualPurchase': False,
+                **setup,
             })
         if method == 'GET' and path in (
                 '/api/owner-research79-archive-read', '/api/owner-research79-archive-review'):

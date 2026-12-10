@@ -12380,7 +12380,7 @@ async function refresh(){
   const result=await response.json();
   if(sequence!==request||dayInput.value!==day)return;
   if(!response.ok||!result||
-     result.version!=='owner-prestart-storage-status-1'||
+     result.version!=='owner-prestart-storage-status-2'||
      result.date!==day||typeof result.archiveEnabled!=='boolean'||
      typeof result.persistentStorageReady!=='boolean'||
      !Number.isInteger(result.serverSavedRaceCount)||
@@ -12389,6 +12389,12 @@ async function refresh(){
      result.providerRequests!==0||result.officialJraVerified!==false||
      result.finalResultsConnected!==false||result.actualPurchase!==false||
      result.completeJraDayVerified!==false||
+     !['none','google_sheets','postgres'].includes(result.storageBackend)||
+     typeof result.requiresOwnerSetup!=='boolean'||
+     !Array.isArray(result.missingEnvironmentKeys)||
+     result.missingEnvironmentKeys.some(x=>typeof x!=='string'||
+       !/^KEIBA_OWNER_[A-Z0-9_]+$/.test(x))||
+     result.additionalPaidServiceRequired!==false||
      result.persistentStorageReady!==result.archiveEnabled||
      !Array.isArray(result.storedRaceCoordinates)||
      result.storedRaceCoordinates.length!==result.serverSavedRaceCount||
@@ -12439,8 +12445,11 @@ async function refresh(){
    }
   }
   if(!result.archiveEnabled){
+   const setup=result.missingEnvironmentKeys.length?
+    '不足設定 '+result.missingEnvironmentKeys.join('・')+'。':'設定状態を確認してください。';
    output.textContent=day+
-    '｜サーバー永続保存は未設定。発走前の研究用買い目が端末にあっても、サーバー保存済みとは扱いません。端末の固定履歴を保護してください。追加のJRDB照会0回。';
+    '｜サーバー永続保存は未設定。'+setup+
+    '発走前の研究用買い目が端末にあっても、サーバー保存済みとは扱いません。端末の固定履歴を保護してください。追加課金不要・JRDB追加照会0回。';
   }else if(result.serverSavedRaceCount===0){
    output.textContent=day+
     '｜サーバー保存機能は利用可能ですが、署名を検証できた発走前の研究用3連単は0R。予想作成済みとは扱いません。追加のJRDB照会0回。';
