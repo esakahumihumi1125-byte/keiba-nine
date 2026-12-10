@@ -85,6 +85,7 @@ from owner_auto_draft_receipts import seal_auto_research_drafts
 from owner_auto_forecast_ui import (HTML as AUTO_FORECAST_HTML,
                                     JS as AUTO_FORECAST_JS,
                                     CSS as AUTO_FORECAST_CSS)
+from owner_jvdata_hr_reference_ui import JS as JVDATA_HR_REFERENCE_JS
 from jrdb_owner_day_ui import HTML as OWNER_DAY_HTML, JS as OWNER_DAY_JS, CSS as OWNER_DAY_CSS
 from jrdb_history_pipeline import run_bounded_history_audit, HistoryFetchError
 from owner_past_staff_sample import inspect_one_past_staff_sample
@@ -1476,7 +1477,8 @@ def create_app(settings=None):
                 return response('404 Not Found', {'error': '本人専用β版でのみ利用できます。'})
             body, mime = {
                 '/owner-auto-forecast': (AUTO_FORECAST_HTML, 'text/html; charset=utf-8'),
-                '/owner-auto-forecast.js': (AUTO_FORECAST_JS, 'text/javascript; charset=utf-8'),
+                '/owner-auto-forecast.js': (AUTO_FORECAST_JS + '\n' + JVDATA_HR_REFERENCE_JS,
+                                            'text/javascript; charset=utf-8'),
                 '/owner-auto-forecast.css': (AUTO_FORECAST_CSS, 'text/css; charset=utf-8'),
             }[path]
             return response('200 OK', body, mime)
