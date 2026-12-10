@@ -31,7 +31,7 @@ class OwnerPrestartStorageStatusTests(unittest.TestCase):
             result = json.loads(response["body"])
             self.assertEqual(response["status"], "200 OK")
             self.assertEqual(result, {
-                "version": "owner-prestart-storage-status-1",
+                "version": "owner-prestart-storage-status-2",
                 "date": "2026-11-23", "archiveEnabled": False,
                 "persistentStorageReady": False,
                 "serverSavedRaceCount": 0,
@@ -40,6 +40,14 @@ class OwnerPrestartStorageStatusTests(unittest.TestCase):
                 "completeJraDayVerified": False,
                 "providerRequests": 0, "officialJraVerified": False,
                 "finalResultsConnected": False, "actualPurchase": False,
+                "storageBackend": "none", "requiresOwnerSetup": True,
+                "missingEnvironmentKeys": [
+                    "KEIBA_OWNER_GOOGLE_ARCHIVE_ENABLED",
+                    "KEIBA_OWNER_GOOGLE_ARCHIVE_URL",
+                    "KEIBA_OWNER_GOOGLE_ARCHIVE_TOKEN",
+                    "KEIBA_OWNER_RECEIPT_SIGNING_SECRET",
+                ],
+                "additionalPaidServiceRequired": False,
             })
             self.assertIn("no-store", response["headers"]["Cache-Control"])
             for fetch in (programme, entries, training, recent, read):
@@ -144,7 +152,7 @@ vm.runInNewContext(code,{
  fetch,Date,Number,Array,Object,Set,Error,encodeURIComponent
 },{timeout:500});
 const validBody=(n,enabled)=>({
- version:'owner-prestart-storage-status-1',date:'2026-11-23',
+ version:'owner-prestart-storage-status-2',date:'2026-11-23',
  archiveEnabled:enabled,persistentStorageReady:enabled,
  serverSavedRaceCount:n,verifiedServerSignedRaceCount:n,
  storedRaceCoordinates:Array.from({length:n},(_,i)=>({
@@ -153,7 +161,12 @@ const validBody=(n,enabled)=>({
  storedVenueCounts:n?[{track:'東京',raceCount:n}]:[],
  completeJraDayVerified:false,
  providerRequests:0,officialJraVerified:false,
- finalResultsConnected:false,actualPurchase:false
+ finalResultsConnected:false,actualPurchase:false,
+ storageBackend:enabled?'postgres':'none',requiresOwnerSetup:!enabled,
+ missingEnvironmentKeys:enabled?[]:[
+  'KEIBA_OWNER_GOOGLE_ARCHIVE_ENABLED','KEIBA_OWNER_GOOGLE_ARCHIVE_URL',
+  'KEIBA_OWNER_GOOGLE_ARCHIVE_TOKEN','KEIBA_OWNER_RECEIPT_SIGNING_SECRET'
+ ],additionalPaidServiceRequired:false
 });
 const done=async()=>{for(let i=0;i<6;i++)await Promise.resolve();};
 (async()=>{

@@ -34,6 +34,19 @@ def google_archive_enabled(settings):
             and _TOKEN.fullmatch(settings[TOKEN_KEY]) is not None)
 
 
+def google_archive_missing_keys(settings):
+    """List invalid/missing setting names without returning secret values."""
+    missing = []
+    if settings.get(FLAG) != "1":
+        missing.append(FLAG)
+    url, token = settings.get(URL_KEY), settings.get(TOKEN_KEY)
+    if not isinstance(url, str) or _URL.fullmatch(url) is None:
+        missing.append(URL_KEY)
+    if not isinstance(token, str) or _TOKEN.fullmatch(token) is None:
+        missing.append(TOKEN_KEY)
+    return missing
+
+
 def _call(settings, action, kind, day, receipts=None, *, opener=urlopen):
     if not google_archive_enabled(settings) or kind not in _KINDS:
         raise GoogleArchiveUnavailable("Google archive is not configured")

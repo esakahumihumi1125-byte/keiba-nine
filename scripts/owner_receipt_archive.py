@@ -12,7 +12,8 @@ from owner_prestart_receipt import (
     _selected_day, verify_preview_receipts, ReceiptError,
 )
 from owner_google_receipt_archive import (
-    google_archive_enabled, save_google_first, read_google_day,
+    google_archive_enabled, google_archive_missing_keys,
+    save_google_first, read_google_day,
     GoogleArchiveUnavailable,
 )
 
@@ -40,6 +41,35 @@ class ArchiveUnavailable(RuntimeError):
 
 def archive_enabled(settings):
     return settings.get(FLAG) == "1" or google_archive_enabled(settings)
+
+
+def archive_setup_status(settings):
+    """Return secret-free diagnostics for the authenticated owner UI."""
+    google_missing = google_archive_missing_keys(settings)
+    secret = settings.get(SIGNING_KEY)
+    if (not isinstance(secret, str) or len(secret) < 48 or len(secret) > 512
+            or len(set(secret)) < 16):
+        google_missing.append(SIGNING_KEY)
+
+    if google_archive_enabled(settings) and SIGNING_KEY not in google_missing:
+        backend, missing = "google_sheets", []
+    elif settings.get(FLAG) == "1":
+        backend = "postgres"
+        try:
+            archive_config(settings)
+            missing = []
+        except ArchiveUnavailable:
+            # Never disclose which component of a private DSN is invalid.
+            missing = [DSN_KEY] + ([SIGNING_KEY]
+                                  if SIGNING_KEY in google_missing else [])
+    else:
+        backend, missing = "none", google_missing
+    return {
+        "storageBackend": backend,
+        "requiresOwnerSetup": bool(missing),
+        "missingEnvironmentKeys": missing,
+        "additionalPaidServiceRequired": False,
+    }
 
 
 def archive_signing_secret(settings):

@@ -10,7 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from owner_receipt_archive import (
     FLAG, DSN_KEY, SIGNING_KEY, INSERT, SELECT, ArchiveUnavailable, archive_config,
-    save_first_and_read, read_day)
+    archive_setup_status, save_first_and_read, read_day)
 from owner_prestart_receipt import issue_preview_receipts
 from test_owner_prestart_receipt import DAY, sample_race, forecast, setup, post
 from private_service import create_app
@@ -100,6 +100,30 @@ class OwnerArchiveTests(unittest.TestCase):
         changed_login = {**ARCHIVE_CONFIG,
                          "KEIBA_OWNER_PASSWORD": "rotated-owner-login-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
         self.assertEqual(archive_config(changed_login), ARCHIVE_CONFIG[DSN_KEY])
+
+    def test_setup_status_reports_only_missing_key_names(self):
+        empty = archive_setup_status({
+            "KEIBA_RENDER_PRIVATE_ONLY": "1",
+            "KEIBA_RENDER_PREVIEW_ONLY": "0",
+        })
+        self.assertEqual(empty, {
+            "storageBackend": "none", "requiresOwnerSetup": True,
+            "missingEnvironmentKeys": [
+                GOOGLE_FLAG, GOOGLE_URL, GOOGLE_TOKEN, SIGNING_KEY,
+            ],
+            "additionalPaidServiceRequired": False,
+        })
+        google = {**ARCHIVE_CONFIG, FLAG: "0", GOOGLE_FLAG: "1",
+                  GOOGLE_URL: "https://script.google.com/macros/s/" + "A"*40 + "/exec",
+                  GOOGLE_TOKEN: "token_" + "a"*48}
+        ready = archive_setup_status(google)
+        self.assertEqual(ready["storageBackend"], "google_sheets")
+        self.assertFalse(ready["requiresOwnerSetup"])
+        self.assertEqual(ready["missingEnvironmentKeys"], [])
+        encoded = json.dumps(ready)
+        for secret in (google[GOOGLE_URL], google[GOOGLE_TOKEN], google[SIGNING_KEY],
+                       google[DSN_KEY]):
+            self.assertNotIn(secret, encoded)
 
     def test_free_google_archive_reuses_signature_and_fails_closed(self):
         config = {**ARCHIVE_CONFIG, FLAG: "0", GOOGLE_FLAG: "1",

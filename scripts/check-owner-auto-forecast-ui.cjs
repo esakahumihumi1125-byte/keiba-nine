@@ -1732,13 +1732,18 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   if(url.startsWith('/api/owner-prestart-storage-status?date=')){
    const selected=new URL('http://localhost'+url).searchParams.get('date');
    return {ok:true,json:async()=>({
-    version:'owner-prestart-storage-status-1',date:selected,
+    version:'owner-prestart-storage-status-2',date:selected,
     archiveEnabled:false,persistentStorageReady:false,
     serverSavedRaceCount:0,verifiedServerSignedRaceCount:0,
     storedRaceCoordinates:[],storedVenueCounts:[],
     completeJraDayVerified:false,
     providerRequests:0,officialJraVerified:false,
-    finalResultsConnected:false,actualPurchase:false
+    finalResultsConnected:false,actualPurchase:false,
+    storageBackend:'none',requiresOwnerSetup:true,
+    missingEnvironmentKeys:[
+     'KEIBA_OWNER_GOOGLE_ARCHIVE_ENABLED','KEIBA_OWNER_GOOGLE_ARCHIVE_URL',
+     'KEIBA_OWNER_GOOGLE_ARCHIVE_TOKEN','KEIBA_OWNER_RECEIPT_SIGNING_SECRET'
+    ],additionalPaidServiceRequired:false
    })};
   }
   requests.push({url,options});
