@@ -113,6 +113,9 @@ from owner_research6_draft_receipts import (
     issue_research6_draft_receipts, verify_research6_draft_receipts,
     DraftReceiptError,
 )
+from owner_research79_archive import (
+    research79_archive_enabled, save_research79_first, read_research79_day,
+)
 from owner_sparse_five_receipts import (
     issue_sparse_reference_receipts, verify_sparse_reference_receipts,
     SparseReferenceReceiptError,
@@ -1857,6 +1860,38 @@ def create_app(settings=None):
                 'providerRequests': 0, 'officialJraVerified': False,
                 'finalResultsConnected': False, 'actualPurchase': False,
             })
+        if method == 'GET' and path == '/api/owner-research79-archive-read':
+            # Separate read-only endpoint: these signatures are not the
+            # legacy device signatures. Never imply official settlement.
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
+                    or settings.get('GITHUB_ACTIONS') == 'true'):
+                return response('404 Not Found', {'error': '本人専用サービスでのみ利用できます。'})
+            query = parse_qs(environ.get('QUERY_STRING', ''), keep_blank_values=True)
+            try:
+                if set(query) != {'date'} or len(query['date']) != 1:
+                    raise ValueError()
+                day = query['date'][0]
+                if (not re.fullmatch(r'20\d{6}', day)
+                        or datetime.strptime(day, '%Y%m%d').strftime('%Y%m%d') != day):
+                    raise ValueError()
+            except (ValueError, TypeError):
+                return response('400 Bad Request', {'error': '開催日を確認してください。'})
+            enabled = research79_archive_enabled(settings)
+            saved = []
+            if enabled:
+                try:
+                    saved = read_research79_day(settings, day)
+                    verify_research6_draft_receipts(saved, archive_signing_secret(settings), day)
+                except (ArchiveUnavailable, DraftReceiptError):
+                    return response('503 Service Unavailable', {'error': '79点固定記録を安全に確認できません。'})
+            return response('200 OK', {
+                'version': 'owner-research79-archive-read-1', 'date': day,
+                'archiveEnabled': enabled, 'persistentStorageReady': enabled,
+                'available': bool(saved), 'raceCount': len(saved), 'receipts': saved,
+                'researchOnly': True, 'officialJraVerified': False,
+                'settlementReady': False, 'actualPurchase': False,
+            })
         if method == 'GET' and path == '/api/owner-archive-read':
             # Opt-in Postgres retrieval: original, server-signed prestart
             # research receipts ONLY, never raw JRDB data, credentials,
@@ -3468,6 +3503,27 @@ def create_app(settings=None):
                     preview['research6DraftCapture'] = issue_research6_draft_receipts(
                         preview, programme, password, date, now=stamp
                     )
+                    # Preserve the original device receipt and its password
+                    # signature. Archive only a separate server-made copy,
+                    # signed with the independent persistent archive key.
+                    if research79_archive_enabled(settings):
+                        try:
+                            archive_capture = issue_research6_draft_receipts(
+                                preview, programme, archive_signing_secret(settings),
+                                date, now=stamp)
+                            archived = save_research79_first(
+                                settings, date, archive_capture['receipts'])
+                            preview['research79Archive'] = {
+                                'enabled': True, 'available': bool(archived),
+                                'recordCount': len(archived), 'storageReady': True}
+                        except (ArchiveUnavailable, DraftReceiptError):
+                            preview['research79Archive'] = {
+                                'enabled': True, 'available': False,
+                                'recordCount': None, 'storageReady': False}
+                    else:
+                        preview['research79Archive'] = {
+                            'enabled': False, 'available': False,
+                            'recordCount': None, 'storageReady': False}
                 # Separate HMAC research provenance from the ungraded
                 # sparse/near-missing recent preview. No signing on
                 # browser-provided scores, no new source calls, no bets.
