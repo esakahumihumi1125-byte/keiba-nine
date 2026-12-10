@@ -211,7 +211,7 @@ function arcArchiveIdentity_(receipt, date) {
     throw new Error('Bad receipt identity');
   const captured = new Date(s.capturedAt), off = new Date(s.scheduledOffAt), now = new Date();
   if (!Number.isFinite(captured.valueOf()) || !Number.isFinite(off.valueOf()) ||
-      captured >= off || now >= off || captured > now) throw new Error('Not prestart');
+      captured >= off || captured > now) throw new Error('Not prestart');
   return {track: s.track, race: s.race, off: s.scheduledOffAt};
 }
 function arcArchiveRows_(sheet, date) {
@@ -221,7 +221,9 @@ function arcArchiveRows_(sheet, date) {
     .filter(row => row[0] === date);
 }
 function arcArchiveRead_(kind, date) {
-  const rows = arcArchiveRows_(arcArchiveSheet_(kind), date);
+  return arcArchiveReceipts_(arcArchiveRows_(arcArchiveSheet_(kind), date));
+}
+function arcArchiveReceipts_(rows) {
   if (rows.length > 36) throw new Error('Too many archive rows');
   const seen = new Set();
   return rows.sort((a, b) => String(a[1]).localeCompare(String(b[1])) || a[2] - b[2])
@@ -240,25 +242,31 @@ function arcArchiveWrite_(kind, date, receipts) {
   if (!lock.tryLock(5000)) throw new Error('Archive busy');
   try {
     const sheet = arcArchiveSheet_(kind), existing = arcArchiveRows_(sheet, date);
-    const identities = new Map(existing.map(row => [row[1] + ':' + row[2], row]));
+    arcArchiveReceipts_(existing);
+    const storedKeys = new Set(existing.map(row => row[1] + ':' + row[2]));
+    const requestKeys = new Set();
     const additions = [];
     for (const receipt of receipts) {
       const identity = arcArchiveIdentity_(receipt, date);
+      const key = identity.track + ':' + identity.race;
+      if (requestKeys.has(key)) throw new Error('Duplicate race in batch');
+      requestKeys.add(key);
+      if (storedKeys.has(key)) continue;
       const text = JSON.stringify(receipt), digest = arcArchiveDigest_(text);
       if (text.length > 49000) throw new Error('Receipt too large');
-      const key = identity.track + ':' + identity.race, old = identities.get(key);
-      if (old) {
-        if (old[5] !== digest || old[6] !== text) throw new Error('First receipt wins');
-        continue;
-      }
-      const row = [date, identity.track, identity.race,
-        new Date().toISOString(), identity.off, digest, text];
-      additions.push(row);identities.set(key, row);
+      additions.push([date, identity.track, identity.race, null, identity.off, digest, text]);
     }
-    if (identities.size > 36) throw new Error('Too many archive rows');
-    if (additions.length)
+    if (storedKeys.size + additions.length > 36) throw new Error('Too many archive rows');
+    if (additions.length) {
+      const now = new Date();
+      for (const row of additions) {
+        if (now >= new Date(row[4])) throw new Error('Not prestart');
+        row[3] = now.toISOString();
+      }
       sheet.getRange(sheet.getLastRow() + 1, 1, additions.length,
         ARC_ARCHIVE_HEADERS.length).setValues(additions);
+      SpreadsheetApp.flush();
+    }
     return arcArchiveRead_(kind, date);
   } finally { lock.releaseLock(); }
 }
