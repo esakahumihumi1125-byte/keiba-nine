@@ -21,7 +21,8 @@ class CombinedValidationTests(unittest.TestCase):
                  patch("windows_arc_race_validate_history.course_evaluate", return_value={"course":1}) as c, \
                  patch("windows_arc_race_validate_history.workout_evaluate", return_value={"workout":2}) as w:
                 result = validate_local(base, as_of_day="20261128")
-        self.assertEqual(result, {"course":{"course":1},"workout":{"workout":2},
+        self.assertEqual(result, {"support":{"status":"capture_dataset_unavailable","report":None},
+            "course":{"course":1},"workout":{"workout":2},
             "workoutArchiveScope":{"available":["SLOP","WOOD"],"missing":[],"status":"complete_scope"}})
         self.assertEqual(op.call_count,3)
         c.assert_called_once_with(connections[0],as_of_day="20261128")
@@ -103,6 +104,8 @@ class CombinedValidationTests(unittest.TestCase):
         self.assertIn("CORNER_HOLDOUT_DIRECTION=BETTER_THAN_BASELINE",lines)
         self.assertIn("GOING_HOLDOUT_COVERAGE=3/8",lines)
         self.assertIn("FORMAL_GRADE_APPROVAL=NO",lines)
+        self.assertIn("SUPPORT_CAPTURE_SCOPE=CAPTURE_DATASET_UNAVAILABLE",lines)
+        self.assertIn("SUPPORT_FORMAL_SCORE_READY=NO",lines)
         self.assertIn("COURSE_PARTIAL_COVERAGE=10/20",lines)
         self.assertIn("COURSE_HOLDOUT_COVERAGE=5/8",lines)
         self.assertIn("COURSE_HOLDOUT_START=20260701",lines)
