@@ -1257,8 +1257,10 @@ $('archive79Review').onclick=async()=>{
    output.textContent=count===0?'この日のサーバー保存記録は0Rです。':
     '保存'+count+'R中 '+offset+'R確認｜参考照合 '+compared+'R・参考払戻 '+
     (compared?yen(returned):'未集計')+'｜返還・結果待ち '+pending+'R（仮想投資 '+yen(pendingStake)+'）'+(refund?'｜JRA返還表示からの参考返還 '+yen(refund):'');
-   if(batch.officialSourceAccess==='denied')
-    output.textContent+='｜JRA公式サイトがサーバー取得を拒否';
+   if(batch.officialSourceAccess==='denied'){
+    output.textContent+='｜JRA公式サイトがサーバー取得を拒否｜残り '+(count-offset)+'R未照合';
+    break;
+   }
    if(batch.nextOffset===null)break;
   }
  }catch(_){
