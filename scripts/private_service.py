@@ -155,6 +155,7 @@ from jra_official_result_probe import (
     probe_official_result_page, JraPublicProbeError, JraRefundReviewRequired,
     _safe_identity as validate_jra_result_identity
 )
+from jra_result_link_resolver import resolve_result_link, ResultLinkError
 from owner_ticket_handoff import JS as TICKET_HANDOFF_JS
 from manual_purchase_book import HTML as PURCHASE_HTML, JS as PURCHASE_JS, CSS as PURCHASE_CSS
 from owner_backup import HTML as BACKUP_HTML, JS as BACKUP_JS, CSS as BACKUP_CSS
@@ -2182,7 +2183,7 @@ def create_app(settings=None):
                 return response('502 Bad Gateway', {
                     'error': 'JRA出馬表の候補情報を安全に読み取れませんでした。公式ページを直接確認してください。'})
             return response('200 OK', result)
-        if method == 'GET' and path == '/api/jra/result-candidate':
+        if method == 'GET' and path in ('/api/jra/result-candidate', '/api/jra/result-auto-candidate'):
             # Authenticated owner-only, explicit one-page official-website
             # observation. No JRDB usage, HMAC attestation, settlement or
             # mutation of prestart tickets. This is NOT an official result.
@@ -2193,22 +2194,35 @@ def create_app(settings=None):
                     'error': '本人専用サービスでのみ利用できます。'})
             query = parse_qs(environ.get('QUERY_STRING', ''),
                              keep_blank_values=True)
-            if (set(query) != {'date', 'track', 'race', 'url'}
+            automatic = path == '/api/jra/result-auto-candidate'
+            fields = {'date', 'track', 'race'} if automatic else {'date', 'track', 'race', 'url'}
+            if (set(query) != fields
                     or any(len(values) != 1 for values in query.values())):
                 return response('400 Bad Request', {
-                    'error': '開催日・競馬場・レース・JRA公式結果URLを1件ずつ指定してください。'})
-            date, track, number, url = (
-                query['date'][0], query['track'][0],
-                query['race'][0], query['url'][0]
-            )
+                    'error': '開催日・競馬場・レースの指定を確認してください。'})
+            date, track, number = query['date'][0], query['track'][0], query['race'][0]
+            url = None if automatic else query['url'][0]
             try:
-                if not re.fullmatch(r'(?:[1-9]|1[0-2])', number):
-                    raise JraPublicProbeError('Invalid race number')
+                if (not re.fullmatch(r'(?:[1-9]|1[0-2])', number)
+                        or not re.fullmatch(r'20\d{2}-\d{2}-\d{2}', date)
+                        or track not in ('札幌', '函館', '福島', '新潟', '東京',
+                                         '中山', '中京', '京都', '阪神', '小倉')):
+                    raise JraPublicProbeError('Invalid race identity')
                 race = int(number)
-                validate_jra_result_identity(date, track, race, url)
+                if not automatic:
+                    validate_jra_result_identity(date, track, race, url)
             except (JraPublicProbeError, TypeError, ValueError):
                 return response('400 Bad Request', {
                     'error': 'JRA公式結果のURL・開催日・競馬場・レース番号が一致しません。'})
+            if automatic:
+                try:
+                    url = resolve_result_link(date, track, race)
+                    validate_jra_result_identity(date, track, race, url)
+                except (ResultLinkError, JraPublicProbeError):
+                    return response('409 Conflict', {
+                        'code': 'result_link_pending',
+                        'error': '公式結果リンクが未確認のため保留です。',
+                        'officialJraVerified': False, 'settlementReady': False})
             try:
                 candidate = probe_official_result_page(url, date, track, race)
             except JraRefundReviewRequired:
