@@ -155,7 +155,9 @@ from jra_official_result_probe import (
     probe_official_result_page, JraPublicProbeError, JraRefundReviewRequired,
     _safe_identity as validate_jra_result_identity
 )
-from jra_result_link_resolver import resolve_result_link, ResultLinkError
+from jra_result_link_resolver import (
+    resolve_result_link, resolve_day_result_links, ResultLinkError,
+)
 from owner_ticket_handoff import JS as TICKET_HANDOFF_JS
 from manual_purchase_book import HTML as PURCHASE_HTML, JS as PURCHASE_JS, CSS as PURCHASE_CSS
 from owner_backup import HTML as BACKUP_HTML, JS as BACKUP_JS, CSS as BACKUP_CSS
@@ -2183,6 +2185,30 @@ def create_app(settings=None):
                 return response('502 Bad Gateway', {
                     'error': 'JRA出馬表の候補情報を安全に読み取れませんでした。公式ページを直接確認してください。'})
             return response('200 OK', result)
+        if method == 'POST' and path == '/api/jra/day-result-links':
+            # Private, bounded link discovery; never settlement or a paid read.
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
+                    or settings.get('GITHUB_ACTIONS') == 'true'):
+                return response('404 Not Found', {'error': '本人専用サービスでのみ利用できます。'})
+            if (environ.get('QUERY_STRING', '')
+                    or environ.get('CONTENT_TYPE', '').split(';')[0].strip().lower()
+                    != 'application/json'):
+                return response('400 Bad Request', {'error': '入力形式が不正です。'})
+            try:
+                size = int(environ.get('CONTENT_LENGTH', '0'))
+                if not 0 < size <= 8192:
+                    raise ValueError()
+                raw = environ['wsgi.input'].read(size)
+                if len(raw) != size:
+                    raise ValueError()
+                args = json.loads(raw)
+                if not isinstance(args, dict) or set(args) != {'date', 'races'}:
+                    raise ValueError()
+                report = resolve_day_result_links(args['date'], args['races'])
+            except (ValueError, TypeError, KeyError, UnicodeDecodeError):
+                return response('400 Bad Request', {'error': '開催日・対象レースを確認してください。'})
+            return response('200 OK', report)
         if method == 'GET' and path in ('/api/jra/result-candidate', '/api/jra/result-auto-candidate'):
             # Authenticated owner-only, explicit one-page official-website
             # observation. No JRDB usage, HMAC attestation, settlement or
