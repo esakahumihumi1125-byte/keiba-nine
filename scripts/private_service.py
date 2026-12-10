@@ -152,7 +152,8 @@ from jra_advance_programme_reference import (
     probe_advance_programme, AdvanceProgrammeError
 )
 from jra_official_result_probe import (
-    probe_official_result_page, JraPublicProbeError, _safe_identity as validate_jra_result_identity
+    probe_official_result_page, JraPublicProbeError, JraRefundReviewRequired,
+    _safe_identity as validate_jra_result_identity
 )
 from owner_ticket_handoff import JS as TICKET_HANDOFF_JS
 from manual_purchase_book import HTML as PURCHASE_HTML, JS as PURCHASE_JS, CSS as PURCHASE_CSS
@@ -2210,6 +2211,11 @@ def create_app(settings=None):
                     'error': 'JRA公式結果のURL・開催日・競馬場・レース番号が一致しません。'})
             try:
                 candidate = probe_official_result_page(url, date, track, race)
+            except JraRefundReviewRequired:
+                return response('409 Conflict', {
+                    'code': 'refund_review_required',
+                    'error': '取消・除外・返還等の表示があるため照合保留です。',
+                    'officialJraVerified': False, 'settlementReady': False})
             except JraPublicProbeError:
                 return response('502 Bad Gateway', {
                     'error': '公式ページの結果候補を検証できませんでした。公式サイトで直接確認してください。'})
