@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from owner_research79_archive_reference import review_archived_reference_batch
 from jra_official_result_probe import (
     parse_public_result_candidate, JraRefundReviewRequired, JraPublicProbeError,
+    JraSourceAccessDenied,
 )
 from jra_result_link_resolver import resolve_day_result_links
 from test_jra_result_link_resolver import HOME, INDEX, MEETING, HOME_HTML, INDEX_HTML, MEETING_HTML
@@ -82,6 +83,19 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
         self.assertEqual(report["displayedRefundYen"], 200)
         self.assertEqual(report["pendingStakeYen"], 300)
         self.assertIsNone(report["candidateReturnedYen"])
+
+    def test_access_denial_stops_remaining_result_reads_in_batch(self):
+        probe = Mock(side_effect=JraSourceAccessDenied("denied"))
+        report = review_archived_reference_batch(
+            {}, COMPACT, now=NOW, read=lambda *_: [record(8), record(9)],
+            resolve=resolve, probe=probe,
+        )
+        self.assertEqual(report["officialSourceAccess"], "denied")
+        self.assertEqual(report["resultReadAttempts"], 1)
+        self.assertEqual(report["pendingRaces"], 2)
+        self.assertEqual(report["pendingStakeYen"], 600)
+        self.assertEqual(report["races"][0]["status"], "source_access_pending")
+        probe.assert_called_once()
 
     def test_batch_limit_and_no_source_read_for_invalid_or_empty_day(self):
         read = Mock(return_value=[record(n) for n in range(1, 13)])

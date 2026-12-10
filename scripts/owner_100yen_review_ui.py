@@ -1084,11 +1084,16 @@ async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
    headers:{'X-Keiba-Request':'private','Accept':'application/json'}
   });
   if(!res.ok){
-   if(res.status===409){
+   if(res.status===409||res.status===503){
     const deferred=await res.json();
     if(seq!==jraCandidateRequest)return;
     if(deferred?.code==='result_link_pending'&&deferred.officialJraVerified===false&&deferred.settlementReady===false){
      $('jraResultStatus').textContent='JRA公式結果リンクはまだ確認できません。結果照合を保留し、予想・収支は変更しません。';
+     return;
+    }
+    if(deferred?.code==='official_source_access_denied'&&
+       deferred.officialJraVerified===false&&deferred.settlementReady===false){
+     $('jraResultStatus').textContent='JRA公式サイトがサーバーからの取得を拒否しました。結果待ちとして保留し、予想・収支は変更しません。';
      return;
     }
     if(deferred?.code==='refund_review_required'&&deferred.officialJraVerified===false&&deferred.settlementReady===false){
@@ -1239,6 +1244,7 @@ $('archive79Review').onclick=async()=>{
       !Number.isInteger(batch.comparedRaces)||batch.comparedRaces<0||batch.comparedRaces>size||
       batch.pendingRaces!==size-batch.comparedRaces||
       !Number.isSafeInteger(batch.pendingStakeYen)||batch.pendingStakeYen<0||
+      !['denied','available_or_unchecked'].includes(batch.officialSourceAccess)||
       !Number.isSafeInteger(batch.displayedRefundYen)||batch.displayedRefundYen<0||
       batch.displayedRefundYen>batch.pendingStakeYen||
       (batch.comparedRaces===0?batch.candidateReturnedYen!==null:
@@ -1251,6 +1257,8 @@ $('archive79Review').onclick=async()=>{
    output.textContent=count===0?'この日のサーバー保存記録は0Rです。':
     '保存'+count+'R中 '+offset+'R確認｜参考照合 '+compared+'R・参考払戻 '+
     (compared?yen(returned):'未集計')+'｜返還・結果待ち '+pending+'R（仮想投資 '+yen(pendingStake)+'）'+(refund?'｜JRA返還表示からの参考返還 '+yen(refund):'');
+   if(batch.officialSourceAccess==='denied')
+    output.textContent+='｜JRA公式サイトがサーバー取得を拒否';
    if(batch.nextOffset===null)break;
   }
  }catch(_){

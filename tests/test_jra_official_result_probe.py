@@ -1,16 +1,19 @@
 """Synthetic HTML and mock HTTP: no real JRA requests or licensed data."""
 import copy
+import io
 import sys
 import unittest
 from datetime import datetime, timezone
 from email.message import Message
 from pathlib import Path
 from unittest.mock import Mock
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from jra_official_result_probe import (
-    JraPublicProbeError, parse_public_result_candidate, probe_official_result_page
+    JraPublicProbeError, JraSourceAccessDenied,
+    parse_public_result_candidate, probe_official_result_page
 )
 
 DAY = "2026-11-08"
@@ -353,6 +356,16 @@ class PublicResultProbeTests(unittest.TestCase):
         self.assertEqual(report["sourceReadCount"], 1)
         self.assertFalse(report["officialJraVerified"])
         self.assertIsNone(report["officialRoiPercent"])
+
+    def test_official_host_access_denial_has_a_safe_distinct_error(self):
+        opener = Mock()
+        opener.open.side_effect = HTTPError(
+            URL, 403, "private upstream text", {}, io.BytesIO(b"private"))
+        with self.assertRaisesRegex(
+                JraSourceAccessDenied,
+                "^Official result source denied server access$"):
+            probe_official_result_page(URL, DAY, "京都", 8, opener=opener)
+        opener.open.assert_called_once()
 
     def test_unexpected_redirect_or_content_type_cannot_be_accepted(self):
         class Opener:

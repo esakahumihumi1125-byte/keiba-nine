@@ -157,6 +157,7 @@ from jra_advance_programme_reference import (
 )
 from jra_official_result_probe import (
     probe_official_result_page, JraPublicProbeError, JraRefundReviewRequired,
+    JraSourceAccessDenied,
     _safe_identity as validate_jra_result_identity
 )
 from jra_result_link_resolver import (
@@ -2306,6 +2307,11 @@ def create_app(settings=None):
                         'officialJraVerified': False, 'settlementReady': False})
             try:
                 candidate = probe_official_result_page(url, date, track, race)
+            except JraSourceAccessDenied:
+                return response('503 Service Unavailable', {
+                    'code': 'official_source_access_denied',
+                    'error': 'JRA公式サイトがサーバーからの結果取得を拒否しました。結果待ちとして保留します。',
+                    'officialJraVerified': False, 'settlementReady': False})
             except JraRefundReviewRequired as exc:
                 return response('409 Conflict', {
                     'code': 'refund_review_required',

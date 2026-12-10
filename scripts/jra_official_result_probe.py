@@ -12,6 +12,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from keiba_100yen_review import _date, ReviewInputError, VENUES
@@ -31,6 +32,10 @@ YEN = re.compile(r"(?<![\d.,+−－-])([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{2,10})\s*�
 
 class JraPublicProbeError(ValueError):
     """Safe diagnostic: no source body, URL or race identifiers included."""
+
+
+class JraSourceAccessDenied(JraPublicProbeError):
+    """The fixed official host refused this server request."""
 
 
 class JraRefundReviewRequired(JraPublicProbeError):
@@ -345,6 +350,11 @@ def probe_official_result_page(url, date, track, race, *, opener=None):
             html = decode_jra_html(data, response.headers.get_content_charset())
     except JraPublicProbeError:
         raise
+    except HTTPError as exc:
+        if exc.code in (403, 429):
+            raise JraSourceAccessDenied(
+                "Official result source denied server access") from None
+        raise JraPublicProbeError("Official result page unavailable") from None
     except Exception:
         raise JraPublicProbeError("Official result page unavailable") from None
     result = parse_public_result_candidate(html, url, date, track, race)

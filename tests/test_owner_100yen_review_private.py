@@ -171,6 +171,21 @@ class Owner100YenPageTests(unittest.TestCase):
             self.assertNotIn("trifectaCandidates", obj)
             read.assert_called_once_with(URL, DAY, "京都", 8)
 
+    def test_official_source_access_denial_is_safe_and_pending(self):
+        from jra_official_result_probe import JraSourceAccessDenied
+        from test_jra_official_result_probe import DAY, URL
+        app = create_app(settings_for())
+        query = urlencode({"date": DAY, "track": "京都", "race": 8, "url": URL})
+        with patch("private_service.probe_official_result_page",
+                   side_effect=JraSourceAccessDenied("private upstream text")):
+            response = call(app, "/api/jra/result-candidate", QUERY_STRING=query)
+        self.assertEqual(response["status"], "503 Service Unavailable")
+        body = json.loads(response["body"])
+        self.assertEqual(body["code"], "official_source_access_denied")
+        self.assertFalse(body["officialJraVerified"])
+        self.assertFalse(body["settlementReady"])
+        self.assertNotIn(b"private upstream text", response["body"])
+
     def test_unconfigured_returns_empty_not_fake_losses(self):
         private = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY":"1",
                               "KEIBA_RENDER_PREVIEW_ONLY":"0"})
