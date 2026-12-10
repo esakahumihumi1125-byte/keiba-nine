@@ -26,7 +26,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   requests.push({url,opts});
   const wait=pending;pending=null;
   if(wait)await wait;
-  if(url.startsWith('/api/jra/result-candidate?'))return {
+  if(url.startsWith('/api/jra/result-candidate?')||url.startsWith('/api/jra/result-auto-candidate?'))return {
     ok:!!jraResultFixture&&!jraResultFixture.code,
     status:jraResultFixture?.code?409:200,
     json:async()=>jraResultFixture||{error:'not found'}
@@ -172,6 +172,16 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  };
  // The server can read a published same-day result. Do not block it
  // until midnight, and never issue a request for a future race date.
+ const autoLookup=boot('?date=2026-11-08',null,null,null,candidate);
+ await new Promise(r=>setImmediate(r));
+ autoLookup.get('jraResultTrack').value='京都';
+ autoLookup.get('jraResultRace').value='8';
+ assert.equal(autoLookup.get('jraResultUrl').value,'');
+ await autoLookup.get('jraResultCheck').onclick();
+ assert.match(autoLookup.requests[2].url,/^\/api\/jra\/result-auto-candidate\?date=2026-11-08&track=/);
+ assert.ok(!autoLookup.requests[2].url.includes('&url='));
+ assert.match(autoLookup.get('jraResultStatus').textContent,/正式的中・実購入・仮想収支には反映していません/);
+ assert.equal(autoLookup.storage.size,0);
  const deferred=boot('?date=2026-11-08',null,null,null,{
   code:'refund_review_required',officialJraVerified:false,settlementReady:false
  });

@@ -39,7 +39,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div id="thjSummary" class="summary"></div><p id="thjCoverage" class="muted"></p><div id="thjVenues"></div><div id="thjRaces"></div>
 </section>
 <details id="jraResultCandidatePanel"><summary>JRAの結果ページを1Rだけ読み取る（候補・任意）</summary>
-<p class="muted">JRAのレース結果ページのURLを公式サイトからコピーして入力してください。当日または過去の公開済み結果から選択した1Rを1回確認し、<b>同じ日の署名付き発走前3連単があれば、候補の組み合わせと参考比較</b>します。固定記録がない場合はJRA形式の候補だけ表示。公式結果の最終認証・返還確認・的中証明は未完成で、仮想収支には加算しません。</p>
+<p class="muted">開催日・競馬場・RからJRA公式結果リンクを自動探索します。URL入力は不要です。当日または過去の公開済み結果から選択した1Rを1回確認し、<b>同じ日の署名付き発走前3連単があれば、候補の組み合わせと参考比較</b>します。固定記録がない場合はJRA形式の候補だけ表示。公式結果の最終認証・返還確認・的中証明は未完成で、仮想収支には加算しません。</p>
 <label for="jraResultMode">比較する発走前固定予想</label>
 <select id="jraResultMode"><option value="legacy">従来の2項目固定予想</option><option value="research79">5項目79点（この端末の固定予想）</option></select>
 <p class="muted">2方式を混ぜず、選択した予想だけを比較します。</p>
@@ -49,11 +49,12 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <option>札幌</option><option>函館</option><option>福島</option><option>新潟</option><option>東京</option><option>中山</option><option>中京</option><option>京都</option><option>阪神</option><option>小倉</option>
 </select>
 <label for="jraResultRace">レース</label><input id="jraResultRace" type="number" min="1" max="12" step="1" value="1">
+<details><summary>手動URL指定（任意）</summary>
 <label for="jraResultUrl">JRA公式結果ページのURL</label>
 <input id="jraResultUrl" type="url" maxlength="500" inputmode="url" spellcheck="false" autocomplete="off" placeholder="https://www.jra.go.jp/JRADB/accessS.html?CNAME=...">
 <button id="jraResultUseUrl" type="button">URLから競馬場・Rを設定（照会なし）</button>
-<p class="muted"><a href="https://www.jra.go.jp/keiba/" target="_blank" rel="noopener noreferrer">JRA公式サイトで結果ページを探す</a>（このリンクでは自動照会しません）</p>
-<button id="jraResultCheck" type="button">JRA結果候補と固定3連単を参考照合（1回）</button>
+<p class="muted"><a href="https://www.jra.go.jp/keiba/" target="_blank" rel="noopener noreferrer">JRA公式サイトで結果ページを探す</a>（このリンクでは自動照会しません）</p></details>
+<button id="jraResultCheck" type="button">JRA結果を自動取得して固定3連単と参考照合</button>
 <p id="jraResultStatus" class="muted" role="status">未実行。ここを開くだけではJRAへ照会しません。</p>
 <div id="jraResultCandidates"></div>
 </details>
@@ -894,23 +895,23 @@ async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
  const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
  if(!['legacy','research79'].includes(mode)||!validDay(day)||day>today||!JRA_TRACKS.has(track)||
     !Number.isInteger(race)||race<1||race>12||
-    url.length>500||!/^https:\/\/(?:www\.jra\.go\.jp|jra\.jp|app\.jra\.jp|sp\.jra\.jp)\/JRADB\/accessS\.html\?CNAME=/.test(url)||
-    url.includes('#')){
+    url.length>500||(url&&(!/^https:\/\/(?:www\.jra\.go\.jp|jra\.jp|app\.jra\.jp|sp\.jra\.jp)\/JRADB\/accessS\.html\?CNAME=/.test(url)||
+    url.includes('#')))){
   $('jraResultStatus').textContent=
-   '当日または過去の開催日・競馬場・1〜12Rと、公開済みのJRA公式結果ページのURLを確認してください。';
+   '当日または過去の開催日・競馬場・1〜12Rを確認してください。';
   return;
  }
  const identity=jraResultUrlIdentity(url);
- if(!identity||identity.date!==day||identity.track!==track||identity.race!==race){
+ if(url&&(!identity||identity.date!==day||identity.track!==track||identity.race!==race)){
   $('jraResultStatus').textContent='URLと選択した開催日・競馬場・Rが一致しません。URLから競馬場・Rを設定するか、開催日を確認してください。照会はしていません。';
   return;
  }
  button.disabled=true;
- $('jraResultStatus').textContent='指定したJRA公式ページを1回だけ確認中。固定済みの予想や収支は変更しません。';
+ $('jraResultStatus').textContent='JRA公式結果を確認中。固定済みの予想や収支は変更しません。';
  try{
   const query='date='+encodeURIComponent(day)+'&track='+encodeURIComponent(track)+
-   '&race='+race+'&url='+encodeURIComponent(url);
-  const res=await fetch('/api/jra/result-candidate?'+query,{
+   '&race='+race+(url?'&url='+encodeURIComponent(url):'');
+  const res=await fetch((url?'/api/jra/result-candidate?':'/api/jra/result-auto-candidate?')+query,{
    cache:'no-store',credentials:'same-origin',
    headers:{'X-Keiba-Request':'private','Accept':'application/json'}
   });
@@ -918,6 +919,10 @@ async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
    if(res.status===409){
     const deferred=await res.json();
     if(seq!==jraCandidateRequest)return;
+    if(deferred?.code==='result_link_pending'&&deferred.officialJraVerified===false&&deferred.settlementReady===false){
+     $('jraResultStatus').textContent='JRA公式結果リンクはまだ確認できません。結果照合を保留し、予想・収支は変更しません。';
+     return;
+    }
     if(deferred?.code==='refund_review_required'&&deferred.officialJraVerified===false&&deferred.settlementReady===false){
      $('jraResultStatus').textContent='取消・除外・返還等の表示があるため結果照合は保留。JRA公式ページで返還対象を確認してください。予想・収支は無変更です。';
      return;
