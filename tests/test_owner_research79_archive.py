@@ -129,5 +129,48 @@ class Research79ArchiveTests(unittest.TestCase):
             self.read()
 
 
+class Research79ArchiveHttpTests(unittest.TestCase):
+    def test_private_read_route_only_returns_verified_archive(self):
+        from unittest.mock import patch
+        from private_service import create_app
+        from test_private_service import call, SETTINGS
+        settings = {**SETTINGS, **ARCHIVE_CONFIG, FLAG: "1",
+                    "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                    "KEIBA_RENDER_PREVIEW_ONLY": "0"}
+        p, h = setup()
+        receipts = issue_research6_draft_receipts(
+            h, p, settings[SIGNING_KEY], DAY, now=NOW)["receipts"]
+        route = "/api/owner-research79-archive-read"
+        query = "date=" + DAY
+        with patch("private_service.read_research79_day", return_value=receipts) as read:
+            app = create_app(settings)
+            self.assertEqual(call(app, route, QUERY_STRING=query, auth="")["status"],
+                             "401 Unauthorized")
+            read.assert_not_called()
+            response = call(app, route, QUERY_STRING=query)
+            self.assertEqual(response["status"], "200 OK")
+            obj = json.loads(response["body"])
+            self.assertEqual(obj["receipts"], receipts)
+            self.assertTrue(obj["persistentStorageReady"])
+            self.assertFalse(obj["settlementReady"])
+            self.assertFalse(obj["actualPurchase"])
+            self.assertEqual(call(app, route, QUERY_STRING=query+"&date="+DAY)["status"],
+                             "400 Bad Request")
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[1], DAY)
+        disabled = create_app({**settings, FLAG: "0"})
+        with patch("private_service.read_research79_day") as read:
+            response = call(disabled, route, QUERY_STRING=query)
+            self.assertEqual(response["status"], "200 OK")
+            obj = json.loads(response["body"])
+            self.assertFalse(obj["persistentStorageReady"])
+            self.assertEqual(obj["receipts"], [])
+            read.assert_not_called()
+        with patch("private_service.read_research79_day", return_value=[
+                {**receipts[0], "signature": "0"*64}]):
+            response = call(create_app(settings), route, QUERY_STRING=query)
+            self.assertEqual(response["status"], "503 Service Unavailable")
+
+
 if __name__ == "__main__":
     unittest.main()
