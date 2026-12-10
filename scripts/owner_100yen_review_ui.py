@@ -877,6 +877,16 @@ function renderResearchDaySummary(holder,summary){
     table(['レース','状態','参考投資','候補払戻'],rows),
     el('p','固定済み全Rの仮想投資 '+yen(totalStake)+'／照合保留分 '+yen(totalStake-stake)+'。保留分は候補集計に含めません。','muted'));
 }
+function confirmedRefundNumbers(report,day,track,race){
+ const numbers=report.displayedRefundHorseNumbers, nonstarters=report.nonstarterNumberCandidates;
+ if(report.date!==day||report.track!==track||report.race!==race||
+    report.officialJraVerified!==false||report.settlementReady!==false||
+    !Array.isArray(numbers)||numbers.length<1||numbers.length>18||
+    !Array.isArray(nonstarters)||numbers.length!==nonstarters.length||
+    new Set(numbers).size!==numbers.length||
+    !numbers.every(n=>Number.isInteger(n)&&n>=1&&n<=18&&nonstarters.includes(n)))return [];
+ return numbers;
+}
 async function reviewResearch79Day(day,records,seq,button,holder){
  const active=()=>seq===request&&$('day').value===day;
  if(!active()||button.disabled)return;
@@ -956,10 +966,8 @@ async function reviewResearch79Day(day,records,seq,button,holder){
          Array.isArray(numbers)&&numbers.length>0&&numbers.length<=18&&
          new Set(numbers).size===numbers.length&&numbers.every(n=>Number.isInteger(n)&&n>=1&&n<=18)){
        const affected=p.tickets.filter(ticket=>ticket.some(n=>numbers.includes(n))).length;
-       const refund=deferred.displayedRefundHorseNumbers;
-       const matches=Array.isArray(refund)&&refund.length===numbers.length&&
-        new Set(refund).size===refund.length&&refund.every(n=>numbers.includes(n));
-       status+=matches?'（JRA返還馬番 '+refund.join('・')+'／参考返還 '+yen(affected*100)+'）':
+       const refund=confirmedRefundNumbers(deferred,day,p.track,p.race);
+       status+=refund.length?'（JRA返還馬番 '+refund.join('・')+'／参考返還 '+yen(affected*100)+'）':
         '（取消・除外馬番 '+numbers.join('・')+' を含む '+affected+'点／'+yen(affected*100)+'相当）';
       }
      }
@@ -1084,7 +1092,23 @@ async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
      return;
     }
     if(deferred?.code==='refund_review_required'&&deferred.officialJraVerified===false&&deferred.settlementReady===false){
-     $('jraResultStatus').textContent='取消・除外・返還等の表示があるため結果照合は保留。JRA公式ページで返還対象を確認してください。予想・収支は無変更です。';
+     $('jraResultStatus').textContent='取消・除外・返還等の表示があるため結果照合は保留。';
+     const refund=confirmedRefundNumbers(deferred,day,track,race);
+     if(!refund.length)return;
+     const holder=$('jraResultCandidates');
+     holder.append(el('p','JRA返還馬番 '+refund.join('・'),'pending'));
+     if(mode!=='research79')return;
+     try{
+      const chosen=localResearch79(day).filter(x=>x.snapshot.track===track&&x.snapshot.race===race);
+      if(chosen.length!==1)return;
+      const picks=research79Picks(chosen[0]);
+      await verifyResearch79Batch(day.replaceAll('-',''),chosen);
+      if(seq!==jraCandidateRequest)return;
+      const affected=[...picks].filter(ticket=>ticket.split('-').some(n=>refund.includes(Number(n)))).length;
+      holder.append(el('p','発走前の署名付き3連単 '+affected+'点／参考返還 '+yen(affected*100),'pending'));
+     }catch(_){
+      if(seq===jraCandidateRequest)holder.append(el('p','端末の固定予想を確認できませんでした。','pending'));
+     }
      return;
     }
    }
