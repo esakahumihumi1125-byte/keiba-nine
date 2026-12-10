@@ -100,6 +100,19 @@ class PublicResultProbeTests(unittest.TestCase):
         self.assertEqual(report["trifectaCandidates"][0]["payoutYen"], 26050)
         self.assertFalse(report["settlementReady"])
 
+    def test_refund_candidates_only_from_unique_finishing_table(self):
+        from jra_official_result_probe import JraRefundReviewRequired
+        rows = ("<tr><td>取消</td><td>9</td></tr>"
+                "<tr><td>除外</td><td>10</td></tr>"
+                "<tr><td>中止</td><td>11</td></tr>")
+        html = source().replace("</table>", rows + "</table>", 1)
+        for page, expected in ((html, (9, 10)),
+                               (html.replace("<td>10</td>", "<td>9</td>"), ()),
+                               (source().replace("勝馬の紹介", "返還のお知らせ"), ())):
+            with self.subTest(expected=expected), self.assertRaises(JraRefundReviewRequired) as error:
+                parse_public_result_candidate(page, URL, DAY, "京都", 8)
+            self.assertEqual(error.exception.nonstarters, expected)
+
     def test_discrepancy_changed_page_and_refunds_fail_closed(self):
         cases = [
             source().replace("8レース", "9レース"),

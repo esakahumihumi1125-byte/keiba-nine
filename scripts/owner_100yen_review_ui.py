@@ -911,7 +911,19 @@ async function reviewResearch79Day(day,records,seq,button,holder){
     if(!active())return;
     if(!response.ok){
      const deferred=response.status===409?await response.json():null;
-     rows.push([label,deferred?.code==='refund_review_required'?'返還確認待ち':'結果確認待ち','—','—']);
+     let status='結果確認待ち';
+     if(deferred?.code==='refund_review_required'){
+      status='返還確認待ち';
+      const numbers=deferred.nonstarterNumberCandidates;
+      if(deferred.date===day&&deferred.track===p.track&&deferred.race===p.race&&
+         deferred.officialJraVerified===false&&deferred.settlementReady===false&&
+         Array.isArray(numbers)&&numbers.length>0&&numbers.length<=18&&
+         new Set(numbers).size===numbers.length&&numbers.every(n=>Number.isInteger(n)&&n>=1&&n<=18)){
+       const affected=p.tickets.filter(ticket=>ticket.some(n=>numbers.includes(n))).length;
+       status+='（取消・除外馬番 '+numbers.join('・')+' を含む '+affected+'点／'+yen(affected*100)+'相当）';
+      }
+     }
+     rows.push([label,status,'—','—']);
      continue;
     }
     const candidate=validateJraCandidate(await response.json(),day,p.track,p.race);

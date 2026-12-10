@@ -305,6 +305,23 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   assert.equal(b.storage.get(r79key),saved);
   assert.equal(button.disabled,false);
  }
+ for(const [race,detail] of [[8,true],[9,false]]){
+  const refund={code:'refund_review_required',date:'2026-11-08',track:'京都',race,
+   officialJraVerified:false,settlementReady:false,nonstarterNumberCandidates:[7,8]};
+  const b=boot('?date=2026-11-08',null,null,null,refund,null,null,
+   '2026-11-08T08:00:00Z',r79verify,dayLinks);
+  await new Promise(r=>setImmediate(r));
+  b.storage.set(r79key,JSON.stringify([r79receipt]));
+  await b.get('load').onclick();
+  await new Promise(r=>setImmediate(r));
+  const section=b.get('research79Index').children[0];
+  await section.children[3].onclick();
+  const holder=section.children[4];
+  assert.match(holder.children[0].textContent,/保留 1R/);
+  const resultRow=holder.children[3].children[0].children[1].children[0];
+  assert.equal(resultRow.children[1].textContent.includes('1点／100円相当'),detail);
+  assert.equal(resultRow.children[3].textContent,'—');
+ }
  const observed=boot('?date=2026-11-08',null,null,null,candidate);
  await new Promise(r=>setImmediate(r));
  assert.equal(observed.requests.length,2,

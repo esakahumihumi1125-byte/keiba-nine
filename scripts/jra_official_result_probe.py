@@ -34,7 +34,11 @@ class JraPublicProbeError(ValueError):
 
 
 class JraRefundReviewRequired(JraPublicProbeError):
-    """Refund-sensitive page: defer without exposing any source content."""
+    """Refund-sensitive page; expose only unambiguous nonstarter numbers."""
+
+    def __init__(self, message, nonstarters=()):
+        super().__init__(message)
+        self.nonstarters = nonstarters
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -50,6 +54,8 @@ class _Visible(HTMLParser):
         self.in_cell = None
         self.row = None
         self.rows = []
+        self.table_ranges = []
+        self.table_starts = []
         self.cell_start = None
 
     def handle_starttag(self, tag, attrs):
@@ -60,6 +66,8 @@ class _Visible(HTMLParser):
             return
         if tag in ("br", "hr"):
             self.parts.append("\n")
+        if tag == "table":
+            self.table_starts.append(len(self.rows))
         if tag == "tr":
             self.row = []
         if tag in ("th", "td") and self.row is not None:
@@ -83,6 +91,8 @@ class _Visible(HTMLParser):
         if tag == "tr" and self.row is not None:
             self.rows.append(self.row)
             self.row = None
+        if tag == "table" and self.table_starts:
+            self.table_ranges.append((self.table_starts.pop(), len(self.rows)))
         if tag in ("td", "th", "tr", "p", "li", "h1", "h2",
                    "h3", "h4", "section", "div"):
             self.parts.append("\n")
@@ -90,6 +100,30 @@ class _Visible(HTMLParser):
     @property
     def visible(self):
         return re.sub(r"\n{3,}", "\n\n", "".join(self.parts))
+
+
+def _nonstarter_numbers(page):
+    """Read only explicit cancellation/exclusion cells in a unique runner table."""
+    candidates = []
+    for start, end in page.table_ranges:
+        for pos in range(start, end):
+            cells = ["".join(cell.split()) for cell in page.rows[pos]]
+            if cells.count("着順") == cells.count("馬番") == 1:
+                candidates.append((pos + 1, end, cells.index("着順"), cells.index("馬番")))
+    if len(candidates) != 1:
+        return ()
+    start, end, place_col, horse_col = candidates[0]
+    seen, nonstarters = set(), []
+    for row in page.rows[start:end]:
+        if len(row) <= max(place_col, horse_col):
+            return ()
+        number = row[horse_col].strip()
+        if not re.fullmatch(r"[1-9]|1[0-8]", number) or number in seen:
+            return ()
+        seen.add(number)
+        if row[place_col].strip() in ("取消", "除外", "出走取消", "競走除外", "発走除外"):
+            nonstarters.append(int(number))
+    return tuple(sorted(nonstarters))
 
 
 def _safe_identity(date, track, race, url):
@@ -203,7 +237,8 @@ def parse_public_result_candidate(html, url, date, track, race):
     refund_markers = ("返還", "不成立", "発売中止", "出走取消", "競走除外", "発走除外")
     if (any(marker in before_payouts or marker in section for marker in refund_markers)
             or re.search(r"^[^\S\n]*(?:取消|除外)[^\S\n]*$", before_payouts, re.MULTILINE)):
-        raise JraRefundReviewRequired("Refund/special settlement needs manual source review")
+        raise JraRefundReviewRequired("Refund/special settlement needs manual source review",
+                                      _nonstarter_numbers(p))
     trifecta = _payouts(section, "3連単")
     trio = _payouts(section, "3連複")
     try:

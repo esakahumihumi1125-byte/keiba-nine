@@ -2251,9 +2251,11 @@ def create_app(settings=None):
                         'officialJraVerified': False, 'settlementReady': False})
             try:
                 candidate = probe_official_result_page(url, date, track, race)
-            except JraRefundReviewRequired:
+            except JraRefundReviewRequired as exc:
                 return response('409 Conflict', {
                     'code': 'refund_review_required',
+                    'date': date, 'track': track, 'race': race,
+                    'nonstarterNumberCandidates': list(exc.nonstarters),
                     'error': '取消・除外・返還等の表示があるため照合保留です。',
                     'officialJraVerified': False, 'settlementReady': False})
             except JraPublicProbeError:
