@@ -1,12 +1,14 @@
 """Synthetic 719-byte HR fixtures only; no JV-Link or JRA network access."""
 import copy
+import json
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from owner_jvdata_hr_result import (
-    parse_hr_record, normalize_hr_day, compare_research79_with_hr, HrResultError,
+    parse_hr_record, normalize_hr_day, compare_research79_with_hr,
+    compare_research79_with_sanitized_hr, HrResultError,
 )
 from owner_research6_draft_receipts import issue_research6_draft_receipts
 from test_owner_research6_draft_receipts import setup, DAY, NOW, SECRET
@@ -99,6 +101,74 @@ class HrResultTests(unittest.TestCase):
         tampered = copy.deepcopy(receipts); tampered[0]["signature"] = "0" * 64
         with self.assertRaises(HrResultError):
             compare_research79_with_hr(tampered, SECRET, DAY, [hr()])
+
+    def test_sanitized_local_report_is_strict_and_still_reference_only(self):
+        programme, history = setup()
+        receipts = issue_research6_draft_receipts(
+            history, programme, SECRET, DAY, now=NOW)["receipts"]
+        winner = receipts[0]["snapshot"]["tickets"][0]
+        rows = normalize_hr_day([hr(payouts=((winner[0], winner[1], winner[2], 9000),))], DAY)
+        report = {
+            "version": "owner-jvlink-local-hr-day-reference-1", "date": DAY,
+            "capturedAt": "2099-04-12T18:00:00+09:00", "raceCount": 1,
+            "races": rows, "privateOwnerOnly": True, "localJvLinkRead": True,
+            "recordStructureVerified": True,
+            "jvDataSourceAuthenticityVerified": False,
+            "officialJraWebsiteVerified": False, "settlementReady": False,
+            "oddsUsed": False, "popularityUsed": False,
+            "actualPurchase": False, "changesExistingReceipts": False,
+            "changesOfficialRoi": False,
+        }
+        result = compare_research79_with_sanitized_hr(receipts, SECRET, DAY, report)
+        self.assertEqual(result["referenceReturnedYen"], 9000)
+        self.assertFalse(result["officialJraWebsiteVerified"])
+        for changed in (
+                {**report, "jvDataSourceAuthenticityVerified": True},
+                {**report, "date": "../../bad"},
+                {**report, "races": [{**rows[0], "popularityRank": 1}]},
+                {**report, "races": [{**rows[0], "exactTrifectaReferenceReady": False}]},
+        ):
+            with self.subTest(keys=changed.keys()), self.assertRaises(HrResultError):
+                compare_research79_with_sanitized_hr(receipts, SECRET, DAY, changed)
+
+
+class HrReferenceRouteTests(unittest.TestCase):
+    def test_owner_route_is_private_pure_and_rejects_claim_or_tamper(self):
+        from private_service import create_app
+        from test_private_service import call, SETTINGS
+        programme, history = setup()
+        receipts = issue_research6_draft_receipts(
+            history, programme, SETTINGS["KEIBA_OWNER_PASSWORD"], DAY, now=NOW)["receipts"]
+        rows = normalize_hr_day([hr()], DAY)
+        report = {
+            "version": "owner-jvlink-local-hr-day-reference-1", "date": DAY,
+            "capturedAt": "2099-04-12T18:00:00+09:00", "raceCount": 1,
+            "races": rows, "privateOwnerOnly": True, "localJvLinkRead": True,
+            "recordStructureVerified": True,
+            "jvDataSourceAuthenticityVerified": False,
+            "officialJraWebsiteVerified": False, "settlementReady": False,
+            "oddsUsed": False, "popularityUsed": False, "actualPurchase": False,
+            "changesExistingReceipts": False, "changesOfficialRoi": False,
+        }
+        app = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                          "KEIBA_RENDER_PREVIEW_ONLY": "0"})
+        path = "/api/owner-jvdata-hr-reference-review"
+        body = {"date": DAY, "receipts": receipts, "hrReport": report}
+        self.assertEqual(call(app, path, method="POST", data=body, auth="")["status"],
+                         "401 Unauthorized")
+        response = call(app, path, method="POST", data=body)
+        self.assertEqual(response["status"], "200 OK")
+        result = json.loads(response["body"])
+        self.assertFalse(result["officialJraWebsiteVerified"])
+        self.assertFalse(result["settlementReady"])
+        self.assertFalse(result["changesOfficialRoi"])
+        for bad in (
+            {**body, "receipts": [{**receipts[0], "signature": "0" * 64}]},
+            {**body, "hrReport": {**report, "jvDataSourceAuthenticityVerified": True}},
+            {**body, "extra": True},
+        ):
+            self.assertEqual(call(app, path, method="POST", data=bad)["status"],
+                             "400 Bad Request")
 
 
 if __name__ == "__main__":
