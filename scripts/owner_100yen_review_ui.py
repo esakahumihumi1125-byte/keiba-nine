@@ -867,11 +867,12 @@ function compareResearch79Candidate(report,p,picks){
   candidateDifferenceYen:candidateReturnedYen-stakeYen};
 }
 function renderResearchDaySummary(holder,summary){
- const {checked,total,hits,stake,returned,rows}=summary;
+ const {checked,total,hits,stake,returned,rows,totalStake}=summary;
  holder.replaceChildren(el('p','未確定の参考照合：'+checked+'/'+total+'R、候補一致 '+hits+'R、保留 '+(total-checked)+'R。','pending'),
     el('p',checked?'確認できた候補のみ：仮想投資 '+yen(stake)+'／候補払戻 '+yen(returned)+'（返還0円と仮定）。':'比較できた結果候補はありません。','muted'),
     el('p','公式確定・返還未認証。公式回収率・実購入・保存記録には反映しません。','muted'),
-    table(['レース','状態','参考投資','候補払戻'],rows));
+    table(['レース','状態','参考投資','候補払戻'],rows),
+    el('p','固定済み全Rの仮想投資 '+yen(totalStake)+'／照合保留分 '+yen(totalStake-stake)+'。保留分は候補集計に含めません。','muted'));
 }
 async function reviewResearch79Day(day,records,seq,button,holder){
  const active=()=>seq===request&&$('day').value===day;
@@ -933,7 +934,8 @@ async function reviewResearch79Day(day,records,seq,button,holder){
   for(const {entry,picks} of eligible){
    if(!active())return;
    const p=entry.snapshot,label=p.track+p.race+'R',url=links.get(p.track+'|'+p.race);
-   holder.replaceChildren(el('p','参考照合中 '+(rows.length+1)+'/'+eligible.length+'R','muted'));
+   holder.replaceChildren(el('p','参考照合中 '+(rows.length+1)+'/'+eligible.length+'R（未確定）','muted'));
+   if(rows.length)holder.append(table(['レース','状態','参考投資','候補払戻'],rows));
    if(!url){rows.push([label,'結果リンク未確認','—','—']);continue;}
    try{
     const query='date='+encodeURIComponent(day)+'&track='+encodeURIComponent(p.track)+
@@ -966,7 +968,8 @@ async function reviewResearch79Day(day,records,seq,button,holder){
    }catch(_){rows.push([label,'結果確認待ち','—','—']);}
   }
   if(!active())return;
-  const summary={checked,total:records.length,hits,stake,returned,rows:[...rows,...future]};
+  const totalStake=records.reduce((sum,row)=>sum+row.snapshot.points*100,0);
+  const summary={checked,total:records.length,hits,stake,returned,totalStake,rows:[...rows,...future]};
   // Reuse only in-memory observations for exactly the same verified signatures.
   // Bound retention and never persist or certify results.
   if(researchDaySummaries.size>=8&&!researchDaySummaries.has(researchDayKey(day,records)))
