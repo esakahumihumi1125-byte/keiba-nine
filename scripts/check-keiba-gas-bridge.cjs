@@ -111,6 +111,20 @@ assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
  token,receipts:[changed]}).ok,false,'conflicting duplicate must fail closed');
 assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token})
  .receipts.length,1);
+const researchReceipt={snapshot:{date:'20261108',track:'福島',race:1,
+ capturedAt:'2026-11-08T00:29:00.000Z',scheduledOffAt:'2026-11-08T00:45:00.000Z'},
+ signature:'c'.repeat(64)};
+assert.equal(post({action:'archive_write',kind:'research79',date:'20261108',
+ token,receipts:[researchReceipt]}).receipts.length,1,
+ 'research79 compact day must use its separate archive sheet');
+assert.equal(post({action:'archive_read',kind:'research79',date:'20261108',token})
+ .receipts.length,1);
+assert.equal(post({action:'archive_read',kind:'research79',date:'2026-11-08',token}).ok,
+ false,'research79 must not accept the prestart date representation');
+assert.equal(post({action:'archive_read',kind:'prestart',date:'20261108',token}).ok,
+ false,'prestart must not accept the research date representation');
+assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-02-30',token}).ok,
+ false,'invalid calendar days must fail closed');
 db.delete('KEIBA_MAIL_DAY_20261108');
 now='2026-11-08T00:44:00Z';
 ctx.syncKeibaMail();

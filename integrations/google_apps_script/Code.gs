@@ -188,6 +188,16 @@ function arcArchiveDigest_(text) {
     Utilities.Charset.UTF_8).map(b => (b + 256) % 256)
     .map(b => b.toString(16).padStart(2, '0')).join('');
 }
+function arcArchiveDateValid_(value, compact) {
+  if (typeof value !== 'string') return false;
+  if (compact ? !/^\d{8}$/.test(value) : !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return false;
+  const iso = compact
+    ? value.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')
+    : value;
+  const parsed = new Date(iso + 'T00:00:00.000Z');
+  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === iso;
+}
 function arcArchiveIdentity_(receipt, date) {
   if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) ||
       typeof receipt.signature !== 'string' || !/^[0-9a-f]{64}$/.test(receipt.signature) ||
@@ -270,11 +280,11 @@ function doPost(e) {
     check = 'action_invalid';
     if (!['read', 'archive_read', 'archive_write'].includes(body.action))
       throw new Error('Unauthorized');
-    check = 'date_invalid';
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(body.date)) throw new Error('Unauthorized');
     if (body.action !== 'read') {
       check = 'archive_request_invalid';
       if (!ARC_ARCHIVE_KINDS.includes(body.kind)) throw new Error('Bad archive kind');
+      if (!arcArchiveDateValid_(body.date, body.kind === 'research79'))
+        throw new Error('Bad archive date');
       const receipts = body.action === 'archive_write'
         ? arcArchiveWrite_(body.kind, body.date, body.receipts)
         : arcArchiveRead_(body.kind, body.date);
@@ -283,6 +293,8 @@ function doPost(e) {
       return ContentService.createTextOutput(JSON.stringify(outgoing))
         .setMimeType(ContentService.MimeType.JSON);
     }
+    check = 'date_invalid';
+    if (!arcArchiveDateValid_(body.date, false)) throw new Error('Unauthorized');
     check = 'date_mismatch';
     if (body.date !== keibaDate_(new Date())) throw new Error('Unauthorized');
     check = 'stored_notes_invalid';
