@@ -232,6 +232,21 @@ def parse_public_result_candidate(html, url, date, track, race):
     }
 
 
+def decode_jra_html(data, http_charset):
+    """Decode modern and legacy JRA charset declarations."""
+    encoding = http_charset
+    if not encoding:
+        for tag in re.findall(rb"<meta\b[^>]{1,512}>", data[:4096], re.I):
+            charset = re.search(rb"""\bcharset\s*=\s*["']?([a-zA-Z0-9_-]+)""", tag, re.I)
+            if charset:
+                encoding = charset[1].decode("ascii")
+                break
+    encoding = (encoding or "utf-8").lower()
+    if encoding not in ("utf-8", "shift_jis", "shift-jis", "cp932"):
+        raise JraPublicProbeError("Unsupported official page encoding")
+    return data.decode(encoding)
+
+
 def probe_official_result_page(url, date, track, race, *, opener=None):
     """One explicit owner-server read only, no retries/bulk or browser input.
 
@@ -266,17 +281,7 @@ def probe_official_result_page(url, date, track, race, *, opener=None):
             data = response.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 raise JraPublicProbeError("Official response over size limit")
-            encoding = response.headers.get_content_charset()
-            if not encoding:
-                # JRA sometimes sends only text/html and declares Shift_JIS
-                # in the HTML head. Prefer an explicit HTTP charset.
-                meta = re.search(
-                    rb"""<meta\s+charset\s*=\s*["']?([a-zA-Z0-9_-]+)""",
-                    data[:1024], re.IGNORECASE)
-                encoding = meta.group(1).decode("ascii") if meta else "utf-8"
-            if encoding.lower() not in ("utf-8", "shift_jis", "shift-jis", "cp932"):
-                raise JraPublicProbeError("Unsupported official page encoding")
-            html = data.decode(encoding)
+            html = decode_jra_html(data, response.headers.get_content_charset())
     except JraPublicProbeError:
         raise
     except Exception:
