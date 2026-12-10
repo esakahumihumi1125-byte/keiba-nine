@@ -84,6 +84,20 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.match(archiveDay.get('archive79Status').textContent,/5R中 5R確認.*参考照合 3R.*700円.*2R.*200円.*参考返還 200円/);
  archiveDay.get('day').onchange();
  assert.equal(archiveDay.get('archive79Status').textContent,'');
+ let deniedReads=0;
+ const deniedArchive=boot('?date=2026-11-08',null,null,null,null,null,null,
+  '2026-11-09T11:00:00+09:00',null,null,[],()=>{
+   deniedReads++;
+   return {ok:true,json:async()=>({version:'owner-research79-archive-reference-batch-1',
+    date:'20261108',offset:0,archiveRaceCount:12,batchRaceCount:4,comparedRaces:0,
+    pendingRaces:4,pendingStakeYen:12000,displayedRefundYen:0,candidateReturnedYen:null,
+    officialSourceAccess:'denied',nextOffset:4,settlementReady:false,
+    officialJraVerified:false,officialRoiPercent:null})};
+  });
+ await deniedArchive.get('archive79Review').onclick();
+ assert.equal(deniedReads,1,'source denial stops the remaining day batches');
+ assert.match(deniedArchive.get('archive79Status').textContent,
+  /4R確認.*結果待ち 4R.*サーバー取得を拒否.*残り 8R未照合/);
  const direct=boot('?date=2026-11-08&mode=research79&track='+encodeURIComponent('京都')+'&race=8');
  await new Promise(r=>setImmediate(r));
  assert.equal(direct.get('day').value,'2026-11-08');
