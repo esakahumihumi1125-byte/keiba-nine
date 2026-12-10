@@ -29,6 +29,9 @@ FILES = (
     "scripts/windows_check_jvlink.ps1",
     "scripts/windows_jvlink_weekly_read.cmd",
     "scripts/windows_jvlink_weekly_read.py",
+    "scripts/windows_jvlink_hr_result_preview.cmd",
+    "scripts/windows_jvlink_hr_result_preview.py",
+    "scripts/owner_jvdata_hr_result.py",
     "scripts/windows_jvlink_horse_data_probe.cmd",
     "scripts/windows_jvlink_horse_data_probe.py",
     "scripts/windows_jvlink_day_history_preview.cmd",
@@ -97,6 +100,13 @@ DIRECTION は比較基準より良い・同等・悪い・比較資料なしの�
 5. 成功時はPC内の %LOCALAPPDATA%\\ARC-RACE-private に
    JSON・ブラウザー用HTMLの候補要約を保存します。
    どちらもGitHubやRenderへ自動送信しません。
+
+5a. レース後の3連単払戻・返還馬番を参考確認する場合だけ、
+    scripts/windows_jvlink_hr_result_preview.cmd を開きます。
+    YESを明示入力した時だけRACEを1回読み、HRレコードのレース識別、
+    3連単払戻、返還馬番だけをPC内JSONへ新規保存します。
+    人気・オッズ・生レコード・馬名は保存せず、既存ファイルも上書きしません。
+    これはJRA公式サイトの独立照合ではないため、正式収支は更新しません。
 
 6. 過去走補てんデータRCVNが利用できるかを確認したい場合だけ
    scripts/windows_jvlink_horse_data_probe.cmd を開きます。
