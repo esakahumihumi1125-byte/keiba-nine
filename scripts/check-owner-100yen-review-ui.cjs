@@ -77,6 +77,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
    return {ok:true,json:async()=>({version:'owner-research79-archive-reference-batch-1',
     date:'20261108',offset,archiveRaceCount:5,batchRaceCount:size,comparedRaces:size-1,
     pendingRaces:1,pendingStakeYen:100,displayedRefundYen:100,candidateReturnedYen:offset===0?700:null,
+    officialSourceAccess:'available_or_unchecked',
     nextOffset:offset===0?4:null,settlementReady:false,officialJraVerified:false,officialRoiPercent:null})};
   });
  await archiveDay.get('archive79Review').onclick();
@@ -211,6 +212,16 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.equal(deferred.requests.length,3);
  assert.equal(deferred.get('jraResultCheck').disabled,false);
  assert.equal(deferred.storage.size,0);
+ const denied=boot('?date=2026-11-08',null,null,null,{
+  code:'official_source_access_denied',officialJraVerified:false,settlementReady:false
+ });
+ await new Promise(r=>setImmediate(r));
+ denied.get('jraResultTrack').value='京都';
+ denied.get('jraResultRace').value='8';
+ denied.get('jraResultUrl').value=officialURL;
+ await denied.get('jraResultCheck').onclick();
+ assert.match(denied.get('jraResultStatus').textContent,/サーバーからの取得を拒否.*結果待ち/);
+ assert.equal(denied.storage.size,0);
  const sameDay=boot('?date=2026-11-08',null,null,null,candidate,null,null,
   '2026-11-08T08:00:00Z');
  await new Promise(r=>setImmediate(r));

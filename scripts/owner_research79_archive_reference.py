@@ -10,7 +10,7 @@ from owner_research79_archive import read_research79_day
 from jra_result_link_resolver import resolve_day_result_links, ResultLinkError
 from jra_official_result_probe import (
     JST, VERSION as PROBE_VERSION, probe_official_result_page, _safe_identity,
-    JraPublicProbeError, JraRefundReviewRequired,
+    JraPublicProbeError, JraRefundReviewRequired, JraSourceAccessDenied,
 )
 from owner_rebound_receipts import _day, _timestamp
 
@@ -103,6 +103,7 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
             else:
                 raise ResultLinkError("Archive result link invalid")
     rows = []
+    source_access_denied = False
     for p in batch:
         track, race = p["track"], p["race"]
         row = {"track": track, "race": race, "status": "result_pending",
@@ -111,13 +112,17 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
                "displayedRefundYen": None}
         rows.append(row)
         url = links.get((track, race))
-        if not url:
+        if not url or source_access_denied:
             continue
         result_reads += 1
         picks = {tuple(t) for t in p["tickets"]}
         try:
             candidate = (probe or probe_official_result_page)(url, iso, track, race)
             matched, amount = _comparison(candidate, iso, track, race, picks)
+        except JraSourceAccessDenied:
+            source_access_denied = True
+            row["status"] = "source_access_pending"
+            continue
         except JraRefundReviewRequired as exc:
             row["status"] = "refund_pending"
             numbers = exc.nonstarters
@@ -146,6 +151,7 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
         "candidateReturnedYen": sum(r["candidateReturnedYen"] for r in checked) if checked else None,
         "displayedRefundYen": sum(
             r["displayedRefundYen"] for r in rows if r["displayedRefundYen"] is not None),
+        "officialSourceAccess": "denied" if source_access_denied else "available_or_unchecked",
         "indexReadCount": index_reads, "resultReadAttempts": result_reads,
         "races": rows, "researchOnly": True, "officialJraVerified": False,
         "settlementReady": False, "officialRoiPercent": None,
