@@ -1,7 +1,7 @@
-"""Opt-in, owner-only Postgres archive for server-signed prestart research receipts.
+"""Opt-in, owner-only durable archive for signed prestart research receipts.
 
-Feature flag is OFF by default. The table must be provisioned separately
-from migrations/owner_receipt_archive.sql on a private persistent Postgres.
+Feature flags are OFF by default. Storage can use separately provisioned private
+Postgres or the owner's authenticated Google Sheets Apps Script bridge.
 No paid JRDB rows, purchase history or official JRA result claims are stored.
 The earliest inserted receipt wins; a retry cannot replace historical picks.
 """
@@ -10,6 +10,10 @@ from urllib.parse import urlsplit
 
 from owner_prestart_receipt import (
     _selected_day, verify_preview_receipts, ReceiptError,
+)
+from owner_google_receipt_archive import (
+    google_archive_enabled, save_google_first, read_google_day,
+    GoogleArchiveUnavailable,
 )
 
 FLAG = "KEIBA_OWNER_RECEIPT_ARCHIVE_ENABLED"
@@ -35,7 +39,7 @@ class ArchiveUnavailable(RuntimeError):
 
 
 def archive_enabled(settings):
-    return settings.get(FLAG) == "1"
+    return settings.get(FLAG) == "1" or google_archive_enabled(settings)
 
 
 def archive_signing_secret(settings):
@@ -117,13 +121,23 @@ def _read_rows(cursor, day, password):
 def save_first_and_read(settings, password, day, new_receipts, connect=None):
     """Insert each race at most once and return verified original receipts.
 
-    All changes in one Postgres transaction. Any failure aborts the request:
-    never fallback to a new client receipt pretending it was archived.
+    Any storage failure aborts the request: never fallback to a new client
+    receipt pretending it was archived.
     """
-    dsn = archive_config(settings)
     _selected_day(day)
     try:
         verify_preview_receipts(new_receipts, password, day)
+        if google_archive_enabled(settings) and settings.get(FLAG) != "1":
+            saved = save_google_first(settings, "prestart", day, new_receipts)
+            verify_preview_receipts(saved, password, day)
+            requested = {(p["snapshot"]["track"], p["snapshot"]["race"])
+                         for p in new_receipts}
+            archived = {(p["snapshot"]["track"], p["snapshot"]["race"])
+                        for p in saved}
+            if not requested.issubset(archived):
+                raise ArchiveUnavailable("Receipt archive is incomplete")
+            return saved
+        dsn = archive_config(settings)
         connector = connect or _connect
         with connector(dsn) as conn:
             with conn.cursor() as cursor:
@@ -143,7 +157,7 @@ def save_first_and_read(settings, password, day, new_receipts, connect=None):
                 if not requested.issubset(archived):
                     raise ArchiveUnavailable("Receipt archive is incomplete")
                 return saved
-    except (ArchiveUnavailable, ReceiptError):
+    except (ArchiveUnavailable, ReceiptError, GoogleArchiveUnavailable):
         raise ArchiveUnavailable("Cannot safely archive receipts") from None
     except Exception:
         # Do not log DSN, provider rows, SQL parameters or exception strings.
@@ -152,13 +166,19 @@ def save_first_and_read(settings, password, day, new_receipts, connect=None):
 
 def read_day(settings, password, day, connect=None):
     """Retrieve previously saved signed records; never modifies the database."""
-    dsn = archive_config(settings)
     _selected_day(day)
     try:
+        if google_archive_enabled(settings) and settings.get(FLAG) != "1":
+            saved = read_google_day(settings, "prestart", day)
+            verify_preview_receipts(saved, password, day)
+            return saved
+        dsn = archive_config(settings)
         connector = connect or _connect
         with connector(dsn) as conn:
             with conn.cursor() as cursor:
                 return _read_rows(cursor, day, password)
+    except GoogleArchiveUnavailable:
+        raise ArchiveUnavailable("Receipt archive unavailable") from None
     except ArchiveUnavailable:
         raise
     except Exception:

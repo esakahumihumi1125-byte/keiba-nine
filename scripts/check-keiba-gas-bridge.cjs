@@ -6,7 +6,7 @@ class TestDate extends Date {
  constructor(...args){super(...(args.length?args:[now]));}
  static now(){return Date.parse(now);}
 }
-const db=new Map(),props={
+const db=new Map(),books=new Map(),props={
  getProperty:k=>db.get(k)||null,
  setProperty:(k,v)=>db.set(k,v),
  deleteProperty:k=>db.delete(k)
@@ -31,7 +31,9 @@ const ctx={
      mm=String(utc.getUTCMinutes()).padStart(2,'0');
    return pattern==='HH:mm'?hh+':'+mm:y+'-'+m+'-'+day;
   },
-  getUuid:()=> 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+  getUuid:()=> 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+  DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},
+  computeDigest:(_algorithm,text)=>Array.from(require('node:crypto').createHash('sha256').update(text).digest())
  },
  PropertiesService:{getScriptProperties:()=>props},
  GmailApp:{search:q=>
@@ -41,6 +43,19 @@ const ctx={
   newTrigger:fn=>({timeBased:()=>({everyMinutes:n=>({create:()=>{assert.equal(fn,'syncKeibaMail');assert.equal(n,1);triggerCount++;}})})})
  },
  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},
+ SpreadsheetApp:{
+  create:name=>{const id='sheet-'+(books.size+1),sheets=new Map();const book={
+   getId:()=>id,getSheetByName:n=>sheets.get(n)||null,
+   insertSheet:n=>{const rows=[];const sheet={
+    getLastRow:()=>rows.length,
+    setFrozenRows:()=>{},
+    getRange:(r,c,n,m)=>({
+     setValues:values=>{for(let i=0;i<n;i++){while(rows.length<r+i)rows.push([]);for(let j=0;j<m;j++)rows[r+i-1][c+j-1]=values[i][j];}return sheet;},
+     getValues:()=>Array.from({length:n},(_,i)=>Array.from({length:m},(_,j)=>rows[r+i-1]?.[c+j-1]??''))
+    })};sheets.set(n,sheet);return sheet;}
+   };books.set(id,book);return book;},
+  openById:id=>{if(!books.has(id))throw Error('missing sheet');return books.get(id);}
+ },
  ContentService:{
   MimeType:{JSON:'application/json'},
   createTextOutput:body=>({body,setMimeType(){return this;}})
@@ -81,6 +96,21 @@ assert.equal(reply.races.length,1);
 assert.equal(JSON.stringify(reply.races[0].paddock),'[3,4,5]');
 assert.equal(JSON.stringify(reply).includes(token),false);
 assert.equal(JSON.stringify(reply).includes('3.3'),false,'no proprietary score');
+const receipt={snapshot:{date:'2026-11-08',track:'福島',race:1,
+ capturedAt:'2026-11-08T00:29:00.000Z',scheduledOffAt:'2026-11-08T00:45:00.000Z'},
+ signature:'a'.repeat(64)};
+const archived=post({action:'archive_write',kind:'prestart',date:'2026-11-08',
+ token,receipts:[receipt]});
+assert.equal(archived.schema,'arc-race-google-archive-v1');
+assert.equal(archived.receipts.length,1);
+assert.deepEqual(archived.receipts[0],receipt);
+assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
+ token,receipts:[receipt]}).receipts.length,1,'retry must not duplicate');
+const changed=JSON.parse(JSON.stringify(receipt));changed.signature='b'.repeat(64);
+assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
+ token,receipts:[changed]}).ok,false,'conflicting duplicate must fail closed');
+assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token})
+ .receipts.length,1);
 db.delete('KEIBA_MAIL_DAY_20261108');
 now='2026-11-08T00:44:00Z';
 ctx.syncKeibaMail();

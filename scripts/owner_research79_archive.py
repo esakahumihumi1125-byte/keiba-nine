@@ -14,6 +14,9 @@ from owner_research6_draft_receipts import (
     verify_research6_draft_receipts,
 )
 from owner_rebound_receipts import _day
+from owner_google_receipt_archive import (
+    google_archive_enabled, save_google_first, read_google_day,
+)
 
 FLAG = "KEIBA_OWNER_RESEARCH79_ARCHIVE_ENABLED"
 INSERT = """
@@ -31,13 +34,15 @@ WHERE race_day = %s ORDER BY track, race_no
 
 
 def research79_archive_enabled(settings):
-    return settings.get(FLAG) == "1"
+    return settings.get(FLAG) == "1" or google_archive_enabled(settings)
 
 
 def _configuration(settings):
     if not research79_archive_enabled(settings):
         raise ArchiveUnavailable("Research archive disabled")
-    return archive_config(settings), archive_signing_secret(settings)
+    return (None if google_archive_enabled(settings)
+            and settings.get(FLAG) != "1" else archive_config(settings)), \
+        archive_signing_secret(settings)
 
 
 def _read(cursor, day, secret):
@@ -69,6 +74,14 @@ def save_research79_first(settings, day, receipts, *, connect=None):
         day = _day(day)
         dsn, secret = _configuration(settings)
         snapshots = verify_research6_draft_receipts(receipts, secret, day)
+        if dsn is None:
+            saved = save_google_first(settings, "research79", day, receipts)
+            verified = verify_research6_draft_receipts(saved, secret, day)
+            requested = {(p["track"], p["race"]) for p in snapshots}
+            archived = {(p["track"], p["race"]) for p in verified}
+            if not requested.issubset(archived):
+                raise ArchiveUnavailable("Research archive incomplete")
+            return saved
         connector = connect or _connect
         with connector(dsn) as conn:
             with conn.cursor() as cursor:
@@ -91,6 +104,10 @@ def read_research79_day(settings, day, *, connect=None):
     try:
         day = _day(day)
         dsn, secret = _configuration(settings)
+        if dsn is None:
+            saved = read_google_day(settings, "research79", day)
+            verify_research6_draft_receipts(saved, secret, day)
+            return saved
         connector = connect or _connect
         with connector(dsn) as conn:
             with conn.cursor() as cursor:
