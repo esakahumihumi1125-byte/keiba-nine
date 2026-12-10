@@ -5,8 +5,8 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const js=fs.readFileSync('/tmp/keiba-owner-100yen-review.js','utf8');
 function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=null,
- jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null,dayLinksFixture=null){
- const elements=new Map(),requests=[],storage=new Map();
+ jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null,dayLinksFixture=null,initialStorage=[]){
+ const elements=new Map(),requests=[],storage=new Map(initialStorage);
  let pending=null;
  function node(tag){
   return {tag,children:[],value:'',textContent:'',disabled:false,
@@ -247,7 +247,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  }};
  for(const verified of [true,false]){
   const b=boot('?date=2026-11-08',null,null,null,candidate,null,null,
-   '2026-11-08T08:00:00Z',verified?r79verify:null);
+   '2026-11-08T04:45:00Z',verified?r79verify:null);
   await new Promise(r=>setImmediate(r));
   const saved=JSON.stringify([r79receipt]);
   b.storage.set(r79key,saved);
@@ -267,7 +267,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  }
  for(const [verification,expected] of [[r79verify,/1R・1点.*100円/],
   [{...r79verify,recordCount:2},/署名は未確認/],[null,/署名は未確認/]]){
-  const b=boot('?date=2026-11-08',null,null,null,null,null,null,null,verification);
+  const b=boot('?date=2026-11-08',null,null,null,null,null,null,'2026-11-08T04:45:00Z',verification);
   await new Promise(r=>setImmediate(r));
   b.storage.set(r79key,JSON.stringify([r79receipt]));
   await b.get('load').onclick();
@@ -285,7 +285,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   [{...dayLinks,linksFound:0,pendingRaces:1,races:[{track:'京都',race:8,status:'pending',officialResultUrl:null}]},/保留 1R/],
   [{...dayLinks,races:[{...dayLinks.races[0],race:9}]},/安全に実行できませんでした/]]){
   const b=boot('?date=2026-11-08',null,null,null,candidate,null,null,
-   '2026-11-08T08:00:00Z',r79verify,links);
+   '2026-11-08T04:45:00Z',r79verify,links);
   await new Promise(r=>setImmediate(r));
   const saved=JSON.stringify([r79receipt]);
   b.storage.set(r79key,saved);
@@ -309,7 +309,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   const refund={code:'refund_review_required',date:'2026-11-08',track:'京都',race,
    officialJraVerified:false,settlementReady:false,nonstarterNumberCandidates:[7,8]};
   const b=boot('?date=2026-11-08',null,null,null,refund,null,null,
-   '2026-11-08T08:00:00Z',r79verify,dayLinks);
+   '2026-11-08T04:45:00Z',r79verify,dayLinks);
   await new Promise(r=>setImmediate(r));
   b.storage.set(r79key,JSON.stringify([r79receipt]));
   await b.get('load').onclick();
@@ -321,6 +321,30 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   const resultRow=holder.children[3].children[0].children[1].children[0];
   assert.equal(resultRow.children[1].textContent.includes('1点／100円相当'),detail);
   assert.equal(resultRow.children[3].textContent,'—');
+ }
+ // Opening the review with verified, elapsed saved records triggers
+ // one bounded read-only comparison, without pressing a button.
+ const savedAuto=JSON.stringify([r79receipt]);
+ const automatic=boot('?date=2026-11-08',null,null,null,candidate,null,null,
+  '2026-11-08T08:00:00Z',r79verify,dayLinks,[[r79key,savedAuto]]);
+ await new Promise(r=>setImmediate(r));
+ const automaticSection=automatic.get('research79Index').children[0];
+ assert.match(automaticSection.children[4].children[0].textContent,/候補一致 1R/);
+ assert.equal(automatic.requests.filter(x=>x.url==='/api/jra/day-result-links').length,1);
+ assert.equal(automatic.storage.get(r79key),savedAuto);
+ await automatic.get('load').onclick();
+ await new Promise(r=>setImmediate(r));
+ assert.equal(automatic.requests.filter(x=>x.url==='/api/jra/day-result-links').length,1);
+ for(const [clock,verification] of [
+  ['2026-11-08T04:45:00Z',r79verify],
+  ['2026-11-16T08:00:00Z',r79verify],
+  ['2026-11-08T08:00:00Z',null]
+ ]){
+  const pendingAuto=boot('?date=2026-11-08',null,null,null,candidate,null,null,
+   clock,verification,dayLinks,[[r79key,savedAuto]]);
+  await new Promise(r=>setImmediate(r));
+  assert.equal(pendingAuto.requests.filter(x=>x.url==='/api/jra/day-result-links').length,0);
+  assert.equal(pendingAuto.storage.get(r79key),savedAuto);
  }
  const observed=boot('?date=2026-11-08',null,null,null,candidate);
  await new Promise(r=>setImmediate(r));
