@@ -9,7 +9,7 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from urllib.request import Request, build_opener
 
-from jra_official_result_probe import JST, _NoRedirect, _safe_identity, JraPublicProbeError
+from jra_official_result_probe import JST, _NoRedirect, _safe_identity, JraPublicProbeError, decode_jra_html
 from owner_official_settlement_replay import OFFICIAL_HOSTS, OFFICIAL_CNAME, OFFICIAL_TRACK_CODES
 
 HOME = "https://www.jra.go.jp/"
@@ -97,22 +97,18 @@ def _links(html, origin):
 def _fetch(url):
     if url != HOME and _url({"href": url}, HOME) is None:
         raise ResultLinkError("Unexpected official index target")
-    req = Request(url, headers={"Accept": "text/html",
+    # JRADB posts a published menu token to accessS.html to list results.
+    target, query = (url, None) if url == HOME else url.split("?", 1)
+    req = Request(target, data=query.encode("ascii") if query else None, headers={"Accept": "text/html",
                                "User-Agent": "ARC-RACE-Owner/1.0 (public result link review)"})
     try:
         with build_opener(_NoRedirect).open(req, timeout=7) as response:
-            if response.geturl() != url or "text/html" not in response.headers.get("Content-Type", "").lower():
+            if response.geturl() != target or "text/html" not in response.headers.get("Content-Type", "").lower():
                 raise ResultLinkError("Unexpected official index response")
             raw = response.read(MAX_BYTES + 1)
             if len(raw) > MAX_BYTES:
                 raise ResultLinkError("Official index too large")
-            encoding = response.headers.get_content_charset()
-            if not encoding:
-                meta = re.search(rb"""<meta\s+charset\s*=\s*["']?([a-zA-Z0-9_-]+)""", raw[:1024], re.I)
-                encoding = meta.group(1).decode("ascii") if meta else "utf-8"
-            if encoding.lower() not in ("utf-8", "shift_jis", "shift-jis", "cp932"):
-                raise ResultLinkError("Unsupported official index encoding")
-            return raw.decode(encoding)
+            return decode_jra_html(raw, response.headers.get_content_charset())
     except ResultLinkError:
         raise
     except Exception:

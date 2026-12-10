@@ -8,9 +8,9 @@ from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from jra_result_link_resolver import (
-    HOME, ResultLinkError, resolve_result_link, resolve_day_result_links,
+    HOME, ResultLinkError, _fetch, resolve_result_link, resolve_day_result_links,
 )
-from test_jra_official_result_probe import DAY, URL, source
+from test_jra_official_result_probe import DAY, URL, source, MockResponse
 from jra_official_result_probe import parse_public_result_candidate
 from private_service import create_app
 from test_private_service import call
@@ -25,6 +25,18 @@ TODAY = date(2026, 11, 9)
 
 
 class ResultLinkTests(unittest.TestCase):
+    def test_legacy_charset_and_published_menu_post(self):
+        page = '<meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS">京都'
+        for url, target, body in ((HOME, HOME, None),
+                                  (INDEX, INDEX.split("?")[0], b"CNAME=pw01sli00%2FAF")):
+            with self.subTest(url=url), patch("jra_result_link_resolver.build_opener") as build:
+                response = MockResponse("", url=target, content_type="text/html")
+                response.content = page.encode("shift_jis")
+                build.return_value.open.return_value = response
+                self.assertEqual(_fetch(url), page)
+                req = build.return_value.open.call_args.args[0]
+                self.assertEqual((req.full_url, req.data), (target, body))
+
     def test_navigates_exact_links_without_manual_url(self):
         pages = {HOME: HOME_HTML, INDEX: INDEX_HTML, MEETING: MEETING_HTML}
         seen = []
