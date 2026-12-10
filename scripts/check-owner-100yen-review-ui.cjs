@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const js=fs.readFileSync('/tmp/keiba-owner-100yen-review.js','utf8');
 function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=null,
- jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null){
+ jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null,dayLinksFixture=null){
  const elements=new Map(),requests=[],storage=new Map();
  let pending=null;
  function node(tag){
@@ -26,6 +26,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   requests.push({url,opts});
   const wait=pending;pending=null;
   if(wait)await wait;
+  if(url==='/api/jra/day-result-links')return {ok:!!dayLinksFixture,json:async()=>dayLinksFixture};
   if(url.startsWith('/api/jra/result-candidate?')||url.startsWith('/api/jra/result-auto-candidate?'))return {
     ok:!!jraResultFixture&&!jraResultFixture.code,
     status:jraResultFixture?.code?409:200,
@@ -274,6 +275,35 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   assert.match(b.get('research79Index').children[0].children[1].textContent,expected);
   assert.equal(b.requests.filter(x=>x.url==='/api/owner-research6-draft-verify').length,1);
   assert.equal(b.get('summary').children.length,0);
+ }
+ const dayLinks={version:'owner-jra-day-result-links-1',date:'2026-11-08',
+  raceCount:1,linksFound:1,pendingRaces:0,indexReadCount:3,
+  races:[{track:'京都',race:8,status:'link_found',officialResultUrl:officialURL}],
+  officialJraVerified:false,settlementReady:false,officialRoiPercent:null,
+  researchOnly:true,newJrdbRequests:0,changesExistingReceipts:false};
+ for(const [links,expected] of [[dayLinks,/候補一致 1R/],
+  [{...dayLinks,linksFound:0,pendingRaces:1,races:[{track:'京都',race:8,status:'pending',officialResultUrl:null}]},/保留 1R/],
+  [{...dayLinks,races:[{...dayLinks.races[0],race:9}]},/安全に実行できませんでした/]]){
+  const b=boot('?date=2026-11-08',null,null,null,candidate,null,null,
+   '2026-11-08T08:00:00Z',r79verify,links);
+  await new Promise(r=>setImmediate(r));
+  const saved=JSON.stringify([r79receipt]);
+  b.storage.set(r79key,saved);
+  await b.get('load').onclick();
+  await new Promise(r=>setImmediate(r));
+  const section=b.get('research79Index').children[0];
+  const button=section.children[3],holder=section.children[4];
+  assert.match(button.textContent,/保存済み全R/);
+  const before=b.requests.length;
+  await button.onclick();
+  assert.match(holder.children[0].textContent,expected);
+  assert.equal(b.requests[before].url,'/api/owner-research6-draft-verify');
+  assert.equal(b.requests[before+1].url,'/api/jra/day-result-links');
+  assert.deepEqual(JSON.parse(b.requests[before+1].opts.body),
+   {date:'2026-11-08',races:[{track:'京都',race:8}]});
+  assert.equal(b.requests.length,before+(links===dayLinks?3:2));
+  assert.equal(b.storage.get(r79key),saved);
+  assert.equal(button.disabled,false);
  }
  const observed=boot('?date=2026-11-08',null,null,null,candidate);
  await new Promise(r=>setImmediate(r));
