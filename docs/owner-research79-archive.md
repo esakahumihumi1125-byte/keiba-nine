@@ -26,3 +26,13 @@ generates eligible research drafts. This is not an unattended scheduler,
 official outcome settlement or a validated 100-point evaluation.
 Browser integration with archived signatures and unattended result review
 remain separate work. Do not treat this integration as proof of live storage.
+
+The authenticated owner GET
+`/api/owner-research79-archive-review?date=YYYYMMDD&offset=0`
+compares up to four archived races against public JRA pages on request.
+Choose one of the last seven completed JST dates. Follow each response's
+`nextOffset` until null. The caller supplies only the date and offset.
+A 503 indicates disabled or unavailable storage or an unavailable result
+index. A successful batch can still contain pending races. Its
+`pendingStakeYen` stays separate from compared stakes and the candidate
+return does not constitute a settled payout.

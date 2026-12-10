@@ -113,6 +113,7 @@ from owner_research6_draft_receipts import (
     issue_research6_draft_receipts, verify_research6_draft_receipts,
     DraftReceiptError,
 )
+from owner_research79_archive_reference import review_archived_reference_batch
 from owner_research79_archive import (
     research79_archive_enabled, save_research79_first, read_research79_day,
 )
@@ -1860,7 +1861,8 @@ def create_app(settings=None):
                 'providerRequests': 0, 'officialJraVerified': False,
                 'finalResultsConnected': False, 'actualPurchase': False,
             })
-        if method == 'GET' and path == '/api/owner-research79-archive-read':
+        if method == 'GET' and path in (
+                '/api/owner-research79-archive-read', '/api/owner-research79-archive-review'):
             # Separate read-only endpoint: these signatures are not the
             # legacy device signatures. Never imply official settlement.
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
@@ -1869,6 +1871,13 @@ def create_app(settings=None):
                 return response('404 Not Found', {'error': '本人専用サービスでのみ利用できます。'})
             query = parse_qs(environ.get('QUERY_STRING', ''), keep_blank_values=True)
             try:
+                review = path.endswith('-review')
+                offset = 0
+                if review and 'offset' in query:
+                    raw = query.pop('offset')
+                    if len(raw) != 1 or raw[0] not in {str(i) for i in range(0, 36, 4)}:
+                        raise ValueError()
+                    offset = int(raw[0])
                 if set(query) != {'date'} or len(query['date']) != 1:
                     raise ValueError()
                 day = query['date'][0]
@@ -1878,6 +1887,17 @@ def create_app(settings=None):
             except (ValueError, TypeError):
                 return response('400 Bad Request', {'error': '開催日を確認してください。'})
             enabled = research79_archive_enabled(settings)
+            if review:
+                if not enabled:
+                    return response('503 Service Unavailable', {'archiveEnabled': False,
+                                    'error': '79点予想のサーバー保存が無効です。'})
+                try:
+                    report = review_archived_reference_batch(settings, day, offset)
+                except (ArchiveUnavailable, JraPublicProbeError):
+                    return response('503 Service Unavailable', {'error': '保存記録またはJRA結果を確認できません。'})
+                except ValueError:
+                    return response('400 Bad Request', {'error': '対象日と開始位置を確認してください。'})
+                return response('200 OK', report)
             saved = []
             if enabled:
                 try:
