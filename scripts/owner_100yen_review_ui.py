@@ -773,6 +773,13 @@ async function showResearch79Index(day){
    const points=records.reduce((sum,row)=>sum+row.snapshot.points,0);
    notice.textContent='発走前の署名を確認：'+records.length+'R・'+points+
     '点（1点100円で'+yen(points*100)+'）。レースを選んで結果を照合できます。';
+   const button=el('button','保存済み全Rをまとめて参考照合');
+   button.type='button';
+   const result=el('div');
+   section.append(button,result);
+   const seq=request;
+   button.onclick=()=>reviewResearch79Day(day,records,seq,button,result);
+
   }catch(_){notice.textContent='保存時の署名は未確認です。仮想収支には算入していません。';}
  }catch(_){box.append(el('p','この端末の79点研究記録の一覧を読み取れませんでした。'));}
 }
@@ -801,7 +808,14 @@ async function matchJraCandidateToResearch79(report,day,track,race,seq){
  const chosen=localResearch79(day).filter(x=>x.snapshot.track===track&&x.snapshot.race===race);
  if(!chosen.length)return {kind:'no_receipt',text:'この端末に選択Rの79点固定予想はありません。結果候補だけ表示しています。'};
  if(chosen.length!==1)throw Error('Duplicate research79 receipt');
- const entry=chosen[0],p=entry.snapshot;
+ const entry=chosen[0];
+ const picks=research79Picks(entry);
+ await verifyResearch79Batch(compact,chosen);
+ if(seq!==jraCandidateRequest)return null;
+ return compareResearch79Candidate(report,entry.snapshot,picks);
+}
+function research79Picks(entry){
+ const p=entry.snapshot;
  if(typeof entry.signature!=='string'||!/^[a-f0-9]{64}$/.test(entry.signature)||
     p.version!=='owner-research6-draft-receipt-1'||
     p.sourceKind!=='prestart-unverified-research6-79-draft'||
@@ -817,8 +831,9 @@ async function matchJraCandidateToResearch79(report,day,track,race,seq){
   throw Error('Invalid or not yet off research79 receipt');
  const picks=new Set(p.tickets.map(t=>t.join('-')));
  if(picks.size!==p.points)throw Error('Duplicate research79 tickets');
- await verifyResearch79Batch(compact,chosen);
- if(seq!==jraCandidateRequest)return null;
+ return picks;
+}
+function compareResearch79Candidate(report,p,picks){
  const matched=report.trifectaCandidates.filter(x=>picks.has(x.ticket.join('-')));
  const stakeYen=p.points*100,candidateReturnedYen=matched.reduce((sum,row)=>sum+row.payoutYen,0);
  if(!Number.isSafeInteger(candidateReturnedYen)||candidateReturnedYen<0||
@@ -826,6 +841,95 @@ async function matchJraCandidateToResearch79(report,day,track,race,seq){
  return {kind:'matched',source:'この端末の固定79点研究予想',points:p.points,matched,
   candidateCount:report.trifectaCandidates.length,stakeYen,candidateReturnedYen,
   candidateDifferenceYen:candidateReturnedYen-stakeYen};
+}
+async function reviewResearch79Day(day,records,seq,button,holder){
+ const active=()=>seq===request&&$('day').value===day;
+ if(!active()||button.disabled)return;
+ button.disabled=true;
+ holder.replaceChildren(el('p','保存済み予想を確認し、JRA結果リンクをまとめて探索中…','muted'));
+ const headers={'X-Keiba-Request':'private','Accept':'application/json'};
+ try{
+  const eligible=[],future=[];
+  for(const entry of records){
+   const p=entry.snapshot;
+   if(Date.parse(p.scheduledOffAt)>Date.now()){
+    future.push([p.track+p.race+'R','発走予定・保留','—','—']);
+    continue;
+   }
+   eligible.push({entry,picks:research79Picks(entry)});
+  }
+  if(!eligible.length){
+   holder.replaceChildren(el('p','発走予定時刻を過ぎた固定予想はありません。'));
+   return;
+  }
+  // The index's entire receipt batch was already server-verified.
+  // Reverify immediately before the explicit review action.
+  await verifyResearch79Batch(day.replaceAll('-',''),records);
+  if(!active())return;
+  const races=eligible.map(({entry:{snapshot:p}})=>({track:p.track,race:p.race}));
+  const res=await fetch('/api/jra/day-result-links',{
+   method:'POST',cache:'no-store',credentials:'same-origin',
+   headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({date:day,races})
+  });
+  if(!res.ok)throw Error('Result links unavailable');
+  const report=await res.json();
+  if(!active())return;
+  if(!report||report.version!=='owner-jra-day-result-links-1'||report.date!==day||
+     report.raceCount!==races.length||!Array.isArray(report.races)||report.races.length!==races.length||
+     report.officialJraVerified!==false||report.settlementReady!==false||report.officialRoiPercent!==null||
+     report.researchOnly!==true||report.newJrdbRequests!==0||report.changesExistingReceipts!==false||
+     !Number.isInteger(report.indexReadCount)||report.indexReadCount<0||report.indexReadCount>8)
+   throw Error('Invalid result index');
+  const links=new Map();
+  for(const row of report.races){
+   const key=row?.track+'|'+row?.race;
+   if(links.has(key)||!races.some(p=>p.track===row?.track&&p.race===row?.race))
+    throw Error('Result link identity mismatch');
+   if(row.status==='pending'&&row.officialResultUrl===null){links.set(key,null);continue;}
+   if(row.status!=='link_found'||typeof row.officialResultUrl!=='string')
+    throw Error('Invalid result link');
+   const id=jraResultUrlIdentity(row.officialResultUrl);
+   if(!id||id.date!==day||id.track!==row.track||id.race!==row.race)
+    throw Error('Result link mismatch');
+   links.set(key,row.officialResultUrl);
+  }
+  const found=[...links.values()].filter(Boolean).length;
+  if(report.linksFound!==found||report.pendingRaces!==races.length-found)
+   throw Error('Result link count mismatch');
+  const rows=[];
+  let checked=0,hits=0,stake=0,returned=0;
+  // Sequential, bounded to the signed daily set, no retry or paid API.
+  for(const {entry,picks} of eligible){
+   if(!active())return;
+   const p=entry.snapshot,label=p.track+p.race+'R',url=links.get(p.track+'|'+p.race);
+   holder.replaceChildren(el('p','参考照合中 '+(rows.length+1)+'/'+eligible.length+'R','muted'));
+   if(!url){rows.push([label,'結果リンク未確認','—','—']);continue;}
+   try{
+    const query='date='+encodeURIComponent(day)+'&track='+encodeURIComponent(p.track)+
+      '&race='+p.race+'&url='+encodeURIComponent(url);
+    const response=await fetch('/api/jra/result-candidate?'+query,{cache:'no-store',credentials:'same-origin',headers});
+    if(!active())return;
+    if(!response.ok){
+     const deferred=response.status===409?await response.json():null;
+     rows.push([label,deferred?.code==='refund_review_required'?'返還確認待ち':'結果確認待ち','—','—']);
+     continue;
+    }
+    const candidate=validateJraCandidate(await response.json(),day,p.track,p.race);
+    if(!active())return;
+    const compared=compareResearch79Candidate(candidate,p,picks);
+    checked++;hits+=Number(compared.matched.length>0);
+    stake+=compared.stakeYen;returned+=compared.candidateReturnedYen;
+    rows.push([label,compared.matched.length?'候補一致':'候補不一致',yen(compared.stakeYen),yen(compared.candidateReturnedYen)]);
+   }catch(_){rows.push([label,'結果確認待ち','—','—']);}
+  }
+  if(!active())return;
+  holder.replaceChildren(el('p','未確定の参考照合：'+checked+'/'+records.length+'R、候補一致 '+hits+'R、保留 '+(records.length-checked)+'R。','pending'),
+    el('p',checked?'確認できた候補のみ：仮想投資 '+yen(stake)+'／候補払戻 '+yen(returned)+'（返還0円と仮定）。':'比較できた結果候補はありません。','muted'),
+    el('p','公式確定・返還未認証。公式回収率・実購入・保存記録には反映しません。','muted'),
+    table(['レース','状態','参考投資','候補払戻'],[...rows,...future]));
+ }catch(_){
+  if(active())holder.replaceChildren(el('p','全Rの参考照合を安全に実行できませんでした。予想・収支は無変更です。','muted'));
+ }finally{if(active())button.disabled=false;}
 }
 async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
  const {receipts,source}=await signedForPreliminary(day);
