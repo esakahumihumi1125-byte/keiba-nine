@@ -297,6 +297,8 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   const before=b.requests.length;
   await button.onclick();
   assert.match(holder.children[0].textContent,expected);
+  if(links===dayLinks)assert.match(holder.children[4].textContent,/仮想投資 100円／照合保留分 0円/);
+  else if(links.pendingRaces===1)assert.match(holder.children[4].textContent,/仮想投資 100円／照合保留分 100円/);
   assert.equal(b.requests[before].url,'/api/owner-research6-draft-verify');
   assert.equal(b.requests[before+1].url,'/api/jra/day-result-links');
   assert.deepEqual(JSON.parse(b.requests[before+1].opts.body),
@@ -338,6 +340,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  const restoredSection=automatic.get('research79Index').children[0];
  assert.match(restoredSection.children[4].children[0].textContent,/候補一致 1R/);
  assert.match(restoredSection.children[1].textContent,/再表示しました/);
+ assert.match(restoredSection.children[4].children[4].textContent,/仮想投資 100円／照合保留分 0円/);
  assert.equal(automatic.storage.get(r79key),savedAuto);
  for(const [clock,verification] of [
   ['2026-11-08T04:45:00Z',r79verify],
