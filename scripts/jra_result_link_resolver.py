@@ -178,3 +178,66 @@ def resolve_result_link(day, track, race, *, today=None, fetch_html=None):
             break
         current = next(iter(options))
     raise ResultLinkError("Published result link not found")
+
+
+def resolve_day_result_links(day, races, *, today=None, fetch_html=None):
+    """Resolve selected races with a shared, request-local index cache.
+
+    Maximum eight unique public index reads for the entire selected day.
+    This does not read payout pages for every race, sign results, store
+    forecasts or certify a settlement. Unresolved races remain explicit.
+    """
+    try:
+        requested = date.fromisoformat(day)
+        now = today if today is not None else datetime.now(JST).date()
+        if (requested.isoformat() != day or type(now) is not date
+                or not now - timedelta(days=7) <= requested <= now
+                or not isinstance(races, list) or not 1 <= len(races) <= 36):
+            raise ValueError()
+        keys = []
+        for row in races:
+            if (not isinstance(row, dict) or set(row) != {"track", "race"}
+                    or not isinstance(row["track"], str)
+                    or row["track"] not in OFFICIAL_TRACK_CODES
+                    or type(row["race"]) is not int or not 1 <= row["race"] <= 12):
+                raise ValueError()
+            keys.append((row["track"], row["race"]))
+        if len(set(keys)) != len(keys) or len({track for track, _ in keys}) > 3:
+            raise ValueError()
+    except (TypeError, ValueError):
+        raise ResultLinkError("Invalid day result targets") from None
+
+    get = fetch_html or _fetch
+    cache = {}
+
+    def shared_get(url):
+        if url not in cache:
+            if len(cache) >= 8:
+                raise ResultLinkError("Day index read budget exhausted")
+            # Mark attempted pages even if they fail: no automatic retry.
+            cache[url] = None
+            cache[url] = get(url)
+        if cache[url] is None:
+            raise ResultLinkError("Day index unavailable")
+        return cache[url]
+
+    rows = []
+    for track, race in keys:
+        try:
+            url = resolve_result_link(day, track, race, today=now,
+                                      fetch_html=shared_get)
+        except ResultLinkError:
+            url = None
+        rows.append({"track": track, "race": race,
+                     "status": "link_found" if url else "pending",
+                     "officialResultUrl": url})
+    found = sum(row["status"] == "link_found" for row in rows)
+    return {
+        "version": "owner-jra-day-result-links-1", "date": day,
+        "raceCount": len(rows), "linksFound": found,
+        "pendingRaces": len(rows) - found, "indexReadCount": len(cache),
+        "races": rows, "officialJraVerified": False,
+        "settlementReady": False, "officialRoiPercent": None,
+        "newJrdbRequests": 0, "changesExistingReceipts": False,
+        "researchOnly": True,
+    }

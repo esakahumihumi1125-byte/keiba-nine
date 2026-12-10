@@ -7,7 +7,9 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from jra_result_link_resolver import HOME, ResultLinkError, resolve_result_link
+from jra_result_link_resolver import (
+    HOME, ResultLinkError, resolve_result_link, resolve_day_result_links,
+)
 from test_jra_official_result_probe import DAY, URL, source
 from jra_official_result_probe import parse_public_result_candidate
 from private_service import create_app
@@ -40,11 +42,72 @@ class ResultLinkTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ResultLinkError):
                 resolve_result_link(DAY, "京都", 8, today=TODAY, fetch_html=pages.__getitem__)
 
+    def test_day_links_share_index_and_keep_missing_races_pending(self):
+        next_url = URL.replace("050208", "050209").replace("%2FA0", "%2F22")
+        pages = {HOME: HOME_HTML, INDEX: INDEX_HTML,
+                 MEETING: MEETING_HTML + f'<a href="{next_url}">9R</a>'}
+        seen = []
+
+        def get(url):
+            seen.append(url)
+            return pages[url]
+
+        rows = [{"track": "京都", "race": n} for n in (8, 9, 12)]
+        out = resolve_day_result_links(DAY, rows, today=TODAY, fetch_html=get)
+        self.assertEqual(seen, [HOME, INDEX, MEETING])
+        self.assertEqual(out["indexReadCount"], 3)
+        self.assertEqual(out["linksFound"], 2)
+        self.assertEqual(out["pendingRaces"], 1)
+        self.assertEqual([r["officialResultUrl"] for r in out["races"]],
+                         [URL, next_url, None])
+        self.assertFalse(out["officialJraVerified"])
+        self.assertFalse(out["settlementReady"])
+
+    def test_day_rejects_duplicate_targets_before_read(self):
+        with patch("jra_result_link_resolver._fetch") as get:
+            with self.assertRaises(ResultLinkError):
+                resolve_day_result_links(DAY, [{"track": "京都", "race": 8}] * 2,
+                                         today=TODAY)
+            get.assert_not_called()
+
+    def test_day_does_not_retry_failed_index(self):
+        seen = []
+
+        def get(url):
+            seen.append(url)
+            raise ResultLinkError("Unavailable")
+
+        out = resolve_day_result_links(
+            DAY, [{"track": "京都", "race": n} for n in range(1, 13)],
+            today=TODAY, fetch_html=get)
+        self.assertEqual(seen, [HOME])
+        self.assertEqual(out["linksFound"], 0)
+        self.assertEqual(out["pendingRaces"], 12)
+
     def test_future_date_does_not_read(self):
         with patch("jra_result_link_resolver._fetch") as get:
             with self.assertRaises(ResultLinkError):
                 resolve_result_link("2026-11-10", "京都", 8, today=TODAY)
             get.assert_not_called()
+
+    def test_private_day_link_route_does_not_read_payout_pages(self):
+        app = create_app(settings_for())
+        args = {"date": DAY, "races": [{"track": "京都", "race": 8}]}
+        route = "/api/jra/day-result-links"
+        report = resolve_day_result_links(
+            DAY, args["races"], today=TODAY,
+            fetch_html={HOME: HOME_HTML, INDEX: INDEX_HTML,
+                        MEETING: MEETING_HTML}.__getitem__)
+        with patch("private_service.resolve_day_result_links", return_value=report) as resolve, \
+             patch("private_service.probe_official_result_page") as probe:
+            self.assertEqual(call(app, route, method="POST", data=args, auth="")["status"],
+                             "401 Unauthorized")
+            resolve.assert_not_called()
+            r = call(app, route, method="POST", data=args)
+            self.assertEqual(r["status"], "200 OK")
+            self.assertIn(b"link_found", r["body"])
+            resolve.assert_called_once_with(DAY, args["races"])
+            probe.assert_not_called()
 
     def test_private_automatic_route_uses_only_discovered_url(self):
         app = create_app(settings_for())
