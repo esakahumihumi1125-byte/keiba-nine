@@ -739,7 +739,9 @@ function localResearch79(day){
  if(!Array.isArray(all)||all.length>360)throw Error('Research79 storage shape');
  return all.filter(x=>x?.snapshot?.date===day.replaceAll('-',''));
 }
+const autoReviewedDays=new Set();
 async function showResearch79Index(day){
+ const seq=request;
  const box=$('research79Index');
  try{
   const records=localResearch79(day);
@@ -770,6 +772,7 @@ async function showResearch79Index(day){
   box.append(section);
   try{
    await verifyResearch79Batch(day.replaceAll('-',''),records);
+   if(seq!==request||$('day').value!==day)return;
    const points=records.reduce((sum,row)=>sum+row.snapshot.points,0);
    notice.textContent='発走前の署名を確認：'+records.length+'R・'+points+
     '点（1点100円で'+yen(points*100)+'）。レースを選んで結果を照合できます。';
@@ -777,8 +780,19 @@ async function showResearch79Index(day){
    button.type='button';
    const result=el('div');
    section.append(button,result);
-   const seq=request;
    button.onclick=()=>reviewResearch79Day(day,records,seq,button,result);
+   // Once per selected day per open page, after the entire day has elapsed.
+   // No polling, no paid reads, no storage mutation. Same-day reviews
+   // automatically run only after all saved scheduled starts + 30 minutes.
+   const latest=Math.max(...records.map(row=>Date.parse(row.snapshot.scheduledOffAt)));
+   const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
+   const age=(Date.parse(today+'T12:00:00Z')-Date.parse(day+'T12:00:00Z'))/86400000;
+   if(document.visibilityState!=='hidden'&&Number.isFinite(latest)&&
+      age>=0&&age<=7&&Date.now()>=latest+1800000&&!autoReviewedDays.has(day)){
+    autoReviewedDays.add(day);
+    notice.textContent+=' 保存済み全Rの参考照合を自動開始します。';
+    await reviewResearch79Day(day,records,seq,button,result);
+   }
 
   }catch(_){notice.textContent='保存時の署名は未確認です。仮想収支には算入していません。';}
  }catch(_){box.append(el('p','この端末の79点研究記録の一覧を読み取れませんでした。'));}
@@ -1175,7 +1189,8 @@ $('load').onclick=async()=>{
  }catch(_){if(seq===request)$('status').textContent='安全な集計ができませんでした。予想・購入記録には影響しません。';}
  finally{if(seq===request)button.disabled=false;}
 };
-// Review only already frozen research records. No paid JRDB calls or
-// forecast generation, and no storage writes are triggered by opening.
+// Review only already frozen research records. Opening may initiate one
+// bounded public result comparison for an elapsed signed day, never a paid
+// JRDB call, forecast generation, purchase or storage write.
 if(document.visibilityState!=='hidden')$('load').onclick();
 })();"""
