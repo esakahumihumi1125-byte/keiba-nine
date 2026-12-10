@@ -335,6 +335,10 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  await automatic.get('load').onclick();
  await new Promise(r=>setImmediate(r));
  assert.equal(automatic.requests.filter(x=>x.url==='/api/jra/day-result-links').length,1);
+ const restoredSection=automatic.get('research79Index').children[0];
+ assert.match(restoredSection.children[4].children[0].textContent,/候補一致 1R/);
+ assert.match(restoredSection.children[1].textContent,/再表示しました/);
+ assert.equal(automatic.storage.get(r79key),savedAuto);
  for(const [clock,verification] of [
   ['2026-11-08T04:45:00Z',r79verify],
   ['2026-11-16T08:00:00Z',r79verify],

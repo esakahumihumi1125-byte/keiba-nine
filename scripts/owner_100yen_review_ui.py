@@ -740,6 +740,10 @@ function localResearch79(day){
  return all.filter(x=>x?.snapshot?.date===day.replaceAll('-',''));
 }
 const autoReviewedDays=new Set();
+const researchDaySummaries=new Map();
+function researchDayKey(day,records){
+ return day+'|'+records.map(row=>row.signature).sort().join('|');
+}
 async function showResearch79Index(day){
  const seq=request;
  const box=$('research79Index');
@@ -781,6 +785,12 @@ async function showResearch79Index(day){
    const result=el('div');
    section.append(button,result);
    button.onclick=()=>reviewResearch79Day(day,records,seq,button,result);
+   const key=researchDayKey(day,records);
+   const previous=researchDaySummaries.get(key);
+   if(previous){
+    renderResearchDaySummary(result,previous);
+    notice.textContent+=' この画面内で確認済みの参考照合を再表示しました。';
+   }
    // Once per selected day per open page, after the entire day has elapsed.
    // No polling, no paid reads, no storage mutation. Same-day reviews
    // automatically run only after all saved scheduled starts + 30 minutes.
@@ -788,7 +798,7 @@ async function showResearch79Index(day){
    const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
    const age=(Date.parse(today+'T12:00:00Z')-Date.parse(day+'T12:00:00Z'))/86400000;
    if(document.visibilityState!=='hidden'&&Number.isFinite(latest)&&
-      age>=0&&age<=7&&Date.now()>=latest+1800000&&!autoReviewedDays.has(day)){
+      age>=0&&age<=7&&Date.now()>=latest+1800000&&!previous&&!autoReviewedDays.has(day)){
     autoReviewedDays.add(day);
     notice.textContent+=' 保存済み全Rの参考照合を自動開始します。';
     await reviewResearch79Day(day,records,seq,button,result);
@@ -855,6 +865,13 @@ function compareResearch79Candidate(report,p,picks){
  return {kind:'matched',source:'この端末の固定79点研究予想',points:p.points,matched,
   candidateCount:report.trifectaCandidates.length,stakeYen,candidateReturnedYen,
   candidateDifferenceYen:candidateReturnedYen-stakeYen};
+}
+function renderResearchDaySummary(holder,summary){
+ const {checked,total,hits,stake,returned,rows}=summary;
+ holder.replaceChildren(el('p','未確定の参考照合：'+checked+'/'+total+'R、候補一致 '+hits+'R、保留 '+(total-checked)+'R。','pending'),
+    el('p',checked?'確認できた候補のみ：仮想投資 '+yen(stake)+'／候補払戻 '+yen(returned)+'（返還0円と仮定）。':'比較できた結果候補はありません。','muted'),
+    el('p','公式確定・返還未認証。公式回収率・実購入・保存記録には反映しません。','muted'),
+    table(['レース','状態','参考投資','候補払戻'],rows));
 }
 async function reviewResearch79Day(day,records,seq,button,holder){
  const active=()=>seq===request&&$('day').value===day;
@@ -949,10 +966,13 @@ async function reviewResearch79Day(day,records,seq,button,holder){
    }catch(_){rows.push([label,'結果確認待ち','—','—']);}
   }
   if(!active())return;
-  holder.replaceChildren(el('p','未確定の参考照合：'+checked+'/'+records.length+'R、候補一致 '+hits+'R、保留 '+(records.length-checked)+'R。','pending'),
-    el('p',checked?'確認できた候補のみ：仮想投資 '+yen(stake)+'／候補払戻 '+yen(returned)+'（返還0円と仮定）。':'比較できた結果候補はありません。','muted'),
-    el('p','公式確定・返還未認証。公式回収率・実購入・保存記録には反映しません。','muted'),
-    table(['レース','状態','参考投資','候補払戻'],[...rows,...future]));
+  const summary={checked,total:records.length,hits,stake,returned,rows:[...rows,...future]};
+  // Reuse only in-memory observations for exactly the same verified signatures.
+  // Bound retention and never persist or certify results.
+  if(researchDaySummaries.size>=8&&!researchDaySummaries.has(researchDayKey(day,records)))
+   researchDaySummaries.delete(researchDaySummaries.keys().next().value);
+  researchDaySummaries.set(researchDayKey(day,records),summary);
+  renderResearchDaySummary(holder,summary);
  }catch(_){
   if(active())holder.replaceChildren(el('p','全Rの参考照合を安全に実行できませんでした。予想・収支は無変更です。','muted'));
  }finally{if(active())button.disabled=false;}
