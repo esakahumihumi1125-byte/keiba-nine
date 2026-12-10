@@ -107,7 +107,8 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
         track, race = p["track"], p["race"]
         row = {"track": track, "race": race, "status": "result_pending",
                "fixedStakeYen": p["amountYen"], "candidateReturnedYen": None,
-               "matchingCandidateCount": None, "refundAffectedPoints": None}
+               "matchingCandidateCount": None, "refundAffectedPoints": None,
+               "displayedRefundYen": None}
         rows.append(row)
         url = links.get((track, race))
         if not url:
@@ -125,6 +126,8 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
                     and len(set(numbers)) == len(numbers)):
                 row["refundAffectedPoints"] = sum(
                     bool(set(ticket).intersection(numbers)) for ticket in picks)
+                if exc.refund_numbers == numbers:
+                    row["displayedRefundYen"] = row["refundAffectedPoints"] * 100
             continue
         except JraPublicProbeError:
             continue
@@ -141,6 +144,8 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
         "batchFixedStakeYen": fixed_stake, "comparedStakeYen": compared_stake,
         "pendingStakeYen": fixed_stake - compared_stake,
         "candidateReturnedYen": sum(r["candidateReturnedYen"] for r in checked) if checked else None,
+        "displayedRefundYen": sum(
+            r["displayedRefundYen"] for r in rows if r["displayedRefundYen"] is not None),
         "indexReadCount": index_reads, "resultReadAttempts": result_reads,
         "races": rows, "researchOnly": True, "officialJraVerified": False,
         "settlementReady": False, "officialRoiPercent": None,
