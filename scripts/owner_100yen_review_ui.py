@@ -22,6 +22,9 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <button id="load" type="button">この日の100円仮想収支を確認</button>
 <p class="muted">直近の土日ボタンは日付選択と保存済み記録の再表示だけ。変則開催は日付を選んでください。新しいJRDBの有料照会や予想・購入はしません。</p>
 <p id="status" class="muted" role="status">開催日を選んで確認してください。</p><p class="muted">端末内だけの固定記録は、別端末・ブラウザでは見られない場合があります。<a href="/owner-backup">発走前記録のバックアップ・復元</a></p></section>
+<section><h2>サーバーに発走前保存した79点予想</h2>
+<button type="button" id="archive79Review">この日のJRA結果と参考照合</button>
+<p class="muted" id="archive79Status" role="status"></p></section>
 <div id="research79Index"></div>
 <section><h2>全体の集計</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
@@ -1175,10 +1178,60 @@ if(fromForecast&&selected[2]){
  }else fromForecast=null;
 }
 const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
+let archiveReviewRequest=0;
+function resetArchiveReview(){
+ archiveReviewRequest++;
+ $('archive79Review').disabled=false;
+ $('archive79Status').textContent='';
+}
+$('archive79Review').onclick=async()=>{
+ const day=$('day').value, compact=day.replaceAll('-',''), output=$('archive79Status');
+ const seq=++archiveReviewRequest;
+ if(!validDay(day)||day>=today||Date.parse(today)-Date.parse(day)>7*86400000){
+  output.textContent='昨日までの直近7日間から開催日を選んでください。';return;
+ }
+ const button=$('archive79Review');
+ button.disabled=true;
+ let offset=0, total=null, compared=0, pending=0, returned=0, pendingStake=0;
+ output.textContent='サーバーの発走前記録を確認中…';
+ try{
+  while(true){
+   const response=await fetch('/api/owner-research79-archive-review?date='+compact+'&offset='+offset,
+    {credentials:'same-origin',cache:'no-store',headers:{'X-Keiba-Request':'private','Accept':'application/json'}});
+   const batch=await response.json();
+   if(seq!==archiveReviewRequest||day!==$('day').value)return;
+   if(!response.ok){
+    if(batch.archiveEnabled===false){output.textContent='79点予想のサーバー保存は無効です。';return;}
+    throw Error();
+   }
+   const count=batch.archiveRaceCount, size=batch.batchRaceCount;
+   if(batch.version!=='owner-research79-archive-reference-batch-1'||batch.date!==compact||
+      batch.offset!==offset||!Number.isInteger(count)||count<offset||count>36||
+      (total!==null&&total!==count)||size!==Math.min(4,count-offset)||
+      !Number.isInteger(batch.comparedRaces)||batch.comparedRaces<0||batch.comparedRaces>size||
+      batch.pendingRaces!==size-batch.comparedRaces||
+      !Number.isSafeInteger(batch.pendingStakeYen)||batch.pendingStakeYen<0||
+      (batch.comparedRaces===0?batch.candidateReturnedYen!==null:
+        !Number.isSafeInteger(batch.candidateReturnedYen)||batch.candidateReturnedYen<0)||
+      batch.nextOffset!==(offset+size<count?offset+size:null)||batch.settlementReady!==false||
+      batch.officialJraVerified!==false||batch.officialRoiPercent!==null)throw Error();
+   total=count; compared+=batch.comparedRaces; pending+=batch.pendingRaces;
+   returned+=batch.candidateReturnedYen||0; pendingStake+=batch.pendingStakeYen;
+   offset+=size;
+   output.textContent=count===0?'この日のサーバー保存記録は0Rです。':
+    '保存'+count+'R中 '+offset+'R確認｜参考照合 '+compared+'R・参考払戻 '+
+    (compared?yen(returned):'未集計')+'｜返還・結果待ち '+pending+'R（仮想投資 '+yen(pendingStake)+'）';
+   if(batch.nextOffset===null)break;
+  }
+ }catch(_){
+  if(seq===archiveReviewRequest)output.textContent=offset?output.textContent+'。残りの照合は未完了です。':
+   '保存記録またはJRA結果を取得できませんでした。';
+ }finally{if(seq===archiveReviewRequest)button.disabled=false;}
+};
 const dayOfWeek=new Date(today+'T12:00:00Z').getUTCDay();
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
 $('day').onchange=()=>{
- request++;$('load').disabled=false;clear();
+ request++;resetArchiveReview();$('load').disabled=false;clear();
  $('status').textContent='開催日を選んで確認してください。';
  clearPreliminary();clearJraCandidate();
 };
