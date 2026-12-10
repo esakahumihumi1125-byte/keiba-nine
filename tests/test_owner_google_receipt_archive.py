@@ -62,8 +62,9 @@ class GoogleReceiptArchiveTests(unittest.TestCase):
         self.assertEqual(save_google_first(
             SETTINGS, "prestart", DAY, [RECEIPT], opener=opener_for([RECEIPT])),
             [RECEIPT])
+        compact = DAY.replace("-", "")
         self.assertEqual(read_google_day(
-            SETTINGS, "research79", DAY, opener=opener_for([RECEIPT])),
+            SETTINGS, "research79", compact, opener=opener_for([RECEIPT])),
             [RECEIPT])
         with self.assertRaises(GoogleArchiveUnavailable):
             save_google_first(SETTINGS, "prestart", DAY, [])
