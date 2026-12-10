@@ -33,6 +33,10 @@ class JraPublicProbeError(ValueError):
     """Safe diagnostic: no source body, URL or race identifiers included."""
 
 
+class JraRefundReviewRequired(JraPublicProbeError):
+    """Refund-sensitive page: defer without exposing any source content."""
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
         raise JraPublicProbeError("Unexpected official page redirect")
@@ -199,7 +203,7 @@ def parse_public_result_candidate(html, url, date, track, race):
     refund_markers = ("返還", "不成立", "発売中止", "出走取消", "競走除外", "発走除外")
     if (any(marker in before_payouts or marker in section for marker in refund_markers)
             or re.search(r"^[^\S\n]*(?:取消|除外)[^\S\n]*$", before_payouts, re.MULTILINE)):
-        raise JraPublicProbeError("Refund/special settlement needs manual source review")
+        raise JraRefundReviewRequired("Refund/special settlement needs manual source review")
     trifecta = _payouts(section, "3連単")
     trio = _payouts(section, "3連複")
     try:

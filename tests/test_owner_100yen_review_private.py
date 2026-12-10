@@ -152,6 +152,23 @@ class Owner100YenPageTests(unittest.TestCase):
             self.assertNotIn(b"probe unavailable",r["body"])
             self.assertEqual(read.call_count,1)
 
+    def test_refund_sensitive_result_has_specific_safe_pending_status(self):
+        from jra_official_result_probe import JraRefundReviewRequired
+        from test_jra_official_result_probe import DAY, URL
+        app = create_app(settings_for())
+        query = urlencode({"date": DAY, "track": "京都", "race": 8, "url": URL})
+        with patch("private_service.probe_official_result_page",
+                   side_effect=JraRefundReviewRequired("private source detail")) as read:
+            r = call(app, "/api/jra/result-candidate", QUERY_STRING=query)
+            self.assertEqual(r["status"], "409 Conflict")
+            obj = json.loads(r["body"])
+            self.assertEqual(obj["code"], "refund_review_required")
+            self.assertFalse(obj["officialJraVerified"])
+            self.assertFalse(obj["settlementReady"])
+            self.assertNotIn(b"private source detail", r["body"])
+            self.assertNotIn("trifectaCandidates", obj)
+            read.assert_called_once_with(URL, DAY, "京都", 8)
+
     def test_unconfigured_returns_empty_not_fake_losses(self):
         private = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY":"1",
                               "KEIBA_RENDER_PREVIEW_ONLY":"0"})

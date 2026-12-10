@@ -27,7 +27,9 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   const wait=pending;pending=null;
   if(wait)await wait;
   if(url.startsWith('/api/jra/result-candidate?'))return {
-    ok:!!jraResultFixture,json:async()=>jraResultFixture||{error:'not found'}
+    ok:!!jraResultFixture&&!jraResultFixture.code,
+    status:jraResultFixture?.code?409:200,
+    json:async()=>jraResultFixture||{error:'not found'}
    };
   if(url.startsWith('/api/owner-100yen-archived'))return {
     ok:true,json:async()=>({archiveEnabled:false,available:false})
@@ -144,6 +146,19 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  };
  // The server can read a published same-day result. Do not block it
  // until midnight, and never issue a request for a future race date.
+ const deferred=boot('?date=2026-11-08',null,null,null,{
+  code:'refund_review_required',officialJraVerified:false,settlementReady:false
+ });
+ await new Promise(r=>setImmediate(r));
+ deferred.get('jraResultTrack').value='京都';
+ deferred.get('jraResultRace').value='8';
+ deferred.get('jraResultUrl').value=officialURL;
+ await deferred.get('jraResultCheck').onclick();
+ assert.match(deferred.get('jraResultStatus').textContent,/取消・除外・返還等の表示があるため結果照合は保留/);
+ assert.equal(deferred.get('jraResultCandidates').children.length,0);
+ assert.equal(deferred.requests.length,3);
+ assert.equal(deferred.get('jraResultCheck').disabled,false);
+ assert.equal(deferred.storage.size,0);
  const sameDay=boot('?date=2026-11-08',null,null,null,candidate,null,null,
   '2026-11-08T08:00:00Z');
  await new Promise(r=>setImmediate(r));
