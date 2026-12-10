@@ -192,7 +192,13 @@ def parse_public_result_candidate(html, url, date, track, race):
     if heading is None:
         raise JraPublicProbeError("Official result table not identified")
     section = visible[heading.end():]
-    if "返還" in section or "不成立" in section or "発売中止" in section:
+    # Refund notices can also appear in the finishing table, before payouts.
+    # A bare cancellation/exclusion cell is sufficient to defer the race;
+    # a normal race with a horse that started but did not finish is distinct.
+    before_payouts = visible[header.end():heading.start()]
+    refund_markers = ("返還", "不成立", "発売中止", "出走取消", "競走除外", "発走除外")
+    if (any(marker in before_payouts or marker in section for marker in refund_markers)
+            or re.search(r"^[^\S\n]*(?:取消|除外)[^\S\n]*$", before_payouts, re.MULTILINE)):
         raise JraPublicProbeError("Refund/special settlement needs manual source review")
     trifecta = _payouts(section, "3連単")
     trio = _payouts(section, "3連複")
