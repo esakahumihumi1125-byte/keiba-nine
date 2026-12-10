@@ -885,7 +885,17 @@ async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
    cache:'no-store',credentials:'same-origin',
    headers:{'X-Keiba-Request':'private','Accept':'application/json'}
   });
-  if(!res.ok)throw Error('Official page unavailable');
+  if(!res.ok){
+   if(res.status===409){
+    const deferred=await res.json();
+    if(seq!==jraCandidateRequest)return;
+    if(deferred?.code==='refund_review_required'&&deferred.officialJraVerified===false&&deferred.settlementReady===false){
+     $('jraResultStatus').textContent='取消・除外・返還等の表示があるため結果照合は保留。JRA公式ページで返還対象を確認してください。予想・収支は無変更です。';
+     return;
+    }
+   }
+   throw Error('Official page unavailable');
+  }
   const report=validateJraCandidate(await res.json(),day,track,race);
   if(seq!==jraCandidateRequest)return;
   const holder=$('jraResultCandidates');
