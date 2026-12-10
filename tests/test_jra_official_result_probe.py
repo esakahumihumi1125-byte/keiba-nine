@@ -122,6 +122,26 @@ class PublicResultProbeTests(unittest.TestCase):
             with self.subTest(n=n), self.assertRaises(JraPublicProbeError):
                 parse_public_result_candidate(html, URL, DAY, "京都", 8)
 
+    def test_refund_notices_before_payouts_are_deferred(self):
+        valid = source()
+        for label in ("取消", "除外", "出走取消", "競走除外", "発走除外"):
+            html = valid.replace("</table>\n<h2>払戻金</h2>",
+                                 f"<tr><td>{label}</td><td>6</td></tr></table>\n<h2>払戻金</h2>")
+            self.assertNotEqual(html, valid)
+            with self.subTest(label=label), self.assertRaises(JraPublicProbeError):
+                parse_public_result_candidate(html, URL, DAY, "京都", 8)
+        for label in ("返還があります", "発売中止", "不成立"):
+            html = valid.replace("<h2>払戻金</h2>",
+                                 f"<p>{label}</p><h2>払戻金</h2>")
+            with self.subTest(label=label), self.assertRaises(JraPublicProbeError):
+                parse_public_result_candidate(html, URL, DAY, "京都", 8)
+        # A started horse that failed to finish is not an automatic refund.
+        html = valid.replace("</table>\n<h2>払戻金</h2>",
+                             "<tr><td>中止</td><td>6</td></tr></table>\n<h2>払戻金</h2>")
+        report = parse_public_result_candidate(html, URL, DAY, "京都", 8)
+        self.assertFalse(report["refundsVerified"])
+        self.assertFalse(report["settlementReady"])
+
     @staticmethod
     def _podium_with_payouts(placings, trifectas, trios):
         """Synthetic page, NOT a real JRA settlement or authentic source."""
