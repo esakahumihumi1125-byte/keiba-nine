@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from owner_support_factor_holdout import evaluate_support_holdout, GROUPS
-from owner_support_six_cohort_study import SupportCohortError
+from owner_support_six_cohort_study import JST, _time_checked
 
 FILENAME = "support-factor-captures-v1.json"
 MAX_BYTES = 32 * 1024 * 1024
@@ -64,6 +64,10 @@ def optional_support_validation(folder, *, as_of_day):
             day = datetime.strptime(row["raceDate"], "%Y-%m-%d").date()
             if day.isoformat() != row["raceDate"] or day >= as_of:
                 raise ValueError()
+        cutoff = datetime.combine(as_of, datetime.min.time(), tzinfo=JST)
+        if any(_time_checked(row["resultAvailableAt"]) >= cutoff
+               for row in dataset["history"]):
+            raise ValueError()
         # The existing holdout evaluator also validates the claimed time
         # ordering, whole rosters, conditions and outcome availability.
         report = evaluate_support_holdout(dataset["history"], dataset["captures"],
