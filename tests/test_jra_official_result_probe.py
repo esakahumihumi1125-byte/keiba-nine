@@ -113,6 +113,22 @@ class PublicResultProbeTests(unittest.TestCase):
                 parse_public_result_candidate(page, URL, DAY, "京都", 8)
             self.assertEqual(error.exception.nonstarters, expected)
 
+    def test_displayed_refunds_require_a_matching_finishing_table(self):
+        from jra_official_result_probe import JraRefundReviewRequired
+        html = source().replace("</table>", "<tr><td>除外</td><td>9</td></tr></table>", 1)
+        notice = "<div>返還</div><div>返還馬番　9番　返還同枠　5枠</div>"
+        html = html.replace("<h2>勝馬の紹介", notice + "<h2>勝馬の紹介")
+        for page, expected in (
+            (html, (9,)),
+            (html.replace("9番", "10番"), ()),
+            (html.replace("9番", "9番 9番"), ()),
+            (html.replace("5枠", "5枠　不成立"), ()),
+            (html.replace(notice, notice * 2), ()),
+        ):
+            with self.subTest(expected=expected), self.assertRaises(JraRefundReviewRequired) as error:
+                parse_public_result_candidate(page, URL, DAY, "京都", 8)
+            self.assertEqual(error.exception.refund_numbers, expected)
+
     def test_discrepancy_changed_page_and_refunds_fail_closed(self):
         cases = [
             source().replace("8レース", "9レース"),

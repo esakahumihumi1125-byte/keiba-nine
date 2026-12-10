@@ -36,9 +36,10 @@ class JraPublicProbeError(ValueError):
 class JraRefundReviewRequired(JraPublicProbeError):
     """Refund-sensitive page; expose only unambiguous nonstarter numbers."""
 
-    def __init__(self, message, nonstarters=()):
+    def __init__(self, message, nonstarters=(), refund_numbers=()):
         super().__init__(message)
         self.nonstarters = nonstarters
+        self.refund_numbers = refund_numbers
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -124,6 +125,23 @@ def _nonstarter_numbers(page):
         if row[place_col].strip() in ("取消", "除外", "出走取消", "競走除外", "発走除外"):
             nonstarters.append(int(number))
     return tuple(sorted(nonstarters))
+
+
+def _refund_numbers(payout_section, nonstarters):
+    """Require the refund announcement and finishing table to agree."""
+    labels = re.findall(r"^\s*返還[^\S\n]*$", payout_section, re.MULTILINE)
+    if not nonstarters or len(labels) != 1 or payout_section.count("返還馬番") != 1:
+        return ()
+    match = re.search(
+        r"^\s*返還[^\S\n]*\n\s*返還馬番[ \u3000]+"
+        r"((?:(?:[1-9]|1[0-8])番[ \u3000]*)+)"
+        r"(?:返還同枠[ \u3000]+(?:[1-8]枠[ \u3000]*)+)?[^\S\n]*$",
+        payout_section, re.MULTILINE,
+    )
+    if not match:
+        return ()
+    numbers = tuple(sorted(int(number) for number in re.findall(r"[0-9]+", match[1])))
+    return numbers if numbers == nonstarters else ()
 
 
 def _safe_identity(date, track, race, url):
@@ -237,8 +255,16 @@ def parse_public_result_candidate(html, url, date, track, race):
     refund_markers = ("返還", "不成立", "発売中止", "出走取消", "競走除外", "発走除外")
     if (any(marker in before_payouts or marker in section for marker in refund_markers)
             or re.search(r"^[^\S\n]*(?:取消|除外)[^\S\n]*$", before_payouts, re.MULTILINE)):
+        nonstarters = _nonstarter_numbers(p)
+        payout_section = re.split(
+            r"(?m)^\s*(?:・勝馬投票に|勝馬の紹介|競走中の出来事)", section, maxsplit=1
+        )[0]
+        special = ("不成立", "発売中止", "特払い", "全額返還")
+        refund_numbers = () if any(
+            marker in before_payouts or marker in payout_section for marker in special
+        ) else _refund_numbers(payout_section, nonstarters)
         raise JraRefundReviewRequired("Refund/special settlement needs manual source review",
-                                      _nonstarter_numbers(p))
+                                      nonstarters, refund_numbers)
     trifecta = _payouts(section, "3連単")
     trio = _payouts(section, "3連複")
     try:

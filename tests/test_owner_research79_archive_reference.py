@@ -74,6 +74,15 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
             self.assertIsNone(report["candidateReturnedYen"])
             self.assertEqual(report["pendingStakeYen"], 300)
 
+    def test_displayed_refund_counts_each_frozen_ticket_once(self):
+        report = review_archived_reference_batch(
+            {}, COMPACT, now=NOW, read=lambda *_: [record()], resolve=resolve,
+            probe=Mock(side_effect=JraRefundReviewRequired("refund", (7, 8), (7, 8))),
+        )
+        self.assertEqual(report["displayedRefundYen"], 200)
+        self.assertEqual(report["pendingStakeYen"], 300)
+        self.assertIsNone(report["candidateReturnedYen"])
+
     def test_batch_limit_and_no_source_read_for_invalid_or_empty_day(self):
         read = Mock(return_value=[record(n) for n in range(1, 13)])
         pending = Mock(side_effect=lambda day, targets, today: {

@@ -956,7 +956,11 @@ async function reviewResearch79Day(day,records,seq,button,holder){
          Array.isArray(numbers)&&numbers.length>0&&numbers.length<=18&&
          new Set(numbers).size===numbers.length&&numbers.every(n=>Number.isInteger(n)&&n>=1&&n<=18)){
        const affected=p.tickets.filter(ticket=>ticket.some(n=>numbers.includes(n))).length;
-       status+='（取消・除外馬番 '+numbers.join('・')+' を含む '+affected+'点／'+yen(affected*100)+'相当）';
+       const refund=deferred.displayedRefundHorseNumbers;
+       const matches=Array.isArray(refund)&&refund.length===numbers.length&&
+        new Set(refund).size===refund.length&&refund.every(n=>numbers.includes(n));
+       status+=matches?'（JRA返還馬番 '+refund.join('・')+'／参考返還 '+yen(affected*100)+'）':
+        '（取消・除外馬番 '+numbers.join('・')+' を含む '+affected+'点／'+yen(affected*100)+'相当）';
       }
      }
      rows.push([label,status,'—','—']);
@@ -1192,7 +1196,7 @@ $('archive79Review').onclick=async()=>{
  }
  const button=$('archive79Review');
  button.disabled=true;
- let offset=0, total=null, compared=0, pending=0, returned=0, pendingStake=0;
+ let offset=0, total=null, compared=0, pending=0, returned=0, pendingStake=0, refund=0;
  output.textContent='サーバーの発走前記録を確認中…';
  try{
   while(true){
@@ -1211,16 +1215,18 @@ $('archive79Review').onclick=async()=>{
       !Number.isInteger(batch.comparedRaces)||batch.comparedRaces<0||batch.comparedRaces>size||
       batch.pendingRaces!==size-batch.comparedRaces||
       !Number.isSafeInteger(batch.pendingStakeYen)||batch.pendingStakeYen<0||
+      !Number.isSafeInteger(batch.displayedRefundYen)||batch.displayedRefundYen<0||
+      batch.displayedRefundYen>batch.pendingStakeYen||
       (batch.comparedRaces===0?batch.candidateReturnedYen!==null:
         !Number.isSafeInteger(batch.candidateReturnedYen)||batch.candidateReturnedYen<0)||
       batch.nextOffset!==(offset+size<count?offset+size:null)||batch.settlementReady!==false||
       batch.officialJraVerified!==false||batch.officialRoiPercent!==null)throw Error();
    total=count; compared+=batch.comparedRaces; pending+=batch.pendingRaces;
-   returned+=batch.candidateReturnedYen||0; pendingStake+=batch.pendingStakeYen;
+   returned+=batch.candidateReturnedYen||0; pendingStake+=batch.pendingStakeYen; refund+=batch.displayedRefundYen;
    offset+=size;
    output.textContent=count===0?'この日のサーバー保存記録は0Rです。':
     '保存'+count+'R中 '+offset+'R確認｜参考照合 '+compared+'R・参考払戻 '+
-    (compared?yen(returned):'未集計')+'｜返還・結果待ち '+pending+'R（仮想投資 '+yen(pendingStake)+'）';
+    (compared?yen(returned):'未集計')+'｜返還・結果待ち '+pending+'R（仮想投資 '+yen(pendingStake)+'）'+(refund?'｜JRA返還表示からの参考返還 '+yen(refund):'');
    if(batch.nextOffset===null)break;
   }
  }catch(_){

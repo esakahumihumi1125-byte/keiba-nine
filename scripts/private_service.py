@@ -2311,6 +2311,7 @@ def create_app(settings=None):
                     'code': 'refund_review_required',
                     'date': date, 'track': track, 'race': race,
                     'nonstarterNumberCandidates': list(exc.nonstarters),
+                    'displayedRefundHorseNumbers': list(exc.refund_numbers),
                     'error': '取消・除外・返還等の表示があるため照合保留です。',
                     'officialJraVerified': False, 'settlementReady': False})
             except JraPublicProbeError:
