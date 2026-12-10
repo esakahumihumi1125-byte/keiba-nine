@@ -130,6 +130,29 @@ class Research79ArchiveTests(unittest.TestCase):
 
 
 class Research79ArchiveHttpTests(unittest.TestCase):
+    def test_private_review_uses_only_server_records(self):
+        from unittest.mock import patch
+        from private_service import create_app
+        from test_private_service import call, SETTINGS
+        settings = {**SETTINGS, FLAG: "1", "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                    "KEIBA_RENDER_PREVIEW_ONLY": "0"}
+        app = create_app(settings)
+        route = "/api/owner-research79-archive-review"
+        query = "date=" + DAY
+        with patch("private_service.review_archived_reference_batch",
+                   return_value={"pendingRaces": 1}) as review:
+            self.assertEqual(call(app, route, QUERY_STRING=query, auth="")["status"], "401 Unauthorized")
+            for suffix in ("&offset=-1", "&offset=4&offset=8", "&offset=3", "&url=test"):
+                self.assertEqual(call(app, route, QUERY_STRING=query+suffix)["status"], "400 Bad Request")
+            disabled = create_app({**settings, FLAG: "0"})
+            self.assertEqual(call(disabled, route, QUERY_STRING=query)["status"], "503 Service Unavailable")
+            review.assert_not_called()
+            result = call(app, route, QUERY_STRING=query+"&offset=4")
+            self.assertEqual(json.loads(result["body"]), {"pendingRaces": 1})
+            self.assertEqual(review.call_args.args[1:], (DAY, 4))
+            review.side_effect = ArchiveUnavailable()
+            self.assertEqual(call(app, route, QUERY_STRING=query)["status"], "503 Service Unavailable")
+
     def test_private_read_route_only_returns_verified_archive(self):
         from unittest.mock import patch
         from private_service import create_app
