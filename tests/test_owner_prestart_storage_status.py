@@ -105,6 +105,25 @@ class OwnerPrestartStorageStatusTests(unittest.TestCase):
             self.assertEqual(response["status"], "503 Service Unavailable")
             self.assertNotIn(b'"serverSavedRaceCount":0', response["body"])
 
+    def test_research79_status_counts_only_verified_archive_without_exposing_receipts(self):
+        query = {"QUERY_STRING": "date=2026-11-23&kind=research79"}
+        with (patch("private_service.research79_archive_enabled", return_value=True),
+              patch("private_service.read_research79_day",
+                    return_value=[{"signature": "hidden-signature"}]) as read,
+              patch("private_service.read_archived_day") as basic):
+            result = call(self.app, self.url, **query)
+            self.assertEqual(result["status"], "200 OK")
+            self.assertEqual(json.loads(result["body"])["verifiedServerSignedRaceCount"], 1)
+            self.assertNotIn(b"hidden-signature", result["body"])
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[1], "20261123")
+            basic.assert_not_called()
+        with patch("private_service.research79_archive_enabled", return_value=False), \
+             patch("private_service.read_research79_day") as read:
+            result = call(self.app, self.url, **query)
+            self.assertIsNone(json.loads(result["body"])["verifiedServerSignedRaceCount"])
+            read.assert_not_called()
+
     def test_private_date_header_method_and_preview_gate(self):
         self.assertEqual(call(self.app, self.url, auth="", **self.query)["status"],
                          "401 Unauthorized")
