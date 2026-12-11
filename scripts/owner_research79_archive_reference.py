@@ -111,7 +111,7 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
                "status": "source_access_pending" if source_access_denied else "result_pending",
                "fixedStakeYen": p["amountYen"], "candidateReturnedYen": None,
                "matchingCandidateCount": None, "refundAffectedPoints": None,
-               "displayedRefundYen": None}
+               "displayedRefundYen": None, "refundRaceCandidatePayoutYen": None}
         rows.append(row)
         url = links.get((track, race))
         if not url or source_access_denied:
@@ -135,6 +135,10 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
                     bool(set(ticket).intersection(numbers)) for ticket in picks)
                 if exc.refund_numbers == numbers:
                     row["displayedRefundYen"] = row["refundAffectedPoints"] * 100
+                    if exc.trifecta_candidates is not None:
+                        row["refundRaceCandidatePayoutYen"] = sum(
+                            item["payoutYen"] for item in exc.trifecta_candidates
+                            if tuple(item["ticket"]) in picks)
             continue
         except JraPublicProbeError:
             continue
@@ -153,6 +157,9 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
         "candidateReturnedYen": sum(r["candidateReturnedYen"] for r in checked) if checked else None,
         "displayedRefundYen": sum(
             r["displayedRefundYen"] for r in rows if r["displayedRefundYen"] is not None),
+        "refundRaceCandidatePayoutYen": sum(
+            r["refundRaceCandidatePayoutYen"] for r in rows
+            if r["refundRaceCandidatePayoutYen"] is not None),
         "officialSourceAccess": "denied" if source_access_denied else "available_or_unchecked",
         "indexReadCount": index_reads, "resultReadAttempts": result_reads,
         "races": rows, "researchOnly": True, "officialJraVerified": False,

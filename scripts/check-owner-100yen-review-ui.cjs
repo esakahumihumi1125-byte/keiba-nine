@@ -77,11 +77,12 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
    return {ok:true,json:async()=>({version:'owner-research79-archive-reference-batch-1',
     date:'20261108',offset,archiveRaceCount:5,batchRaceCount:size,comparedRaces:size-1,
     pendingRaces:1,pendingStakeYen:100,displayedRefundYen:100,candidateReturnedYen:offset===0?700:null,
+    refundRaceCandidatePayoutYen:offset===0?250:0,
     officialSourceAccess:'available_or_unchecked',
     nextOffset:offset===0?4:null,settlementReady:false,officialJraVerified:false,officialRoiPercent:null})};
   });
  await archiveDay.get('archive79Review').onclick();
- assert.match(archiveDay.get('archive79Status').textContent,/5R中 5R確認.*参考照合 3R.*700円.*2R.*200円.*参考返還 200円/);
+ assert.match(archiveDay.get('archive79Status').textContent,/5R中 5R確認.*参考照合 3R.*700円.*2R.*200円.*参考返還 200円.*参考払戻 250円/);
  archiveDay.get('day').onchange();
  assert.equal(archiveDay.get('archive79Status').textContent,'');
  let deniedReads=0;
