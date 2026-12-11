@@ -196,6 +196,23 @@ class FormalFormationTests(unittest.TestCase):
         self.assertTrue(30 <= points <= 40)
         self.assertEqual(sizes[0], 2)
 
+    def test_two_tied_axes_can_fill_both_first_and_second(self):
+        # The 16 tied lower runners cannot be added to second place
+        # without exceeding 48 points. They can all occupy third place.
+        self.assertEqual(formal_formation_sizes(ranking([300] * 2 + [240] * 16)),
+                         (2, 2, 18))
+        source = fixture()
+        source["horses"] = [horse(1), horse(2)] + [
+            horse(n, {"training": "B"}) for n in range(3, 19)]
+        source["independentJra"]["confirmedStarterNumbers"] = list(range(1, 19))
+        form = full_ten_factor_preview(source, now=NOW)["trifecta"]
+        self.assertEqual(form["first"], [1, 2])
+        self.assertEqual(form["second"], [1, 2])
+        self.assertEqual(set(map(tuple, form["tickets"])),
+                         {(a, b, c) for a, b in ((1, 2), (2, 1)) for c in range(3, 19)})
+        self.assertEqual(form["totalStakeYen"], 3200)
+        self.assertFalse(form["bettingReady"])
+
     def test_equal_scores_stay_equal_and_missing_inputs_fail_closed(self):
         self.assertIsNone(formal_formation_sizes(ranking([300] * 8)))
         self.assertIsNone(formal_formation_sizes(ranking([300] * 4 + [200] * 4)))

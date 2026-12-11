@@ -70,6 +70,14 @@ def formal_formation_sizes(ranked):
                 points = first * (second - 1) * (third - 2)
                 if 1 <= points <= MAX_POINTS:
                     candidates.append((points, first, second, third))
+        # A complete top group can fill both the first and second tiers.
+        # Consider this two-axis structure only when expanding the second
+        # tier yields no valid formation. Never split an equal-score tier.
+        if not candidates and first >= 2:
+            for third in range(max(3, first), count + 1):
+                points = first * (first - 1) * (third - 2)
+                if complete(third) and 1 <= points <= MAX_POINTS:
+                    candidates.append((points, first, first, third))
         if candidates:
             winners[first] = max(candidates, key=lambda row: (
                 PREFERRED_LOW <= row[0] <= PREFERRED_HIGH,
