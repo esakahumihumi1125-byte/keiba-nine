@@ -192,7 +192,8 @@ from owner_archive_coordinate_summary import summarize_saved_races
 from owner_receipt_archive import (archive_enabled, archive_signing_secret,
                                    archive_setup_status,
                                    save_first_and_read,
-                                   read_day as read_archived_day, ArchiveUnavailable)
+                                   read_day as read_archived_day,
+                                   ArchiveUnavailable, ArchiveDeadlinePassed)
 from jrdb_one_race_trial import build_one_race_trial
 from jrdb_day_trial import build_day_trial
 from owner_one_race_trial_ui import HTML as AUTO_HTML, JS as AUTO_JS, CSS as AUTO_CSS
@@ -2897,8 +2898,20 @@ def create_app(settings=None):
                     selected_day = day[:4] + '-' + day[4:6] + '-' + day[6:]
                     # Persist only signed tickets, not any licensed source rows.
                     # DB clock guards races that have already started.
-                    saved = save_first_and_read(
-                        settings, signing_secret, selected_day, receipts)
+                    try:
+                        saved = save_first_and_read(
+                            settings, signing_secret, selected_day, receipts)
+                    except ArchiveDeadlinePassed:
+                        # The original batch wrote no rows. Redact only races
+                        # now past off, then retry the remaining signed drafts.
+                        report['researchReceipts'] = receipts
+                        report['researchReceiptCount'] = len(receipts)
+                        retry_time = datetime.fromisoformat(_now_in_jst())
+                        if not expire_undelivered_drafts(report, retry_time):
+                            raise
+                        receipts = report['researchReceipts']
+                        saved = save_first_and_read(
+                            settings, signing_secret, selected_day, receipts)
                     report['archiveRecordCount'] = len(saved)
                     fresh_receipts_by_race = {
                         (x['snapshot']['track'], x['snapshot']['race']): x

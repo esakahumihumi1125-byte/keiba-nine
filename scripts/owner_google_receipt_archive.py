@@ -23,6 +23,10 @@ class GoogleArchiveUnavailable(RuntimeError):
     pass
 
 
+class GoogleArchiveDeadlinePassed(GoogleArchiveUnavailable):
+    """The archive rejected an expired batch without adding any rows."""
+
+
 def google_archive_enabled(settings):
     return (settings.get(FLAG) == "1"
             and settings.get("KEIBA_RENDER_PRIVATE_ONLY") == "1"
@@ -71,8 +75,12 @@ def _call(settings, action, kind, day, receipts=None, *, opener=urlopen):
         raise GoogleArchiveUnavailable("Google archive unavailable") from None
     if (not isinstance(result, dict)
             or result.get("schema") != "arc-race-google-archive-v1"
-            or result.get("kind") != kind or result.get("date") != day
-            or result.get("ok") is not True
+            or result.get("kind") != kind or result.get("date") != day):
+        raise GoogleArchiveUnavailable("Google archive rejected the request")
+    if (action == "archive_write" and result.get("ok") is False
+            and result.get("code") == "archive_deadline_passed"):
+        raise GoogleArchiveDeadlinePassed("Archive batch expired")
+    if (result.get("ok") is not True
             or not isinstance(result.get("receipts"), list)
             or len(result["receipts"]) > 36):
         raise GoogleArchiveUnavailable("Google archive rejected the request")

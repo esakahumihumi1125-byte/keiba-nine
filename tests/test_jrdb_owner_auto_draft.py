@@ -942,6 +942,47 @@ class AutoDraftHTTPTests(unittest.TestCase):
         self.assertEqual(len(original), 1)
         self.assertEqual(e["researchReceipts"][0], list(original.values())[0])
 
+    def test_google_deadline_race_retries_only_races_still_prestart(self):
+        from owner_receipt_archive import ArchiveDeadlinePassed, FLAG, SIGNING_KEY
+        secret = "synthetic-independent-signing-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        app = create_app({**self.config, FLAG: "1", SIGNING_KEY: secret})
+        scheduled = programme()
+        scheduled.append({**scheduled[0], "race": 2, "racekey": "0526ff02",
+                          "post_time": "13:00"})
+        day_research = research()
+        later = copy.deepcopy(day_research["races"][0])
+        later["race"] = later["research"]["race"] = 2
+        day_research["races"].append(later)
+        day_research["raceCount"] = 2
+        draft = generate(scheduled, day_research)
+        submitted = []
+
+        def save(settings, key, day, receipts):
+            submitted.append([x["snapshot"]["race"] for x in receipts])
+            if len(submitted) == 1:
+                raise ArchiveDeadlinePassed()
+            return receipts
+
+        with (patch("private_service.fetch_race_program", return_value=[]),
+              patch("private_service.normalize_program_rows", return_value=scheduled),
+              patch("private_service.fetch_horse_entries", return_value=[]),
+              patch("private_service.fetch_training_analysis", return_value=[]),
+              patch("private_service.fetch_recent_runs", return_value=[]),
+              patch("private_service.owner_day_research", return_value=day_research),
+              patch("private_service.build_owner_auto_drafts", return_value=draft),
+              patch("private_service.save_first_and_read", side_effect=save),
+              patch("private_service._now_in_jst", side_effect=[
+                  "2099-01-01T11:59:59+09:00", "2099-01-01T12:00:00+09:00",
+                  "2099-01-01T12:00:01+09:00"])):
+            response = call(app, "/api/jrdb/owner-auto-draft", QUERY_STRING="date="+DAY)
+        self.assertEqual(response["status"], "200 OK")
+        result = json.loads(response["body"])
+        self.assertEqual(submitted, [[1, 2], [2]])
+        self.assertEqual(result["archiveRecordCount"], 1)
+        self.assertEqual(result["races"][0]["reason"], "after_provisional_off")
+        self.assertEqual(result["races"][0]["tickets"], [])
+        self.assertEqual(result["researchReceipts"][0]["snapshot"]["race"], 2)
+
     def test_archive_changed_provisional_off_time_is_also_a_conflict(self):
         from owner_receipt_archive import FLAG, SIGNING_KEY, DSN_KEY
         secret = "synthetic-independent-signing-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ"

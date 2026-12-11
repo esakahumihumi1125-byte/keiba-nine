@@ -150,8 +150,10 @@ const next={snapshot:{...receipt.snapshot,race:2,
  scheduledOffAt:'2026-11-08T01:15:00.000Z'},signature:'d'.repeat(64)};
 const lateNew={...receipt,snapshot:{...receipt.snapshot,race:3}};
 now='2026-11-08T00:46:00Z';
-assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
- token,receipts:[next,lateNew]}).ok,false,'a started unrecorded race rejects the batch');
+const expiredBatch=post({action:'archive_write',kind:'prestart',date:'2026-11-08',
+ token,receipts:[next,lateNew]});
+assert.equal(expiredBatch.ok,false,'a started unrecorded race rejects the batch');
+assert.equal(expiredBatch.code,'archive_deadline_passed');
 assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token})
  .receipts,[receipt],'failed batch leaves the original intact');
 assert.deepEqual(post({action:'archive_write',kind:'prestart',date:'2026-11-08',

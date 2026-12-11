@@ -299,7 +299,7 @@ function arcArchiveWrite_(kind, date, receipts) {
       sheet.getRange(start, 4, additions.length, 2).setNumberFormat('@');
       const now = new Date();
       for (const row of additions) {
-        if (now >= new Date(row[4])) throw new Error('Not prestart');
+        if (now >= new Date(row[4])) return null;
         row[3] = now.toISOString();
       }
       sheet.getRange(start, 1, additions.length,
@@ -335,8 +335,10 @@ function doPost(e) {
       const receipts = body.action === 'archive_write'
         ? arcArchiveWrite_(body.kind, body.date, body.receipts)
         : arcArchiveRead_(body.kind, body.date);
-      outgoing = {ok: true, schema: ARC_ARCHIVE_SCHEMA, kind: body.kind,
-                  date: body.date, receipts: receipts};
+      outgoing = {ok: receipts !== null, schema: ARC_ARCHIVE_SCHEMA,
+                  kind: body.kind, date: body.date};
+      if (receipts === null) outgoing.code = 'archive_deadline_passed';
+      else outgoing.receipts = receipts;
       return ContentService.createTextOutput(JSON.stringify(outgoing))
         .setMimeType(ContentService.MimeType.JSON);
     }
