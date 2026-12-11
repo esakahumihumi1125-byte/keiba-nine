@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const {execFileSync}=require('node:child_process');
 const source=fs.readFileSync('integrations/google_apps_script/Code.gs','utf8');
 let now='2026-11-08T00:30:00Z',triggerCount=0;
 class TestDate extends Date {
@@ -104,9 +105,31 @@ assert.equal(reply.races.length,1);
 assert.equal(JSON.stringify(reply.races[0].paddock),'[3,4,5]');
 assert.equal(JSON.stringify(reply).includes(token),false);
 assert.equal(JSON.stringify(reply).includes('3.3'),false,'no proprietary score');
-const receipt={snapshot:{date:'2026-11-08',track:'福島',race:1,
- capturedAt:'2026-11-08T00:29:00.000Z',scheduledOffAt:'2026-11-08T00:45:00.000Z'},
- signature:'a'.repeat(64)};
+function issuedPrestart(day, venues, racesPerVenue){
+ const script=`
+import json, sys
+from datetime import datetime
+sys.path.insert(0, 'scripts')
+from owner_prestart_receipt import issue_preview_receipts
+
+day, venues, races_per_venue = sys.argv[1:]
+races = [
+    {'track': track, 'race': race, 'time': '09:45',
+     'status': '買い候補', 'first': [1], 'second': [2], 'third': [3], 'points': 1}
+    for track in venues.split(',')
+    for race in range(1, int(races_per_venue) + 1)
+]
+forecast = {'date': day, 'races': races, 'sourceKind': 'owner-private-authored-preday',
+            'predictionReady': False, 'officialJraVerified': False, 'purchased': False}
+issued = issue_preview_receipts(forecast,
+    'synthetic_archive_signing_key_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+    day, now=datetime.fromisoformat(day + 'T00:29:00+00:00'))
+print(json.dumps(issued['receipts']))
+`;
+ return JSON.parse(execFileSync('python',['-c',script,day,venues,String(racesPerVenue)],{encoding:'utf8'}));
+}
+const [receipt]=issuedPrestart('2026-11-08','福島',1);
+assert.ok(receipt.snapshot.lockedAt);
 for(const [kind,date] of [['prestart','2026-11-08'],['research79','20261108']]){
  assert.deepEqual(post({action:'archive_read',kind,date,token}).receipts,[]);
  assert.equal(books.size,0,'reading an uninitialized archive never creates it');
@@ -134,6 +157,30 @@ assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-08',t
 assert.deepEqual(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
  token,receipts:[changed,next]}).receipts,[receipt,next],
  'a previously saved race cannot block a later race');
+now='2026-11-09T00:30:00Z';
+const fullDay=issuedPrestart('2026-11-09','東京,京都,福島',12);
+assert.equal(fullDay.length,36);
+const writeFull=post({action:'archive_write',kind:'prestart',date:'2026-11-09',
+ token,receipts:fullDay});
+assert.equal(writeFull.receipts.length,36,'the complete issued day can be saved in one batch');
+const readFull=post({action:'archive_read',kind:'prestart',date:'2026-11-09',token});
+const signatureOrder=(a,b)=>a.signature.localeCompare(b.signature);
+assert.deepEqual(readFull.receipts.sort(signatureOrder),fullDay.sort(signatureOrder),
+ 'the issued snapshots and signatures survive the day archive round trip');
+const prestart=books.get(db.get('ARC_RACE_ARCHIVE_SPREADSHEET_ID')).getSheetByName('発走前固定');
+prestart.getRange(4,4,1,1).setValues([['2026-11-09T00:28:00Z']]);
+assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-11-09',token}).ok,false,
+ 'a storage timestamp earlier than lockedAt cannot validate');
+const legacy=JSON.parse(JSON.stringify(receipt));
+legacy.snapshot.capturedAt=legacy.snapshot.lockedAt;
+delete legacy.snapshot.lockedAt;
+assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
+ token,receipts:[legacy]}).ok,false,'new writes require lockedAt even on an existing race');
+const legacyJson=JSON.stringify(legacy);
+prestart.getRange(2,6,1,2).setValues([[ctx.arcArchiveDigest_(legacyJson),legacyJson]]);
+assert.deepEqual(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
+ token,receipts:[receipt]}).receipts,[legacy,next],
+ 'an older stored row still prevents overwriting the first receipt');
 now='2026-11-08T00:30:00Z';
 const researchReceipt={snapshot:{date:'20261108',track:'福島',race:1,
  capturedAt:'2026-11-08T00:29:00.000Z',scheduledOffAt:'2026-11-08T00:45:00.000Z'},

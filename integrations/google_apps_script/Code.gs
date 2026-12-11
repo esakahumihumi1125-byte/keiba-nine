@@ -199,21 +199,26 @@ function arcArchiveDateValid_(value, compact) {
   const parsed = new Date(iso + 'T00:00:00.000Z');
   return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === iso;
 }
-function arcArchiveIdentity_(receipt, date) {
+function arcArchiveIdentity_(receipt, kind, date, stored = false) {
   if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) ||
       typeof receipt.signature !== 'string' || !/^[0-9a-f]{64}$/.test(receipt.signature) ||
       !receipt.snapshot || typeof receipt.snapshot !== 'object' ||
       Array.isArray(receipt.snapshot)) throw new Error('Bad receipt');
   const s = receipt.snapshot;
   const compact = date.replace(/-/g, '');
+  // Older rows accepted capturedAt for both kinds. Keep them visible to
+  // deduplication, but new prestart receipts must use Render's lockedAt.
+  const issuedAt = kind === 'research79' || (stored && s.lockedAt === undefined)
+    ? s.capturedAt : s.lockedAt;
   if (!KEIBA_VENUES.includes(s.track) || !Number.isInteger(s.race) ||
       s.race < 1 || s.race > 12 || ![date, compact].includes(s.date) ||
-      typeof s.capturedAt !== 'string' || typeof s.scheduledOffAt !== 'string')
+      typeof issuedAt !== 'string' || typeof s.scheduledOffAt !== 'string')
     throw new Error('Bad receipt identity');
-  const captured = new Date(s.capturedAt), off = new Date(s.scheduledOffAt), now = new Date();
-  if (!Number.isFinite(captured.valueOf()) || !Number.isFinite(off.valueOf()) ||
+  const captured = new Date(issuedAt).valueOf();
+  const off = new Date(s.scheduledOffAt).valueOf(), now = Date.now();
+  if (!Number.isFinite(captured) || !Number.isFinite(off) ||
       captured >= off || captured > now) throw new Error('Not prestart');
-  return {track: s.track, race: s.race, off: s.scheduledOffAt};
+  return {track: s.track, race: s.race, off: s.scheduledOffAt, captured};
 }
 function arcArchiveRows_(sheet, date) {
   const last = sheet.getLastRow();
@@ -244,10 +249,10 @@ function arcArchiveRead_(kind, date) {
   if (!lock.tryLock(5000)) throw new Error('Archive busy');
   try {
     const sheet = arcArchiveSheet_(kind, false);
-    return sheet ? arcArchiveReceipts_(arcArchiveRows_(sheet, date), date) : [];
+    return sheet ? arcArchiveReceipts_(arcArchiveRows_(sheet, date), kind, date) : [];
   } finally { lock.releaseLock(); }
 }
-function arcArchiveReceipts_(rows, date) {
+function arcArchiveReceipts_(rows, kind, date) {
   if (rows.length > 36) throw new Error('Too many archive rows');
   const seen = new Set();
   return rows.sort((a, b) => String(a[1]).localeCompare(String(b[1])) || a[2] - b[2])
@@ -256,13 +261,12 @@ function arcArchiveReceipts_(rows, date) {
       if (seen.has(key) || typeof row[6] !== 'string' ||
           arcArchiveDigest_(row[6]) !== row[5]) throw new Error('Archive conflict');
       const receipt = JSON.parse(row[6]);
-      const identity = arcArchiveIdentity_(receipt, date);
+      const identity = arcArchiveIdentity_(receipt, kind, date, true);
       const storedAt = new Date(row[3]).valueOf();
       const off = new Date(identity.off).valueOf();
-      const captured = new Date(receipt.snapshot.capturedAt).valueOf();
       if (row[1] !== identity.track || row[2] !== identity.race ||
           new Date(row[4]).valueOf() !== off || !Number.isFinite(storedAt) ||
-          storedAt < captured || storedAt >= off) throw new Error('Archive metadata conflict');
+          storedAt < identity.captured || storedAt >= off) throw new Error('Archive metadata conflict');
       seen.add(key);
       return receipt;
     });
@@ -274,12 +278,12 @@ function arcArchiveWrite_(kind, date, receipts) {
   if (!lock.tryLock(5000)) throw new Error('Archive busy');
   try {
     const sheet = arcArchiveSheet_(kind, true), existing = arcArchiveRows_(sheet, date);
-    arcArchiveReceipts_(existing, date);
+    arcArchiveReceipts_(existing, kind, date);
     const storedKeys = new Set(existing.map(row => row[1] + ':' + row[2]));
     const requestKeys = new Set();
     const additions = [];
     for (const receipt of receipts) {
-      const identity = arcArchiveIdentity_(receipt, date);
+      const identity = arcArchiveIdentity_(receipt, kind, date);
       const key = identity.track + ':' + identity.race;
       if (requestKeys.has(key)) throw new Error('Duplicate race in batch');
       requestKeys.add(key);
@@ -302,7 +306,7 @@ function arcArchiveWrite_(kind, date, receipts) {
         ARC_ARCHIVE_HEADERS.length).setValues(additions);
       SpreadsheetApp.flush();
     }
-    return arcArchiveReceipts_(arcArchiveRows_(sheet, date), date);
+    return arcArchiveReceipts_(arcArchiveRows_(sheet, date), kind, date);
   } finally { lock.releaseLock(); }
 }
 /** Private POST reader for the authenticated Render backend. */
