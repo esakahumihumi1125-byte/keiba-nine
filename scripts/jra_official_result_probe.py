@@ -140,7 +140,7 @@ def _refund_numbers(payout_section, nonstarters):
     match = re.search(
         r"^\s*返還[^\S\n]*\n\s*返還馬番[ \u3000]+"
         r"((?:(?:[1-9]|1[0-8])番[ \u3000]*)+)"
-        r"(?:返還同枠[ \u3000]+(?:[1-8]枠[ \u3000]*)+)?[^\S\n]*$",
+        r"(?:返還(?:同枠|枠番)[ \u3000]+(?:[1-8]枠[ \u3000]*)+)?[^\S\n]*$",
         payout_section, re.MULTILINE,
     )
     if not match:
@@ -253,25 +253,27 @@ def parse_public_result_candidate(html, url, date, track, race):
     if heading is None:
         raise JraPublicProbeError("Official result table not identified")
     section = visible[heading.end():]
+    payout_section = re.split(
+        r"(?m)^[^\S\n]*(?:(?:[・*][^\S\n]*)?勝馬投票に(?:的中|関)"
+        r"|勝馬の紹介|競走中の出来事)", section, maxsplit=1
+    )[0]
     # Refund notices can also appear in the finishing table, before payouts.
     # A bare cancellation/exclusion cell is sufficient to defer the race;
     # a normal race with a horse that started but did not finish is distinct.
     before_payouts = visible[header.end():heading.start()]
-    refund_markers = ("返還", "不成立", "発売中止", "出走取消", "競走除外", "発走除外")
-    if (any(marker in before_payouts or marker in section for marker in refund_markers)
+    special = ("不成立", "発売中止", "特払い", "全額返還")
+    refund_markers = ("返還", "出走取消", "競走除外", "発走除外") + special
+    if (any(marker in before_payouts or marker in payout_section
+            for marker in refund_markers)
             or re.search(r"^[^\S\n]*(?:取消|除外)[^\S\n]*$", before_payouts, re.MULTILINE)):
         nonstarters = _nonstarter_numbers(p)
-        payout_section = re.split(
-            r"(?m)^\s*(?:・勝馬投票に|勝馬の紹介|競走中の出来事)", section, maxsplit=1
-        )[0]
-        special = ("不成立", "発売中止", "特払い", "全額返還")
         refund_numbers = () if any(
             marker in before_payouts or marker in payout_section for marker in special
         ) else _refund_numbers(payout_section, nonstarters)
         raise JraRefundReviewRequired("Refund/special settlement needs manual source review",
                                       nonstarters, refund_numbers)
-    trifecta = _payouts(section, "3連単")
-    trio = _payouts(section, "3連複")
+    trifecta = _payouts(payout_section, "3連単")
+    trio = _payouts(payout_section, "3連複")
     try:
         podium = podium_payout_consistency(p.rows, trifecta, trio)
     except PodiumConsistencyError:

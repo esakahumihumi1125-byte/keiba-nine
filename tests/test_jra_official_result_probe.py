@@ -123,6 +123,7 @@ class PublicResultProbeTests(unittest.TestCase):
         html = html.replace("<h2>勝馬の紹介", notice + "<h2>勝馬の紹介")
         for page, expected in (
             (html, (9,)),
+            (html.replace("返還同枠", "返還枠番"), (9,)),
             (html.replace("9番", "10番"), ()),
             (html.replace("9番", "9番 9番"), ()),
             (html.replace("5枠", "5枠　不成立"), ()),
@@ -131,6 +132,20 @@ class PublicResultProbeTests(unittest.TestCase):
             with self.subTest(expected=expected), self.assertRaises(JraRefundReviewRequired) as error:
                 parse_public_result_candidate(page, URL, DAY, "京都", 8)
             self.assertEqual(error.exception.refund_numbers, expected)
+
+    def test_special_payout_notice_is_distinct_from_standard_footer(self):
+        from jra_official_result_probe import JraRefundReviewRequired
+        heading = "<h2>勝馬の紹介</h2>"
+        ordinary = source().replace(heading,
+            "<p>・勝馬投票に的中された方がいない場合は特払いの対象です。</p>"
+            + heading + "<p>次回以降の返還に関する一般案内</p>")
+        result = parse_public_result_candidate(ordinary, URL, DAY, "京都", 8)
+        self.assertEqual(result["matchingTrifectaCount"], 2)
+        self.assertFalse(result["settlementReady"])
+        for notice in ("特払い", "全額返還"):
+            special = ordinary.replace("<th>単勝</th>", f"<th>単勝</th><td>{notice}</td>")
+            with self.subTest(notice=notice), self.assertRaises(JraRefundReviewRequired):
+                parse_public_result_candidate(special, URL, DAY, "京都", 8)
 
     def test_discrepancy_changed_page_and_refunds_fail_closed(self):
         cases = [
