@@ -1234,6 +1234,9 @@ $('archive79Review').onclick=async()=>{
  const button=$('archive79Review');
  button.disabled=true;
  let offset=0, total=null, compared=0, pending=0, returned=0, pendingStake=0, refund=0;
+ let hits=0, comparedStake=0;
+ const validStake=(yen,races)=>Number.isSafeInteger(yen)&&yen%100===0&&
+  yen>=races*100&&yen<=races*4800;
  let refundRacePayout=0;
  output.textContent='サーバーの発走前記録を確認中…';
  try{
@@ -1252,23 +1255,32 @@ $('archive79Review').onclick=async()=>{
       (total!==null&&total!==count)||size!==Math.min(4,count-offset)||
       !Number.isInteger(batch.comparedRaces)||batch.comparedRaces<0||batch.comparedRaces>size||
       batch.pendingRaces!==size-batch.comparedRaces||
-      !Number.isSafeInteger(batch.pendingStakeYen)||batch.pendingStakeYen<0||
+      !Number.isInteger(batch.candidateHitRaces)||batch.candidateHitRaces<0||batch.candidateHitRaces>batch.comparedRaces||
+      !validStake(batch.pendingStakeYen,batch.pendingRaces)||
+      !validStake(batch.comparedStakeYen,batch.comparedRaces)||
+      batch.batchFixedStakeYen!==batch.pendingStakeYen+batch.comparedStakeYen||
       !['denied','available_or_unchecked'].includes(batch.officialSourceAccess)||
       !Number.isSafeInteger(batch.displayedRefundYen)||batch.displayedRefundYen<0||
       batch.displayedRefundYen>batch.pendingStakeYen||
       (batch.refundRaceCandidatePayoutYen!==undefined&&
        (!Number.isSafeInteger(batch.refundRaceCandidatePayoutYen)||batch.refundRaceCandidatePayoutYen<0))||
       (batch.comparedRaces===0?batch.candidateReturnedYen!==null:
-        !Number.isSafeInteger(batch.candidateReturnedYen)||batch.candidateReturnedYen<0)||
+        !Number.isSafeInteger(batch.candidateReturnedYen)||
+        batch.candidateReturnedYen<batch.candidateHitRaces*100||
+        (!batch.candidateHitRaces&&batch.candidateReturnedYen!==0))||
       batch.nextOffset!==(offset+size<count?offset+size:null)||batch.settlementReady!==false||
       batch.officialJraVerified!==false||batch.officialRoiPercent!==null)throw Error();
    total=count; compared+=batch.comparedRaces; pending+=batch.pendingRaces;
+   hits+=batch.candidateHitRaces; comparedStake+=batch.comparedStakeYen;
    returned+=batch.candidateReturnedYen||0; pendingStake+=batch.pendingStakeYen; refund+=batch.displayedRefundYen;
    refundRacePayout+=batch.refundRaceCandidatePayoutYen||0;
    offset+=size;
    output.textContent=count===0?'この日のサーバー保存記録は0Rです。':
     '保存'+count+'R中 '+offset+'R確認｜参考照合 '+compared+'R・参考払戻 '+
     (compared?yen(returned):'未集計')+'｜返還・結果待ち '+pending+'R（仮想投資 '+yen(pendingStake)+'）'+(refund?'｜JRA返還表示からの参考返還 '+yen(refund):'');
+   if(compared)output.textContent+='｜照合分のみ 一致 '+hits+'/'+compared+'R・仮想投資 '+
+    yen(comparedStake)+'・参考収支 '+yen(returned-comparedStake)+'・参考回収率 '+
+    (100*returned/comparedStake).toFixed(1)+'%';
    if(refundRacePayout)output.textContent+='｜返還対象レースの参考払戻 '+yen(refundRacePayout);
    if(batch.officialSourceAccess==='denied'){
     output.textContent+='｜JRA公式サイトがサーバー取得を拒否｜残り '+(count-offset)+'R未照合';

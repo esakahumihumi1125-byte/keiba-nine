@@ -48,6 +48,7 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
         self.assertEqual(data, original)
         self.assertEqual(report["archiveRaceCount"], 2)
         self.assertEqual(report["comparedRaces"], 1)
+        self.assertEqual(report["candidateHitRaces"], 1)
         self.assertEqual(report["pendingRaces"], 1)
         self.assertEqual(report["batchFixedStakeYen"], 600)
         self.assertEqual(report["comparedStakeYen"], 300)
@@ -60,6 +61,17 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
         self.assertFalse(report["changesExistingReceipts"])
         self.assertEqual(report["newJrdbRequests"], 0)
         probe.assert_called_once_with(URL, DAY, "京都", 8)
+
+    def test_verified_comparison_without_a_hit_keeps_stake_in_denominator(self):
+        frozen = record()
+        frozen["snapshot"]["tickets"] = [[1, 2, 3]]
+        frozen["snapshot"]["amountYen"] = 100
+        report = review_archived_reference_batch(
+            {}, COMPACT, now=NOW, read=lambda *_: [frozen], resolve=resolve, probe=candidate)
+        self.assertEqual((report["comparedRaces"], report["candidateHitRaces"],
+                          report["comparedStakeYen"], report["candidateReturnedYen"]),
+                         (1, 0, 100, 0))
+        self.assertIsNone(report["officialRoiPercent"])
 
     def test_refunds_and_probe_errors_never_count_as_losses(self):
         for error in (JraRefundReviewRequired("refund", (7, 8)),
