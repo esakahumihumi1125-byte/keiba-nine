@@ -8561,10 +8561,16 @@ $('autoOfficialCardCheck').onclick=async()=>{
   });
   if(date!==$('autoDay').value||key!==$('autoRacePick').value||
      latestDisplayedDay!==day)return;
-  if(!response.ok)throw Error('official_header_unavailable');
   const info=await response.json();
   if(date!==$('autoDay').value||key!==$('autoRacePick').value||
      latestDisplayedDay!==day)return;
+  if(!response.ok){
+   if(response.status===503&&info?.code==='official_source_access_denied'){
+    status.textContent='JRA公式サイトがサーバーからの出馬表取得を拒否したため、照合は保留です。JRA公式出馬表を直接確認してください。';
+    return;
+   }
+   throw Error('official_header_unavailable');
+  }
   if(!info||info.version!=='owner-jra-prestart-card-candidate-1'||
      info.date!==date||info.track!==track||info.race!==race||
      info.officialHostAllowlisted!==true||info.visibleRaceHeaderMatched!==true||
