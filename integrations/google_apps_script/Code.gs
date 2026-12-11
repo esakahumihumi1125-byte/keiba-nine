@@ -217,13 +217,26 @@ function arcArchiveIdentity_(receipt, date) {
 function arcArchiveRows_(sheet, date) {
   const last = sheet.getLastRow();
   if (last < 2) return [];
+  const timezone = sheet.getParent().getSpreadsheetTimeZone();
+  const compact = date.replace(/-/g, '');
+  const iso = compact.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
   return sheet.getRange(2, 1, last - 1, ARC_ARCHIVE_HEADERS.length).getValues()
-    .filter(row => row[0] === date);
+    .filter(row => {
+      const cell = row[0];
+      const day = cell instanceof Date ? Utilities.formatDate(cell, timezone, 'yyyy-MM-dd')
+        : Number.isInteger(cell) ? String(cell) : cell;
+      return day === iso || day === compact;
+    });
 }
 function arcArchiveRead_(kind, date) {
-  return arcArchiveReceipts_(arcArchiveRows_(arcArchiveSheet_(kind), date));
+  // The first check may initialize the archive, so it uses the write lock too.
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) throw new Error('Archive busy');
+  try {
+    return arcArchiveReceipts_(arcArchiveRows_(arcArchiveSheet_(kind), date), date);
+  } finally { lock.releaseLock(); }
 }
-function arcArchiveReceipts_(rows) {
+function arcArchiveReceipts_(rows, date) {
   if (rows.length > 36) throw new Error('Too many archive rows');
   const seen = new Set();
   return rows.sort((a, b) => String(a[1]).localeCompare(String(b[1])) || a[2] - b[2])
@@ -231,8 +244,16 @@ function arcArchiveReceipts_(rows) {
       const key = row[1] + ':' + row[2];
       if (seen.has(key) || typeof row[6] !== 'string' ||
           arcArchiveDigest_(row[6]) !== row[5]) throw new Error('Archive conflict');
+      const receipt = JSON.parse(row[6]);
+      const identity = arcArchiveIdentity_(receipt, date);
+      const storedAt = new Date(row[3]).valueOf();
+      const off = new Date(identity.off).valueOf();
+      const captured = new Date(receipt.snapshot.capturedAt).valueOf();
+      if (row[1] !== identity.track || row[2] !== identity.race ||
+          new Date(row[4]).valueOf() !== off || !Number.isFinite(storedAt) ||
+          storedAt < captured || storedAt >= off) throw new Error('Archive metadata conflict');
       seen.add(key);
-      return JSON.parse(row[6]);
+      return receipt;
     });
 }
 function arcArchiveWrite_(kind, date, receipts) {
@@ -242,7 +263,7 @@ function arcArchiveWrite_(kind, date, receipts) {
   if (!lock.tryLock(5000)) throw new Error('Archive busy');
   try {
     const sheet = arcArchiveSheet_(kind), existing = arcArchiveRows_(sheet, date);
-    arcArchiveReceipts_(existing);
+    arcArchiveReceipts_(existing, date);
     const storedKeys = new Set(existing.map(row => row[1] + ':' + row[2]));
     const requestKeys = new Set();
     const additions = [];
@@ -258,16 +279,19 @@ function arcArchiveWrite_(kind, date, receipts) {
     }
     if (storedKeys.size + additions.length > 36) throw new Error('Too many archive rows');
     if (additions.length) {
+      const start = sheet.getLastRow() + 1;
+      sheet.getRange(start, 1, additions.length, 1).setNumberFormat('@');
+      sheet.getRange(start, 4, additions.length, 2).setNumberFormat('@');
       const now = new Date();
       for (const row of additions) {
         if (now >= new Date(row[4])) throw new Error('Not prestart');
         row[3] = now.toISOString();
       }
-      sheet.getRange(sheet.getLastRow() + 1, 1, additions.length,
+      sheet.getRange(start, 1, additions.length,
         ARC_ARCHIVE_HEADERS.length).setValues(additions);
       SpreadsheetApp.flush();
     }
-    return arcArchiveRead_(kind, date);
+    return arcArchiveReceipts_(arcArchiveRows_(sheet, date), date);
   } finally { lock.releaseLock(); }
 }
 /** Private POST reader for the authenticated Render backend. */

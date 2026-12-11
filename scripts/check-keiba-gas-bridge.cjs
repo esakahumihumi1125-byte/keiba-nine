@@ -20,6 +20,7 @@ const hot=msg('jrdb-hotg3','mail-hot','[Jrdb-hotg3 8422] 3回福島2日1R',
  '2026年11月08日 3回福島2日 09:45発走\n１Ｒ\n天候:曇　馬場:稍重');
 const mini=msg('jrdb-minig2','mail-mini','[Jrdb-minig2 8401] 福島2日1R',
  '福島 1R\n09:45発走\n総合 パドック点\n◎ 3　◎ 3(3.3)\n○ 4　○ 4(2.3)\n▲ 5　▲ 5(2.2)\nパドック☆\n15');
+let lockHeld=false;
 const ctx={
  Date:TestDate,JSON,Number,Array,String,Set,Map,Object,Error,
  Utilities:{
@@ -42,15 +43,21 @@ const ctx={
   getProjectTriggers:()=>triggerCount?[{getHandlerFunction:()=> 'syncKeibaMail'}]:[],
   newTrigger:fn=>({timeBased:()=>({everyMinutes:n=>({create:()=>{assert.equal(fn,'syncKeibaMail');assert.equal(n,1);triggerCount++;}})})})
  },
- LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},
+ LockService:{getScriptLock:()=>({
+  tryLock:()=>{if(lockHeld)return false;lockHeld=true;return true},
+  releaseLock:()=>{assert.equal(lockHeld,true);lockHeld=false},
+ })},
  SpreadsheetApp:{
   flush:()=>{},
-  create:name=>{const id='sheet-'+(books.size+1),sheets=new Map();const book={
+  create:name=>{assert.equal(lockHeld,true);const id='sheet-'+(books.size+1),sheets=new Map();const book={
    getId:()=>id,getSheetByName:n=>sheets.get(n)||null,
+   getSpreadsheetTimeZone:()=> 'Asia/Tokyo',
    insertSheet:n=>{const rows=[];const sheet={
     getLastRow:()=>rows.length,
+    getParent:()=>book,
     setFrozenRows:()=>{},
     getRange:(r,c,n,m)=>({
+     setNumberFormat:format=>assert.equal(format,'@'),
      setValues:values=>{for(let i=0;i<n;i++){while(rows.length<r+i)rows.push([]);for(let j=0;j<m;j++)rows[r+i-1][c+j-1]=values[i][j];}return sheet;},
      getValues:()=>Array.from({length:n},(_,i)=>Array.from({length:m},(_,j)=>rows[r+i-1]?.[c+j-1]??''))
     })};sheets.set(n,sheet);return sheet;}
@@ -132,6 +139,20 @@ assert.equal(post({action:'archive_write',kind:'research79',date:'20261108',
  'research79 compact day must use its separate archive sheet');
 assert.equal(post({action:'archive_read',kind:'research79',date:'20261108',token})
  .receipts.length,1);
+const research=books.get(db.get('ARC_RACE_ARCHIVE_SPREADSHEET_ID')).getSheetByName('79点研究固定');
+for(const previousCell of [20261108,new TestDate('2026-11-07T15:00:00Z')]){
+ research.getRange(2,1,1,1).setValues([[previousCell]]);
+ assert.deepEqual(post({action:'archive_write',kind:'research79',date:'20261108',
+  token,receipts:[researchReceipt]}).receipts,[researchReceipt]);
+ assert.equal(research.getLastRow(),2,'legacy cell type cannot hide the first receipt');
+}
+research.getRange(2,3,1,1).setValues([[2]]);
+assert.equal(post({action:'archive_read',kind:'research79',date:'20261108',token}).ok,false,
+ 'race column must agree with the original receipt');
+research.getRange(2,3,1,1).setValues([[1]]);
+research.getRange(2,4,1,1).setValues([['2026-11-08T00:45:00.000Z']]);
+assert.equal(post({action:'archive_read',kind:'research79',date:'20261108',token}).ok,false,
+ 'a timestamp at the start cannot pass as a prestart write');
 assert.equal(post({action:'archive_read',kind:'research79',date:'2026-11-08',token}).ok,
  false,'research79 must not accept the prestart date representation');
 assert.equal(post({action:'archive_read',kind:'prestart',date:'20261108',token}).ok,
