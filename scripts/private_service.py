@@ -144,6 +144,7 @@ from research_batch_demo import build_demo_batch, render_batch_html, CSS as BATC
 from research_validation_demo import build_validation_review, render_validation_html
 from operator_factor_intake import validate_operator_factor_note
 from manual_ticket_book import HTML as TICKET_HTML, JS as TICKET_JS, CSS as TICKET_CSS
+from owner_pat_preparation import HTML as PAT_PREP_HTML, JS as PAT_PREP_JS
 from jrdb_mail_local_import import HTML as MAIL_HTML, JS as MAIL_JS, CSS as MAIL_CSS
 from jrdb_final_numbers_manual import HTML as NUMBERS_HTML, JS as NUMBERS_JS, CSS as NUMBERS_CSS
 from jra_official_pdf_ui import HTML as JRA_PDF_HTML, JS as JRA_PDF_JS, CSS as JRA_PDF_CSS
@@ -1619,6 +1620,7 @@ def create_app(settings=None):
             # Both JS bundles are static; all actual purchase entries remain in
             # localStorage on the owner's browser, never in this Render service.
             notebook = TICKET_HTML.replace('</main>', PURCHASE_HTML + '</main>')
+            notebook = notebook.replace('<button id="mSave"', PAT_PREP_HTML + '<button id="mSave"', 1)
             notebook = notebook.replace('__OWNER_RELEASE__', release_tag)
             notebook = notebook.replace(
                 '<section id="formationPanel">',
@@ -1628,11 +1630,11 @@ def create_app(settings=None):
                 '<section><h2>本人用の一括バックアップ</h2><p class="muted">端末を変える前に、下書き・実購入記録・署名付きの研究例など15種類を端末内でまとめて保存できます。</p><a href="/owner-backup">15種類をまとめてバックアップ・復元</a></section><section id="savedPanel">')
             notebook = notebook.replace(
                 '<script src="/my-tickets.js" defer></script>',
-                '<script src="/my-tickets.js?v=drafts-v2" defer></script>'
+                '<script src="/my-tickets.js?v=drafts-v3" defer></script>'
                 '<script src="/my-purchases.js?v=ledger-v2" defer></script><script src="/owner-update.js" defer></script>')
             content, mime = {
                 '/my-tickets': (notebook, 'text/html; charset=utf-8'),
-                '/my-tickets.js': (TICKET_JS + '\n' + TICKET_HANDOFF_JS, 'text/javascript; charset=utf-8'),
+                '/my-tickets.js': (TICKET_JS + '\n' + PAT_PREP_JS + '\n' + TICKET_HANDOFF_JS, 'text/javascript; charset=utf-8'),
                 '/my-tickets.css': (TICKET_CSS + PURCHASE_CSS, 'text/css; charset=utf-8'),
                 '/my-purchases.js': (PURCHASE_JS, 'text/javascript; charset=utf-8'),
             }[path]
