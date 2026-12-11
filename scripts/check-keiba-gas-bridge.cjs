@@ -21,7 +21,8 @@ const hot=msg('jrdb-hotg3','mail-hot','[Jrdb-hotg3 8422] 3回福島2日1R',
  '2026年11月08日 3回福島2日 09:45発走\n１Ｒ\n天候:曇　馬場:稍重');
 const mini=msg('jrdb-minig2','mail-mini','[Jrdb-minig2 8401] 福島2日1R',
  '福島 1R\n09:45発走\n総合 パドック点\n◎ 3　◎ 3(3.3)\n○ 4　○ 4(2.3)\n▲ 5　▲ 5(2.2)\nパドック☆\n15');
-let lockHeld=false;
+let lockHeld=false,sheetsAuthorized=true,scopeRequests=0;
+const sheetsScopes=['https://www.googleapis.com/auth/spreadsheets'];
 const ctx={
  Date:TestDate,JSON,Number,Array,String,Set,Map,Object,Error,
  Utilities:{
@@ -41,6 +42,14 @@ const ctx={
  GmailApp:{search:q=>
   [{getMessages:()=>q.includes('jrdb-minig2')?[mini]:[hot]}]},
  ScriptApp:{
+  AuthMode:{FULL:'full'},AuthorizationStatus:{NOT_REQUIRED:'granted',REQUIRED:'required'},
+  getAuthorizationInfo:(mode,scopes)=>{
+   assert.equal(mode,'full');assert.deepEqual([...scopes],sheetsScopes);
+   return {getAuthorizationStatus:()=>sheetsAuthorized?'granted':'required'};
+  },
+  requireScopes:(mode,scopes)=>{
+   assert.equal(mode,'full');assert.deepEqual([...scopes],sheetsScopes);scopeRequests++;
+  },
   getProjectTriggers:()=>triggerCount?[{getHandlerFunction:()=> 'syncKeibaMail'}]:[],
   newTrigger:fn=>({timeBased:()=>({everyMinutes:n=>({create:()=>{assert.equal(fn,'syncKeibaMail');assert.equal(n,1);triggerCount++;}})})})
  },
@@ -130,6 +139,18 @@ print(json.dumps(issued['receipts']))
 }
 const [receipt]=issuedPrestart('2026-11-08','福島',1);
 assert.ok(receipt.snapshot.lockedAt);
+sheetsAuthorized=false;
+assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token}),{ok:false},
+ 'an empty, unauthorized archive does not look ready');
+assert.deepEqual(post({action:'archive_write',kind:'prestart',date:'2026-11-08',token,
+ receipts:[receipt]}),{ok:false},'an unauthorized write does not touch Sheets');
+assert.equal(books.size,0);
+assert.equal(post({action:'read',date:'2026-11-08',token}).races.length,1,
+ 'missing Sheets permission does not disable the mail reader');
+ctx.authorizeArcRaceSheets();
+assert.equal(scopeRequests,1);
+assert.equal(books.size,0,'the editor authorization helper does not initialize Sheets');
+sheetsAuthorized=true;
 for(const [kind,date] of [['prestart','2026-11-08'],['research79','20261108']]){
  assert.deepEqual(post({action:'archive_read',kind,date,token}).receipts,[]);
  assert.equal(books.size,0,'reading an uninitialized archive never creates it');

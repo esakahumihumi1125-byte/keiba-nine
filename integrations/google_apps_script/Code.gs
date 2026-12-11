@@ -13,6 +13,7 @@ const KEIBA_TZ = 'Asia/Tokyo';
 const KEIBA_SCHEMA = 'keiba-nine-mail-bridge-v1';
 const ARC_ARCHIVE_SCHEMA = 'arc-race-google-archive-v1';
 const ARC_ARCHIVE_KINDS = ['prestart', 'research79'];
+const ARC_SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 const ARC_ARCHIVE_HEADERS = ['race_day', 'track', 'race_no', 'stored_at',
                              'scheduled_off_at', 'receipt_sha256', 'receipt_json'];
 // All 10 JRA tracks. Race/date/time still must match the private forecast.
@@ -160,6 +161,10 @@ function keibaSecureCompare_(actual, expected) {
   for (let i = 0; i < Math.max(actual.length, expected.length); i++)
     mismatch |= (actual.charCodeAt(i) || 0) ^ (expected.charCodeAt(i) || 0);
   return mismatch === 0;
+}
+/** Run from the Apps Script editor to grant Sheets access without writing. */
+function authorizeArcRaceSheets() {
+  ScriptApp.requireScopes(ScriptApp.AuthMode.FULL, [ARC_SHEETS_SCOPE]);
 }
 function arcArchiveSheet_(kind, initialize) {
   if (!ARC_ARCHIVE_KINDS.includes(kind)) throw new Error('Bad archive kind');
@@ -332,6 +337,11 @@ function doPost(e) {
       if (!ARC_ARCHIVE_KINDS.includes(body.kind)) throw new Error('Bad archive kind');
       if (!arcArchiveDateValid_(body.date, body.kind === 'research79'))
         throw new Error('Bad archive date');
+      check = 'archive_sheets_authorization';
+      const auth = ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL, [ARC_SHEETS_SCOPE]);
+      if (auth.getAuthorizationStatus() !== ScriptApp.AuthorizationStatus.NOT_REQUIRED)
+        throw new Error('Sheets permission required');
+      check = 'archive_storage';
       const receipts = body.action === 'archive_write'
         ? arcArchiveWrite_(body.kind, body.date, body.receipts)
         : arcArchiveRead_(body.kind, body.date);
