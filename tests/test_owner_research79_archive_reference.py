@@ -84,6 +84,22 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
         self.assertEqual(report["pendingStakeYen"], 300)
         self.assertIsNone(report["candidateReturnedYen"])
 
+    def test_refund_race_compares_payout_separately_without_settling(self):
+        html = source().replace("</table>", "<tr><td>除外</td><td>1</td></tr></table>", 1)
+        html = html.replace("<h2>勝馬の紹介",
+                            "<div>返還</div><div>返還馬番　1番</div><h2>勝馬の紹介")
+        for page, expected in ((html, 74970), (html.replace("7-8-2", "1-8-2"), 0)):
+            with self.subTest(expected=expected):
+                report = review_archived_reference_batch(
+                    {}, COMPACT, now=NOW, read=lambda *_: [record()], resolve=resolve,
+                    probe=lambda *args: parse_public_result_candidate(page, *args))
+                self.assertEqual(report["pendingRaces"], 1)
+                self.assertEqual(report["pendingStakeYen"], 300)
+                self.assertEqual(report["displayedRefundYen"], 100)
+                self.assertEqual(report["refundRaceCandidatePayoutYen"], expected)
+                self.assertIsNone(report["candidateReturnedYen"])
+                self.assertIsNone(report["officialRoiPercent"])
+
     def test_access_denial_stops_remaining_result_reads_in_batch(self):
         probe = Mock(side_effect=JraSourceAccessDenied("denied"))
         report = review_archived_reference_batch(

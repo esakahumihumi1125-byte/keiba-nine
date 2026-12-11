@@ -39,12 +39,13 @@ class JraSourceAccessDenied(JraPublicProbeError):
 
 
 class JraRefundReviewRequired(JraPublicProbeError):
-    """Refund-sensitive page; expose only unambiguous nonstarter numbers."""
+    """Refund-sensitive page with optional, cross-checked reference payouts."""
 
-    def __init__(self, message, nonstarters=(), refund_numbers=()):
+    def __init__(self, message, nonstarters=(), refund_numbers=(), trifecta_candidates=None):
         super().__init__(message)
         self.nonstarters = nonstarters
         self.refund_numbers = refund_numbers
+        self.trifecta_candidates = trifecta_candidates
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -216,6 +217,18 @@ def _payouts(section, kind):
     return out
 
 
+def _checked_payouts(section, rows):
+    trifecta = _payouts(section, "3連単")
+    trio = _payouts(section, "3連複")
+    try:
+        podium = podium_payout_consistency(rows, trifecta, trio)
+    except PodiumConsistencyError:
+        raise JraPublicProbeError(
+            "Finishing table and payouts could not be independently reconciled"
+        ) from None
+    return trifecta, trio, podium
+
+
 def parse_public_result_candidate(html, url, date, track, race):
     """Extract candidate payouts from known JRA page; NEVER certify results.
 
@@ -270,16 +283,20 @@ def parse_public_result_candidate(html, url, date, track, race):
         refund_numbers = () if any(
             marker in before_payouts or marker in payout_section for marker in special
         ) else _refund_numbers(payout_section, nonstarters)
+        refund_trifecta = None
+        if refund_numbers:
+            payout_rows = re.split(r"(?m)^[^\S\n]*返還[^\S\n]*$",
+                                   payout_section, maxsplit=1)[0]
+            try:
+                trip, trio, _ = _checked_payouts(payout_rows, p.rows)
+            except JraPublicProbeError:
+                pass
+            else:
+                if all(set(refund_numbers).isdisjoint(row["ticket"]) for row in trip + trio):
+                    refund_trifecta = trip
         raise JraRefundReviewRequired("Refund/special settlement needs manual source review",
-                                      nonstarters, refund_numbers)
-    trifecta = _payouts(payout_section, "3連単")
-    trio = _payouts(payout_section, "3連複")
-    try:
-        podium = podium_payout_consistency(p.rows, trifecta, trio)
-    except PodiumConsistencyError:
-        raise JraPublicProbeError(
-            "Finishing table and payouts could not be independently reconciled"
-        ) from None
+                                      nonstarters, refund_numbers, refund_trifecta)
+    trifecta, trio, podium = _checked_payouts(payout_section, p.rows)
     return {
         "version": VERSION, "date": date, "track": track, "race": race,
         "trifectaCandidates": trifecta, "trioCandidates": trio,
