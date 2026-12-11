@@ -138,6 +138,13 @@ class OwnerArchiveTests(unittest.TestCase):
                    return_value=self.receipts) as read:
             self.assertEqual(read_day(config, self.password, DAY), self.receipts)
             read.assert_called_once_with(config, "prestart", DAY)
+        with (patch("owner_receipt_archive.read_google_day",
+                    return_value=self.receipts) as read,
+              patch("owner_receipt_archive.save_google_first") as save):
+            self.assertEqual(save_first_and_read(config, self.password, DAY, []),
+                             self.receipts)
+            read.assert_called_once_with(config, "prestart", DAY)
+            save.assert_not_called()
         changed = copy.deepcopy(self.receipts)
         changed[0]["signature"] = "0" * 64
         with patch("owner_receipt_archive.read_google_day", return_value=changed):

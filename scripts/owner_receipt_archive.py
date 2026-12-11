@@ -158,6 +158,8 @@ def save_first_and_read(settings, password, day, new_receipts, connect=None):
     try:
         verify_preview_receipts(new_receipts, password, day)
         if google_archive_enabled(settings) and settings.get(FLAG) != "1":
+            if not new_receipts:
+                return read_day(settings, password, day)
             saved = save_google_first(settings, "prestart", day, new_receipts)
             verify_preview_receipts(saved, password, day)
             requested = {(p["snapshot"]["track"], p["snapshot"]["race"])
