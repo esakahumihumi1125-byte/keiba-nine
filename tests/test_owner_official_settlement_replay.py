@@ -15,7 +15,7 @@ from owner_official_settlement_replay import (
     SCHEMA, SettlementReplayError, replay_attested_settlements,
     sign_authenticated_source_record,
 )
-from owner_prestart_receipt import issue_preview_receipts
+from owner_prestart_receipt import issue_preview_receipts, _sign
 from test_owner_prestart_receipt import DAY, forecast, sample_race
 from test_private_service import SETTINGS
 
@@ -164,6 +164,30 @@ class MultiWinnerSettlementReplayTests(unittest.TestCase):
         self.assertEqual(out["refundYen"], 0)
         self.assertEqual(out["cancelledRaces"], 0)
         self.assertTrue(all(r["refundYen"] is None and r["payoutYen"] is None for r in out["races"]))
+
+    def test_missing_pool_excludes_locked_race_from_roi_until_all_tickets_resolve(self):
+        first = receipts()[0]
+        snapshot = first["snapshot"]
+        snapshot["trioTickets"] = [[1, 2, 4], [1, 2, 5]]
+        first["signature"] = _sign(snapshot, PASS)
+        source = payload()
+        source["trioRefunds"] = [{"ticket": [1, 2, 5]}]
+        pending = replay_attested_settlements(
+            [first], PASS, DAY, [attest(source)], RESULT_SECRET, now=NOW)
+        self.assertEqual(pending["pendingRaces"], 1)
+        self.assertEqual(pending["pendingStakeYen"], 1000)
+        self.assertEqual(pending["grossStakeYen"], 0)
+        self.assertIsNone(pending["replayRoiPercent"])
+
+        for outcome, returned in (
+                ({"trioPayouts": [{"ticket": [1, 2, 4], "payoutYen": 2500}]}, 77670),
+                ({"trioRefunds": [{"ticket": [1, 2, 4]}, {"ticket": [1, 2, 5]}]}, 75270)):
+            with self.subTest(outcome=outcome):
+                complete = replay_attested_settlements(
+                    [first], PASS, DAY, [attest({**source, **outcome})], RESULT_SECRET, now=NOW)
+                self.assertEqual(complete["attestedReplayRaces"], 1)
+                self.assertEqual(complete["grossStakeYen"], 1000)
+                self.assertEqual(complete["returnedYen"], returned)
 
     def test_signed_source_and_frozen_ticket_tampering_are_rejected(self):
         original = receipts()

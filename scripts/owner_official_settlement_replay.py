@@ -221,7 +221,20 @@ def replay_attested_settlements(receipts, receipt_secret, day,
             raise SettlementReplayError("Frozen ticket list invalid") from None
         stake = STAKE * (len(three) + len(trio))
         verified = signed.get(race)
-        if verified is None:
+        complete = False
+        if verified is not None:
+            payload, collected, finalized, tr_payout, tri_payout, tr_ref, tri_ref = verified
+            # A cancellation can be finalized before off, after the forecast.
+            cancelled = payload["status"] == "cancelled"
+            if (locked >= off or finalized <= locked or collected <= locked
+                    or (not cancelled and (finalized <= off or collected <= off))):
+                raise SettlementReplayError("Result chronology conflicts with locked forecast")
+            # A signed result can cover one pool while the other is missing.
+            # Without payouts, only an explicit refund can resolve each ticket.
+            complete = cancelled or (
+                (tr_payout or all(ticket in tr_ref for ticket in three))
+                and (tri_payout or all(ticket in tri_ref for ticket in trio)))
+        if not complete:
             pending += 1
             pending_stake += stake
             out.append({"track": race[1], "race": race[2],
@@ -232,15 +245,7 @@ def replay_attested_settlements(receipts, receipt_secret, day,
                         "trifectaHit": None, "trioHit": None,
                         "refundedTicketCount": None})
             continue
-        payload, collected, finalized, tr_payout, tri_payout, tr_ref, tri_ref = verified
-        # Cancellation may be officially announced before scheduled off.
-        # It must still postdate the immutable forecast; ordinary results
-        # always require finality and collection strictly after off.
-        if (locked >= off or finalized <= locked or collected <= locked
-                or (payload["status"] != "cancelled"
-                    and (finalized <= off or collected <= off))):
-            raise SettlementReplayError("Result chronology conflicts with locked forecast")
-        if payload["status"] == "cancelled":
+        if cancelled:
             cancelled_races += 1
             tr_ref = dict.fromkeys(three, STAKE)
             tri_ref = dict.fromkeys(trio, STAKE)
@@ -265,7 +270,7 @@ def replay_attested_settlements(receipts, receipt_secret, day,
             "ticketCount": len(three) + len(trio),
             "grossStakeYen": stake, "returnedYen": returned,
             "pendingStakeYen": 0, "payoutYen": payout,
-            "refundYen": refund_yen, "raceCancelled": payload["status"] == "cancelled",
+            "refundYen": refund_yen, "raceCancelled": cancelled,
             "trifectaHit": bool(three_hits), "trioHit": bool(winning_trios),
             "refundedTicketCount": refunds,
         })
