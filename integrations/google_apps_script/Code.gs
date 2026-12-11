@@ -226,7 +226,16 @@ function arcArchiveRows_(sheet, date) {
       const cell = row[0];
       const day = cell instanceof Date ? Utilities.formatDate(cell, timezone, 'yyyy-MM-dd')
         : Number.isInteger(cell) ? String(cell) : cell;
-      return day === iso || day === compact;
+      if (day === iso || day === compact) return true;
+      // A changed day cell must not hide the original receipt from deduplication.
+      const content = row[6];
+      if (typeof content === 'string' &&
+          (content.includes(JSON.stringify(iso)) || content.includes(JSON.stringify(compact)))) {
+        const snapshot = JSON.parse(content)?.snapshot;
+        if (snapshot && (snapshot.date === iso || snapshot.date === compact))
+          throw new Error('Archive metadata conflict');
+      }
+      return false;
     });
 }
 function arcArchiveRead_(kind, date) {
