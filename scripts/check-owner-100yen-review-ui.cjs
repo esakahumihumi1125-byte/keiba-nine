@@ -27,6 +27,14 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   const wait=pending;pending=null;
   if(wait)await wait;
   if(url.startsWith('/api/owner-research79-archive-review?'))return archiveReview(url,opts);
+  if(url.startsWith('/api/owner-prestart-storage-status?')){
+   const research=url.endsWith('&kind=research79');
+   return {ok:true,json:async()=>({
+    version:research?'owner-research79-storage-status-1':'owner-prestart-storage-status-2',
+    date:'2026-11-08',providerRequests:0,officialJraVerified:false,actualPurchase:false,
+    archiveEnabled:true,verifiedServerSignedRaceCount:research?2:0
+   })};
+  }
   if(url==='/api/jra/day-result-links')return {ok:!!dayLinksFixture,json:async()=>dayLinksFixture};
   if(url.startsWith('/api/jra/result-candidate?')||url.startsWith('/api/jra/result-auto-candidate?'))return {
     ok:!!jraResultFixture&&!jraResultFixture.code,
@@ -82,10 +90,13 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
     officialSourceAccess:'available_or_unchecked',
     nextOffset:offset===0?4:null,settlementReady:false,officialJraVerified:false,officialRoiPercent:null})};
   });
+ await archiveDay.get('archiveConnectionCheck').onclick();
+ assert.match(archiveDay.get('archiveConnectionResult').textContent,/2項目：保存0R.*79点：署名確認 2R/);
  await archiveDay.get('archive79Review').onclick();
  assert.match(archiveDay.get('archive79Status').textContent,/5R中 5R確認.*参考照合 3R.*700円.*2R.*200円.*参考返還 200円.*参考払戻 250円/);
  assert.match(archiveDay.get('archive79Status').textContent,/一致 1\/3R.*仮想投資 300円.*参考収支 400円.*参考回収率 233.3%/);
  archiveDay.get('day').onchange();
+ assert.equal(archiveDay.get('archiveConnectionResult').textContent,'');
  assert.equal(archiveDay.get('archive79Status').textContent,'');
  let deniedReads=0;
  const deniedArchive=boot('?date=2026-11-08',null,null,null,null,null,null,

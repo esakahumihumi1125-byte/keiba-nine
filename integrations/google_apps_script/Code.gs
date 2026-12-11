@@ -161,7 +161,7 @@ function keibaSecureCompare_(actual, expected) {
     mismatch |= (actual.charCodeAt(i) || 0) ^ (expected.charCodeAt(i) || 0);
   return mismatch === 0;
 }
-function arcArchiveSheet_(kind) {
+function arcArchiveSheet_(kind, initialize) {
   if (!ARC_ARCHIVE_KINDS.includes(kind)) throw new Error('Bad archive kind');
   const properties = PropertiesService.getScriptProperties();
   let id = properties.getProperty('ARC_RACE_ARCHIVE_SPREADSHEET_ID');
@@ -169,13 +169,14 @@ function arcArchiveSheet_(kind) {
   if (id) {
     book = SpreadsheetApp.openById(id);
   } else {
+    if (!initialize) return null;
     book = SpreadsheetApp.create('ARC RACE 発走前固定記録');
     id = book.getId();
     properties.setProperty('ARC_RACE_ARCHIVE_SPREADSHEET_ID', id);
   }
   const name = kind === 'prestart' ? '発走前固定' : '79点研究固定';
   let sheet = book.getSheetByName(name);
-  if (!sheet) {
+  if (!sheet && initialize) {
     sheet = book.insertSheet(name);
     sheet.getRange(1, 1, 1, ARC_ARCHIVE_HEADERS.length)
       .setValues([ARC_ARCHIVE_HEADERS]);
@@ -229,11 +230,12 @@ function arcArchiveRows_(sheet, date) {
     });
 }
 function arcArchiveRead_(kind, date) {
-  // The first check may initialize the archive, so it uses the write lock too.
+  // Serialize reads with the first write, but never initialize on a read.
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) throw new Error('Archive busy');
   try {
-    return arcArchiveReceipts_(arcArchiveRows_(arcArchiveSheet_(kind), date), date);
+    const sheet = arcArchiveSheet_(kind, false);
+    return sheet ? arcArchiveReceipts_(arcArchiveRows_(sheet, date), date) : [];
   } finally { lock.releaseLock(); }
 }
 function arcArchiveReceipts_(rows, date) {
@@ -262,7 +264,7 @@ function arcArchiveWrite_(kind, date, receipts) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) throw new Error('Archive busy');
   try {
-    const sheet = arcArchiveSheet_(kind), existing = arcArchiveRows_(sheet, date);
+    const sheet = arcArchiveSheet_(kind, true), existing = arcArchiveRows_(sheet, date);
     arcArchiveReceipts_(existing, date);
     const storedKeys = new Set(existing.map(row => row[1] + ':' + row[2]));
     const requestKeys = new Set();

@@ -24,6 +24,8 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p id="status" class="muted" role="status">開催日を選んで確認してください。</p><p class="muted">端末内だけの固定記録は、別端末・ブラウザでは見られない場合があります。<a href="/owner-backup">発走前記録のバックアップ・復元</a></p></section>
 <section><h2>サーバーに発走前保存した79点予想</h2>
 <button type="button" id="archive79Review">この日のJRA結果と参考照合</button>
+<button type="button" id="archiveConnectionCheck">2項目・79点の発走前保存を確認</button>
+<p class="muted" id="archiveConnectionResult" role="status"></p>
 <p class="muted" id="archive79Status" role="status"></p></section>
 <div id="research79Index"></div>
 <section><h2>全体の集計</h2>
@@ -1220,8 +1222,40 @@ if(fromForecast&&selected[2]){
 }
 const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
 let archiveReviewRequest=0;
+let archiveCheckRequest=0;
+const archiveCheckButton=$('archiveConnectionCheck'), archiveCheckResult=$('archiveConnectionResult');
+archiveCheckButton.onclick=async()=>{
+ const day=$('day').value, now=++archiveCheckRequest;
+ if(!validDay(day))return;
+ archiveCheckButton.disabled=true;
+ archiveCheckResult.textContent='署名付きの保存記録を確認中…';
+ const check=async(is79)=>{
+  try{
+   const response=await fetch('/api/owner-prestart-storage-status?date='+encodeURIComponent(day)+
+     (is79?'&kind=research79':''),{credentials:'same-origin',cache:'no-store',
+      headers:{'X-Keiba-Request':'private','Accept':'application/json'}});
+   if(!response.ok)return '確認できません';
+   const data=await response.json();
+   if(data.version!==(is79?'owner-research79-storage-status-1':'owner-prestart-storage-status-2')||
+      data.date!==day||data.providerRequests!==0||data.actualPurchase!==false||
+      data.officialJraVerified!==false)return '確認できません';
+   if(data.archiveEnabled===false)return '未設定';
+   const count=data.verifiedServerSignedRaceCount;
+   if(data.archiveEnabled!==true||!Number.isInteger(count)||count<0||count>36)
+    return '確認できません';
+   return count?'署名確認 '+count+'R':'保存0R';
+  }catch(_){return '確認できません';}
+ };
+ const [basic,research]=await Promise.all([check(false),check(true)]);
+ if(now!==archiveCheckRequest||day!==$('day').value)return;
+ archiveCheckResult.textContent='2項目：'+basic+' ／ 79点：'+research;
+ archiveCheckButton.disabled=false;
+};
 function resetArchiveReview(){
  archiveReviewRequest++;
+ archiveCheckRequest++;
+ archiveCheckButton.disabled=false;
+ archiveCheckResult.textContent='';
  $('archive79Review').disabled=false;
  $('archive79Status').textContent='';
 }

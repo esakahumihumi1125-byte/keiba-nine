@@ -107,6 +107,10 @@ assert.equal(JSON.stringify(reply).includes('3.3'),false,'no proprietary score')
 const receipt={snapshot:{date:'2026-11-08',track:'福島',race:1,
  capturedAt:'2026-11-08T00:29:00.000Z',scheduledOffAt:'2026-11-08T00:45:00.000Z'},
  signature:'a'.repeat(64)};
+for(const [kind,date] of [['prestart','2026-11-08'],['research79','20261108']]){
+ assert.deepEqual(post({action:'archive_read',kind,date,token}).receipts,[]);
+ assert.equal(books.size,0,'reading an uninitialized archive never creates it');
+}
 const archived=post({action:'archive_write',kind:'prestart',date:'2026-11-08',
  token,receipts:[receipt]});
 assert.equal(archived.schema,'arc-race-google-archive-v1');

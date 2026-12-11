@@ -1816,6 +1816,10 @@ def create_app(settings=None):
                                 {'error': '本人専用サービスでのみ利用できます。'})
             query = parse_qs(environ.get('QUERY_STRING', ''),
                              keep_blank_values=True)
+            kind = query.pop('kind', None)
+            if kind is not None and kind != ['research79']:
+                return response('400 Bad Request',
+                                {'error': '固定記録の種別を確認してください。'})
             if set(query) != {'date'} or len(query['date']) != 1:
                 return response('400 Bad Request',
                                 {'error': '開催日を正しく選択してください。'})
@@ -1829,6 +1833,22 @@ def create_app(settings=None):
             except ValueError:
                 return response('400 Bad Request',
                                 {'error': '開催日を正しく選択してください。'})
+            if kind is not None:
+                enabled = research79_archive_enabled(settings)
+                count = None
+                if enabled:
+                    try:
+                        count = len(read_research79_day(settings, selected.replace('-', '')))
+                    except ArchiveUnavailable:
+                        return response('503 Service Unavailable', {
+                            'error': '79点固定記録を安全に確認できません。'})
+                return response('200 OK', {
+                    'version': 'owner-research79-storage-status-1',
+                    'date': selected, 'archiveEnabled': enabled,
+                    'verifiedServerSignedRaceCount': count,
+                    'officialJraVerified': False, 'providerRequests': 0,
+                    'actualPurchase': False,
+                })
             setup = archive_setup_status(settings)
             if not archive_enabled(settings):
                 return response('200 OK', {
