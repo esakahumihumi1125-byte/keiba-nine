@@ -8,7 +8,7 @@ const localStorage={
  setItem(k,v){writes.push(k);storage.set(k,v)}
 };
 function boot(confirmDecision=true,hash='',handoff=null){
- const nodes=new Map();
+ const nodes=new Map(), copied=[];
  const transientKey='keiba-nine-scorecard-bulk-transfer-v1';
  const transient=new Map(handoff?[[transientKey,JSON.stringify(handoff)]]:[]);
  const transientWrites=[];
@@ -27,9 +27,10 @@ function boot(confirmDecision=true,hash='',handoff=null){
  const URL={createObjectURL(x){urls.push(x);return 'blob:synthetic'},revokeObjectURL(x){urls.push(x)}};
  vm.runInNewContext(js,{document:{getElementById:el,createElement:element},
   localStorage,sessionStorage,Date,Set,Number,String,JSON,Blob,URL,URLSearchParams,
+  navigator:{clipboard:{writeText:async value=>copied.push(value)}},
   window:{location:{assign:u=>navigation.push(u),hash,pathname:'/my-tickets',search:''},
           history:{replaceState:()=>{}}},confirm:msg=>typeof confirmDecision==='function'?confirmDecision(msg):confirmDecision,prompt:()=>reply,console});
- return {el,nodes,urls,navigation,transient,transientWrites,setPrompt:s=>{reply=s}};
+ return {el,nodes,urls,navigation,transient,transientWrites,copied,setPrompt:s=>{reply=s}};
 }
 const first=boot(),$=first.el;
 assert.equal(typeof $('mImport').onchange,'function','JSON restore must be available immediately on first load');
@@ -903,4 +904,36 @@ storage.delete(SCRATCH);
 assert.equal(storage.get(purchaseKey),beforeScratchPurchase);
 
 }
-console.log('Manual private 3連単 notebook: 35+ offline points, storage, date and safety checks passed');
+async function checkPatPreparation(){
+ const browser=boot(), field=browser.el, savedWrites=writes.length;
+ const day=field('mDate').value;
+ field('mTrack').value='東京';field('mTrack').onchange();
+ field('mRace').value='1';field('mRace').onchange();
+ field('mFirst').children[0].onclick();
+ field('mSecond').children[1].onclick();
+ field('mThird').children[2].onclick();
+ field('mThird').children[3].onclick();
+ const memo=field('mPatMemo'), copy=field('mPatCopy');
+ assert.ok(memo.value.startsWith(day+' 東京1R'));
+ assert.match(memo.value,/2点 × 100円 ＝ 200円/);
+ assert.match(memo.value,/1→2→3\n1→2→4$/);
+ await copy.onclick();
+ assert.deepEqual(browser.copied,[memo.value]);
+ field('mScratchInput').value='3';field('mScratchInput').oninput();
+ assert.equal(memo.value,'');
+ assert.equal(copy.disabled,true);
+ await copy.onclick();
+ assert.equal(browser.copied.length,1);
+ field('mScratchInput').value='';field('mScratchInput').oninput();
+ field('mRace').value='2';field('mRace').onchange();
+ assert.equal(memo.value,'','changing races removes the previous memo');
+ field('mDate').value='2026-10-10';field('mDate').onchange();
+ field('mFirst').children[0].onclick();
+ field('mSecond').children[1].onclick();
+ field('mThird').children[2].onclick();
+ assert.equal(copy.disabled,true,'past races cannot generate an entry memo');
+ assert.equal(writes.length,savedWrites);
+ assert.deepEqual(browser.navigation,[]);
+ console.log('Manual private 3連単 notebook and immediate PAT memo passed');
+}
+checkPatPreparation().catch(error=>{console.error(error);process.exitCode=1});

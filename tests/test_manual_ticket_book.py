@@ -30,7 +30,10 @@ class PrivateManualNotebookTests(unittest.TestCase):
                     self.assertEqual(denied["headers"]["Location"], "/login")
                 else:
                     self.assertTrue(denied["status"].startswith("401"))
-            self.assertIn(b'3', call(self.app, "/my-tickets")["body"])
+            page = call(self.app, "/my-tickets")["body"]
+            self.assertIn(b'id="mPatMemo"', page)
+            self.assertIn(b'href="https://jra.jp/"', page)
+            self.assertIn(b'my-tickets.js?v=drafts-v3', page)
         paid.assert_not_called()
 
     def test_manual_notebook_only_no_prediction_or_purchase_claims(self):
