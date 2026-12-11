@@ -150,6 +150,19 @@ for(const previousCell of [20261108,new TestDate('2026-11-07T15:00:00Z')]){
   token,receipts:[researchReceipt]}).receipts,[researchReceipt]);
  assert.equal(research.getLastRow(),2,'legacy cell type cannot hide the first receipt');
 }
+for(const wrongDay of ['20261109','']){
+ research.getRange(2,1,1,1).setValues([[wrongDay]]);
+ assert.equal(post({action:'archive_read',kind:'research79',date:'20261108',token}).ok,false,
+  'a changed day cell is reported as a conflict');
+ assert.equal(post({action:'archive_write',kind:'research79',date:'20261108',
+  token,receipts:[researchReceipt]}).ok,false,'a hidden receipt cannot be replaced');
+ assert.equal(research.getLastRow(),2,'a changed day does not allow a duplicate');
+}
+research.getRange(2,1,1,1).setValues([['20261108']]);
+assert.deepEqual(post({action:'archive_read',kind:'research79',date:'20261108',token})
+ .receipts,[researchReceipt],'restoring the day recovers the original receipt');
+assert.deepEqual(post({action:'archive_read',kind:'research79',date:'20261109',token})
+ .receipts,[],'another day does not read this receipt');
 research.getRange(2,3,1,1).setValues([[2]]);
 assert.equal(post({action:'archive_read',kind:'research79',date:'20261108',token}).ok,false,
  'race column must agree with the original receipt');
