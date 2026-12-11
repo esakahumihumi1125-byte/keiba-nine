@@ -6,12 +6,14 @@ from urllib.parse import urlencode
 from datetime import date
 from email.message import Message
 from pathlib import Path
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from jra_prestart_card_candidate import (
     MAX_BYTES, JraPrestartCardError, parse_prestart_card_candidate,
     probe_prestart_card, validate_racecard_url,
 )
+from jra_official_result_probe import JraSourceAccessDenied
 
 DAY = "2026-11-14"
 MOBILE = ("https://sp.jra.jp/JRADB/accessD.html?"
@@ -279,6 +281,24 @@ class JraPrestartCardCandidateTests(unittest.TestCase):
             probe_prestart_card(MOBILE, DAY, "京都", 1,
                                 now=date(2026, 12, 1), opener=opener)
         self.assertEqual(len(opener.calls), 1)
+
+    def test_access_refusal_stops_with_one_request_and_safe_diagnostic(self):
+        from private_service import create_app
+        from test_private_service import SETTINGS, call
+        app = create_app(SETTINGS)
+        query = urlencode({"date": DAY, "track": "京都", "race": "1", "url": MOBILE})
+        for code in (403, 429):
+            with self.subTest(code=code), patch("jra_prestart_card_candidate.build_opener") as build:
+                client = build.return_value
+                client.open.side_effect = HTTPError(MOBILE, code, "upstream_private_text", None, None)
+                with self.assertRaises(JraSourceAccessDenied):
+                    probe_prestart_card(MOBILE, DAY, "京都", 1, now=date(2026, 11, 14))
+                client.open.assert_called_once()
+            with patch("private_service.probe_prestart_card", side_effect=JraSourceAccessDenied):
+                response = call(app, "/api/jra/prestart-card-candidate", QUERY_STRING=query)
+                self.assertEqual(response["status"], "503 Service Unavailable")
+                self.assertIn(b"official_source_access_denied", response["body"])
+                self.assertNotIn(b"upstream_private_text", response["body"])
 
     def test_owner_route_is_read_only_single_official_page(self):
         from private_service import create_app

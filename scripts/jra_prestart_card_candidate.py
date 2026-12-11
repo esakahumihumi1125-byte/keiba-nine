@@ -9,11 +9,13 @@ from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 import re
 from urllib.parse import parse_qs, urlsplit
+from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from jra_racecard_cancellation_cue import (
     racecard_cancellation_cue, racecard_number_candidates,
 )
+from jra_official_result_probe import JraSourceAccessDenied
 
 VERSION = "owner-jra-prestart-card-candidate-1"
 HOSTS = frozenset(("www.jra.go.jp", "jra.jp", "sp.jra.jp", "app.jra.jp", "own.jra.jp"))
@@ -238,6 +240,10 @@ def probe_prestart_card(url, requested_date, track, race, *,
             html = body.decode(encoding)
     except JraPrestartCardError:
         raise
+    except HTTPError as exc:
+        if exc.code in (403, 429):
+            raise JraSourceAccessDenied("JRA racecard denied server access") from None
+        raise JraPrestartCardError("JRA racecard could not be read") from None
     except Exception:
         # Never serialize remote exceptions, URLs or HTML to the owner UI.
         raise JraPrestartCardError("JRA racecard could not be read") from None

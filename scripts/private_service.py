@@ -2267,6 +2267,10 @@ def create_app(settings=None):
                     'error': 'JRA公式出馬表のURL・開催日・競馬場・レース番号を確認してください。'})
             try:
                 result = probe_prestart_card(url, date, track, race)
+            except JraSourceAccessDenied:
+                return response('503 Service Unavailable', {
+                    'code': 'official_source_access_denied',
+                    'error': 'JRA公式サイトがサーバーからの出馬表取得を拒否したため、照合は保留です。'})
             except JraPrestartCardError:
                 return response('502 Bad Gateway', {
                     'error': 'JRA出馬表の候補情報を安全に読み取れませんでした。公式ページを直接確認してください。'})
