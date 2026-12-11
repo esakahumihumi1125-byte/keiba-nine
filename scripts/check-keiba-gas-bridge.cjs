@@ -44,6 +44,7 @@ const ctx={
  },
  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},
  SpreadsheetApp:{
+  flush:()=>{},
   create:name=>{const id='sheet-'+(books.size+1),sheets=new Map();const book={
    getId:()=>id,getSheetByName:n=>sheets.get(n)||null,
    insertSheet:n=>{const rows=[];const sheet={
@@ -107,10 +108,22 @@ assert.deepEqual(archived.receipts[0],receipt);
 assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
  token,receipts:[receipt]}).receipts.length,1,'retry must not duplicate');
 const changed=JSON.parse(JSON.stringify(receipt));changed.signature='b'.repeat(64);
-assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
- token,receipts:[changed]}).ok,false,'conflicting duplicate must fail closed');
+assert.deepEqual(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
+ token,receipts:[changed]}).receipts,[receipt],'regeneration returns the original');
 assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token})
  .receipts.length,1);
+const next={snapshot:{...receipt.snapshot,race:2,
+ scheduledOffAt:'2026-11-08T01:15:00.000Z'},signature:'d'.repeat(64)};
+const lateNew={...receipt,snapshot:{...receipt.snapshot,race:3}};
+now='2026-11-08T00:46:00Z';
+assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
+ token,receipts:[next,lateNew]}).ok,false,'a started unrecorded race rejects the batch');
+assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token})
+ .receipts,[receipt],'failed batch leaves the original intact');
+assert.deepEqual(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
+ token,receipts:[changed,next]}).receipts,[receipt,next],
+ 'a previously saved race cannot block a later race');
+now='2026-11-08T00:30:00Z';
 const researchReceipt={snapshot:{date:'20261108',track:'福島',race:1,
  capturedAt:'2026-11-08T00:29:00.000Z',scheduledOffAt:'2026-11-08T00:45:00.000Z'},
  signature:'c'.repeat(64)};
