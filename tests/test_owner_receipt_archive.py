@@ -120,6 +120,12 @@ class OwnerArchiveTests(unittest.TestCase):
         self.assertEqual(ready["storageBackend"], "google_sheets")
         self.assertFalse(ready["requiresOwnerSetup"])
         self.assertEqual(ready["missingEnvironmentKeys"], [])
+        both = archive_setup_status({**google, FLAG: "1"})
+        self.assertEqual(both["storageBackend"], "postgres")
+        self.assertFalse(both["requiresOwnerSetup"])
+        incomplete_postgres = archive_setup_status({**google, FLAG: "1", DSN_KEY: ""})
+        self.assertEqual(incomplete_postgres["storageBackend"], "postgres")
+        self.assertEqual(incomplete_postgres["missingEnvironmentKeys"], [DSN_KEY])
         encoded = json.dumps(ready)
         for secret in (google[GOOGLE_URL], google[GOOGLE_TOKEN], google[SIGNING_KEY],
                        google[DSN_KEY]):

@@ -91,6 +91,27 @@ class OwnerPrestartStorageStatusTests(unittest.TestCase):
                               SETTINGS["KEIBA_OWNER_PASSWORD"]):
                 self.assertNotIn(forbidden, raw)
 
+    def test_google_missing_signing_key_reports_setup_without_reading_archive(self):
+        app = create_app({
+            **SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+            "KEIBA_OWNER_GOOGLE_ARCHIVE_ENABLED": "1",
+            "KEIBA_OWNER_GOOGLE_ARCHIVE_URL":
+                "https://script.google.com/macros/s/synthetic_deploy_identifier/exec",
+            "KEIBA_OWNER_GOOGLE_ARCHIVE_TOKEN": "synthetic_token_" * 3,
+        })
+        with patch("private_service.read_archived_day") as read:
+            response = call(app, self.url, **self.query)
+        self.assertEqual(response["status"], "200 OK")
+        payload = json.loads(response["body"])
+        self.assertIs(payload["archiveEnabled"], False)
+        self.assertIs(payload["persistentStorageReady"], False)
+        self.assertIs(payload["requiresOwnerSetup"], True)
+        self.assertEqual(payload["storageBackend"], "google_sheets")
+        self.assertEqual(payload["missingEnvironmentKeys"],
+                         ["KEIBA_OWNER_RECEIPT_SIGNING_SECRET"])
+        read.assert_not_called()
+        self.assertNotIn(b"synthetic_", response["body"])
+
     def test_mismatch_fails_closed_not_zero(self):
         with (
             patch("private_service.archive_enabled", return_value=True),
