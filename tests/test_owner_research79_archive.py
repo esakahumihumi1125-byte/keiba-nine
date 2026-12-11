@@ -112,6 +112,12 @@ class Research79ArchiveTests(unittest.TestCase):
                    return_value=self.receipts) as read:
             self.assertEqual(read_research79_day(settings, DAY), self.receipts)
             read.assert_called_once_with(settings, "research79", DAY)
+        with (patch("owner_research79_archive.read_google_day",
+                    return_value=self.receipts) as read,
+              patch("owner_research79_archive.save_google_first") as save):
+            self.assertEqual(save_research79_first(settings, DAY, []), self.receipts)
+            read.assert_called_once_with(settings, "research79", DAY)
+            save.assert_not_called()
 
     def test_database_clock_rejects_before_capture_and_after_off(self):
         for now in (NOW - timedelta(seconds=1), NOW + timedelta(days=1)):

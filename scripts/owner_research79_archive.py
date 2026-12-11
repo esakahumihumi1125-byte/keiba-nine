@@ -75,6 +75,8 @@ def save_research79_first(settings, day, receipts, *, connect=None):
         dsn, secret = _configuration(settings)
         snapshots = verify_research6_draft_receipts(receipts, secret, day)
         if dsn is None:
+            if not receipts:
+                return read_research79_day(settings, day)
             saved = save_google_first(settings, "research79", day, receipts)
             verified = verify_research6_draft_receipts(saved, secret, day)
             requested = {(p["track"], p["race"]) for p in snapshots}
