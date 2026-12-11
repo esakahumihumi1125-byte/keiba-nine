@@ -4,6 +4,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -11,7 +12,7 @@ from jra_result_link_resolver import (
     HOME, ResultLinkError, _fetch, resolve_result_link, resolve_day_result_links,
 )
 from test_jra_official_result_probe import DAY, URL, source, MockResponse
-from jra_official_result_probe import parse_public_result_candidate
+from jra_official_result_probe import JraSourceAccessDenied, parse_public_result_candidate
 from private_service import create_app
 from test_private_service import call
 from test_owner_100yen_review_private import settings_for
@@ -96,6 +97,18 @@ class ResultLinkTests(unittest.TestCase):
         self.assertEqual(out["linksFound"], 0)
         self.assertEqual(out["pendingRaces"], 12)
 
+    def test_index_http_denial_stops_day_discovery(self):
+        for status in (403, 429):
+            with self.subTest(status=status), patch("jra_result_link_resolver.build_opener") as build:
+                open_page = build.return_value.open
+                open_page.side_effect = HTTPError(HOME, status, "Denied", None, None)
+                report = resolve_day_result_links(
+                    DAY, [{"track": "京都", "race": n} for n in (8, 9)], today=TODAY)
+                self.assertEqual(report["officialSourceAccess"], "denied")
+                self.assertEqual(report["pendingRaces"], 2)
+                self.assertEqual(report["linksFound"], 0)
+                open_page.assert_called_once()
+
     def test_future_date_does_not_read(self):
         with patch("jra_result_link_resolver._fetch") as get:
             with self.assertRaises(ResultLinkError):
@@ -139,6 +152,12 @@ class ResultLinkTests(unittest.TestCase):
             r = call(app, route, QUERY_STRING=query)
             self.assertEqual(r["status"], "409 Conflict")
             self.assertIn(b"result_link_pending", r["body"])
+            probe.assert_not_called()
+        with patch("private_service.resolve_result_link", side_effect=JraSourceAccessDenied("denied")), \
+             patch("private_service.probe_official_result_page") as probe:
+            r = call(app, route, QUERY_STRING=query)
+            self.assertEqual(r["status"], "503 Service Unavailable")
+            self.assertIn(b"official_source_access_denied", r["body"])
             probe.assert_not_called()
 
 

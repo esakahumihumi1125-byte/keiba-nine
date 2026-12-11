@@ -322,6 +322,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   officialJraVerified:false,settlementReady:false,officialRoiPercent:null,
   researchOnly:true,newJrdbRequests:0,changesExistingReceipts:false};
  for(const [links,expected] of [[dayLinks,/候補一致 1R/],
+  [{...dayLinks,officialSourceAccess:'denied'},/保留 1R/],
   [{...dayLinks,linksFound:0,pendingRaces:1,races:[{track:'京都',race:8,status:'pending',officialResultUrl:null}]},/保留 1R/],
   [{...dayLinks,races:[{...dayLinks.races[0],race:9}]},/安全に実行できませんでした/]]){
   const b=boot('?date=2026-11-08',null,null,null,candidate,null,null,
@@ -338,7 +339,8 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   await button.onclick();
   assert.match(holder.children[0].textContent,expected);
   if(links===dayLinks)assert.match(holder.children[4].textContent,/仮想投資 100円／照合保留分 0円/);
-  else if(links.pendingRaces===1)assert.match(holder.children[4].textContent,/仮想投資 100円／照合保留分 100円/);
+  else if(links.pendingRaces===1||links.officialSourceAccess==='denied')
+   assert.match(holder.children[4].textContent,/仮想投資 100円／照合保留分 100円/);
   assert.equal(b.requests[before].url,'/api/owner-research6-draft-verify');
   assert.equal(b.requests[before+1].url,'/api/jra/day-result-links');
   assert.deepEqual(JSON.parse(b.requests[before+1].opts.body),

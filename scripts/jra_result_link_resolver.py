@@ -7,9 +7,12 @@ import re
 from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from urllib.error import HTTPError
 from urllib.request import Request, build_opener
 
-from jra_official_result_probe import JST, _NoRedirect, _safe_identity, JraPublicProbeError, decode_jra_html
+from jra_official_result_probe import (
+    JST, _NoRedirect, _safe_identity, JraPublicProbeError, JraSourceAccessDenied, decode_jra_html,
+)
 from owner_official_settlement_replay import OFFICIAL_HOSTS, OFFICIAL_CNAME, OFFICIAL_TRACK_CODES
 
 HOME = "https://www.jra.go.jp/"
@@ -111,6 +114,10 @@ def _fetch(url):
             return decode_jra_html(raw, response.headers.get_content_charset())
     except ResultLinkError:
         raise
+    except HTTPError as exc:
+        if exc.code in (403, 429):
+            raise JraSourceAccessDenied("Official result index denied server access") from None
+        raise ResultLinkError("Official index unavailable") from None
     except Exception:
         raise ResultLinkError("Official index unavailable") from None
 
@@ -218,12 +225,17 @@ def resolve_day_result_links(day, races, *, today=None, fetch_html=None):
         return cache[url]
 
     rows = []
+    denied = False
     for track, race in keys:
-        try:
-            url = resolve_result_link(day, track, race, today=now,
-                                      fetch_html=shared_get)
-        except ResultLinkError:
-            url = None
+        url = None
+        if not denied:
+            try:
+                url = resolve_result_link(day, track, race, today=now,
+                                          fetch_html=shared_get)
+            except JraSourceAccessDenied:
+                denied = True
+            except ResultLinkError:
+                pass
         rows.append({"track": track, "race": race,
                      "status": "link_found" if url else "pending",
                      "officialResultUrl": url})
@@ -232,6 +244,7 @@ def resolve_day_result_links(day, races, *, today=None, fetch_html=None):
         "version": "owner-jra-day-result-links-1", "date": day,
         "raceCount": len(rows), "linksFound": found,
         "pendingRaces": len(rows) - found, "indexReadCount": len(cache),
+        "officialSourceAccess": "denied" if denied else "available_or_unchecked",
         "races": rows, "officialJraVerified": False,
         "settlementReady": False, "officialRoiPercent": None,
         "newJrdbRequests": 0, "changesExistingReceipts": False,

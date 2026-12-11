@@ -97,6 +97,20 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
         self.assertEqual(report["races"][0]["status"], "source_access_pending")
         probe.assert_called_once()
 
+    def test_index_denial_keeps_even_previously_found_links_pending(self):
+        def denied_after_first(day, targets, *, today):
+            return {**resolve(day, targets, today=today), "officialSourceAccess": "denied"}
+
+        probe = Mock()
+        report = review_archived_reference_batch(
+            {}, COMPACT, now=NOW, read=lambda *_: [record(8), record(9)],
+            resolve=denied_after_first, probe=probe)
+        self.assertEqual(report["officialSourceAccess"], "denied")
+        self.assertEqual(report["resultReadAttempts"], 0)
+        self.assertEqual(report["pendingStakeYen"], 600)
+        self.assertIsNone(report["candidateReturnedYen"])
+        probe.assert_not_called()
+
     def test_batch_limit_and_no_source_read_for_invalid_or_empty_day(self):
         read = Mock(return_value=[record(n) for n in range(1, 13)])
         pending = Mock(side_effect=lambda day, targets, today: {
