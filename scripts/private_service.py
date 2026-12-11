@@ -2305,6 +2305,11 @@ def create_app(settings=None):
                 try:
                     url = resolve_result_link(date, track, race)
                     validate_jra_result_identity(date, track, race, url)
+                except JraSourceAccessDenied:
+                    return response('503 Service Unavailable', {
+                        'code': 'official_source_access_denied',
+                        'error': 'JRA公式サイトがサーバーからの結果取得を拒否しました。結果待ちとして保留します。',
+                        'officialJraVerified': False, 'settlementReady': False})
                 except (ResultLinkError, JraPublicProbeError):
                     return response('409 Conflict', {
                         'code': 'result_link_pending',

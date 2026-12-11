@@ -79,6 +79,7 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
     targets = [{"track": p["track"], "race": p["race"]} for p in batch]
     index_reads = result_reads = 0
     links = {}
+    source_access_denied = False
     if targets:
         report = (resolve or resolve_day_result_links)(iso, targets, today=today)
         if (not isinstance(report, dict) or report.get("date") != iso
@@ -89,6 +90,7 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
                 or not 0 <= report["indexReadCount"] <= 8):
             raise ResultLinkError("Invalid archived result links")
         index_reads = report["indexReadCount"]
+        source_access_denied = report.get("officialSourceAccess") == "denied"
         expected = {(r["track"], r["race"]) for r in targets}
         for row in report["races"]:
             key = row["track"], row["race"]
@@ -103,10 +105,10 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
             else:
                 raise ResultLinkError("Archive result link invalid")
     rows = []
-    source_access_denied = False
     for p in batch:
         track, race = p["track"], p["race"]
-        row = {"track": track, "race": race, "status": "result_pending",
+        row = {"track": track, "race": race,
+               "status": "source_access_pending" if source_access_denied else "result_pending",
                "fixedStakeYen": p["amountYen"], "candidateReturnedYen": None,
                "matchingCandidateCount": None, "refundAffectedPoints": None,
                "displayedRefundYen": None}

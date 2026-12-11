@@ -943,12 +943,14 @@ async function reviewResearch79Day(day,records,seq,button,holder){
    throw Error('Result link count mismatch');
   const rows=[];
   let checked=0,hits=0,stake=0,returned=0;
+  let sourceDenied=report.officialSourceAccess==='denied';
   // Sequential, bounded to the signed daily set, no retry or paid API.
   for(const {entry,picks} of eligible){
    if(!active())return;
    const p=entry.snapshot,label=p.track+p.race+'R',url=links.get(p.track+'|'+p.race);
    holder.replaceChildren(el('p','参考照合中 '+(rows.length+1)+'/'+eligible.length+'R（未確定）','muted'));
    if(rows.length)holder.append(table(['レース','状態','参考投資','候補払戻'],rows));
+   if(sourceDenied){rows.push([label,'JRA取得拒否・結果待ち','—','—']);continue;}
    if(!url){rows.push([label,'結果リンク未確認','—','—']);continue;}
    try{
     const query='date='+encodeURIComponent(day)+'&track='+encodeURIComponent(p.track)+
@@ -956,7 +958,13 @@ async function reviewResearch79Day(day,records,seq,button,holder){
     const response=await fetch('/api/jra/result-candidate?'+query,{cache:'no-store',credentials:'same-origin',headers});
     if(!active())return;
     if(!response.ok){
-     const deferred=response.status===409?await response.json():null;
+     const deferred=[409,503].includes(response.status)?await response.json():null;
+     if(!active())return;
+     if(response.status===503&&deferred?.code==='official_source_access_denied'){
+      sourceDenied=true;
+      rows.push([label,'JRA取得拒否・結果待ち','—','—']);
+      continue;
+     }
      let status='結果確認待ち';
      if(deferred?.code==='refund_review_required'){
       status='返還確認待ち';
