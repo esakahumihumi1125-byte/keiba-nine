@@ -14,7 +14,7 @@ from owner_prestart_receipt import (
 from owner_google_receipt_archive import (
     google_archive_enabled, google_archive_missing_keys,
     save_google_first, read_google_day,
-    GoogleArchiveUnavailable,
+    GoogleArchiveUnavailable, GoogleArchiveDeadlinePassed,
 )
 
 FLAG = "KEIBA_OWNER_RECEIPT_ARCHIVE_ENABLED"
@@ -37,6 +37,10 @@ WHERE race_day = %s ORDER BY track, race_no
 
 class ArchiveUnavailable(RuntimeError):
     pass
+
+
+class ArchiveDeadlinePassed(ArchiveUnavailable):
+    """The storage clock rejected an expired batch before writing."""
 
 
 def archive_enabled(settings):
@@ -189,6 +193,8 @@ def save_first_and_read(settings, password, day, new_receipts, connect=None):
                 if not requested.issubset(archived):
                     raise ArchiveUnavailable("Receipt archive is incomplete")
                 return saved
+    except GoogleArchiveDeadlinePassed:
+        raise ArchiveDeadlinePassed("Archive batch expired") from None
     except (ArchiveUnavailable, ReceiptError, GoogleArchiveUnavailable):
         raise ArchiveUnavailable("Cannot safely archive receipts") from None
     except Exception:

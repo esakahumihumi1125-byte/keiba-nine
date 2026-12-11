@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from owner_google_receipt_archive import (
-    FLAG, URL_KEY, TOKEN_KEY, GoogleArchiveUnavailable,
+    FLAG, URL_KEY, TOKEN_KEY, GoogleArchiveUnavailable, GoogleArchiveDeadlinePassed,
     google_archive_enabled, save_google_first, read_google_day,
 )
 
@@ -81,6 +81,20 @@ class GoogleReceiptArchiveTests(unittest.TestCase):
         with self.assertRaises(GoogleArchiveUnavailable):
             read_google_day(SETTINGS, "prestart", DAY,
                             opener=lambda *_args, **_kwargs: Reply(b"x" * 250001))
+
+    def test_only_corresponding_write_deadline_uses_the_retry_signal(self):
+        def open_reply(day):
+            return lambda *_args, **_kwargs: Reply(json.dumps({
+                "ok": False, "schema": "arc-race-google-archive-v1",
+                "kind": "prestart", "date": day, "code": "archive_deadline_passed",
+            }).encode())
+
+        with self.assertRaises(GoogleArchiveDeadlinePassed):
+            save_google_first(SETTINGS, "prestart", DAY, [RECEIPT], opener=open_reply(DAY))
+        with self.assertRaises(GoogleArchiveUnavailable) as error:
+            save_google_first(SETTINGS, "prestart", DAY, [RECEIPT],
+                              opener=open_reply("2026-12-13"))
+        self.assertIs(type(error.exception), GoogleArchiveUnavailable)
 
 
 if __name__ == "__main__":
