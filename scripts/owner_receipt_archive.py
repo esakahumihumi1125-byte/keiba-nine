@@ -51,9 +51,7 @@ def archive_setup_status(settings):
             or len(set(secret)) < 16):
         google_missing.append(SIGNING_KEY)
 
-    if google_archive_enabled(settings) and SIGNING_KEY not in google_missing:
-        backend, missing = "google_sheets", []
-    elif settings.get(FLAG) == "1":
+    if settings.get(FLAG) == "1":
         backend = "postgres"
         try:
             archive_config(settings)
@@ -62,6 +60,8 @@ def archive_setup_status(settings):
             # Never disclose which component of a private DSN is invalid.
             missing = [DSN_KEY] + ([SIGNING_KEY]
                                   if SIGNING_KEY in google_missing else [])
+    elif google_archive_enabled(settings):
+        backend, missing = "google_sheets", google_missing
     else:
         backend, missing = "none", google_missing
     return {

@@ -4,6 +4,8 @@
 
 ## iPhone Safariで最初に一度だけすること
 
+既に「競馬ナイン JRDB直前メール連携」がある場合は、そのプロジェクトで現在のコードをバックアップしてから、最新版の [Code.gs](./Code.gs) に差し替えてください。「デプロイ」→「デプロイを管理」から既存のウェブアプリを新しいバージョンに更新し、同じ `/exec` URL、既存の `KEIBA_BRIDGE_TOKEN`、既存のトリガーを使います。手順5で未設定の項目を追加してください。保存記録の検証に使う `KEIBA_OWNER_RECEIPT_SIGNING_SECRET` が既に設定されている場合は、同じ値を使い続けてください。
+
 1. [Google Apps Scriptで新規プロジェクト](https://script.google.com/home/projects/create) を開き、[Code.gs](./Code.gs) のコード全文をコードエディタに貼り付け、保存する。
 2. 関数「createKeibaBridgeToken」を一度実行する。プロジェクト設定（歯車）→スクリプトプロパティに KEIBA_BRIDGE_TOKEN という秘密トークンが作られる。コピーして安全に保存し、チャットやGitHubに貼らない。
 3. 関数「installKeibaMailTrigger」を一度実行し、本人のGoogleアカウントでGmailへのアクセスを許可する。これで1分間隔の自動確認トリガーが作成される。トリガー実行には遅延が生じるため、必ず発走前に完了する保証はない。

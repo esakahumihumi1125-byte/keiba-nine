@@ -1850,7 +1850,9 @@ def create_app(settings=None):
                     'actualPurchase': False,
                 })
             setup = archive_setup_status(settings)
-            if not archive_enabled(settings):
+            if not archive_enabled(settings) or (
+                    setup['storageBackend'] == 'google_sheets'
+                    and setup['requiresOwnerSetup']):
                 return response('200 OK', {
                     'version': 'owner-prestart-storage-status-2',
                     'date': selected, 'archiveEnabled': False,
