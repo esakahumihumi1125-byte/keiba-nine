@@ -363,7 +363,7 @@ function localRecordCoverageNote(day,serverReceipts){
    'Rがあります（未検証）。今回の集計に混ぜず、バックアップ画面で確認してください。':'';
  }catch(_){return ' 端末側の記録形式を確認できません。サーバー記録のみを使用します。';}
 }
-async function signedForPreliminary(day){
+async function signedForPreliminary(day,selectedRace=null){
  // Explicit tap only. Prefer original server archive if it exists.
  const r=await fetch('/api/owner-archive-read?date='+encodeURIComponent(day),{
   cache:'no-store',credentials:'same-origin',
@@ -371,6 +371,7 @@ async function signedForPreliminary(day){
  });
  if(!r.ok)throw Error('固定記録の確認ができません');
  const record=await r.json();
+ let archived=null;
  if(record?.archiveEnabled===true){
   if(record.persistentStorageReady!==true||
      !Array.isArray(record.receipts)||
@@ -378,19 +379,24 @@ async function signedForPreliminary(day){
      record.raceCount!==record.receipts.length||
      record.available!==(record.raceCount>0))
    throw Error('サーバー固定記録の形式が不正');
-  if(record.raceCount>0)
-   return {receipts:record.receipts,source:'サーバー固定',
+  if(record.raceCount>0){
+   archived={receipts:record.receipts,source:'サーバー固定',
     coverageNote:localRecordCoverageNote(day,record.receipts)};
-  // When the archive has 0R, older local-only signed records may exist.
-  // Never merge receipts signed with different keys into one request.
+   if(!selectedRace||expectedPreliminaryRaces(record.receipts,day).has(selectedRace))
+    return archived;
+  }
+  // A single-race review can use its older device receipt when the
+  // archive only has other races. Day totals still use one source.
  }else if(record?.archiveEnabled!==false||record.available!==false||
           record.persistentStorageReady!==false)
   throw Error('固定記録の状態が未確認');
  const raw=localStorage.getItem(LOCKED_STORAGE);
+ if(!raw&&archived)return archived;
  if(!raw||raw.length>650000)throw Error('この端末に署名付き固定記録なし');
  const all=JSON.parse(raw);
  if(!Array.isArray(all)||all.length>360)throw Error('固定記録形式が不正');
  const chosen=all.filter(x=>x?.snapshot?.date===day);
+ if(!chosen.length&&archived)return archived;
  if(chosen.length<1||chosen.length>36)throw Error('対象日の固定記録なし');
  return {receipts:chosen,source:'この端末の固定',coverageNote:' 端末内の記録のみ。別端末の記録は含みません。'};
 }
@@ -1006,10 +1012,10 @@ async function reviewResearch79Day(day,records,seq,button,holder){
  }finally{if(active())button.disabled=false;}
 }
 async function verifiedJraDraft(day,track,race,seq){
- const {receipts,source}=await signedForPreliminary(day);
+ const label=track+'|'+race;
+ const {receipts,source}=await signedForPreliminary(day,label);
  if(seq!==jraCandidateRequest)return null;
  const expected=expectedPreliminaryRaces(receipts,day);
- const label=track+'|'+race;
  if(!expected.has(label))
   return {kind:'no_receipt',text:'このレースの署名付き発走前3連単は未登録です。結果候補だけ表示しています。'};
  const chosen=receipts.filter(x=>x.snapshot.track===track&&x.snapshot.race===race);

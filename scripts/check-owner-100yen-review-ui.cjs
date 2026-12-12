@@ -515,6 +515,25 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   assert.equal(rows.some(x=>/署名付き3連単 1点／参考返還 100円/.test(x.textContent)),!!proof);
   assert.equal(b.storage.size,0);
  }
+ const otherRace={...chosenReceipt,snapshot:{...chosenReceipt.snapshot,race:9}};
+ const deviceReceipt={...chosenReceipt,signature:'b'.repeat(64)};
+ const deviceKey='keiba-nine-owner-server-receipts-v1';
+ const deviceJson=JSON.stringify([deviceReceipt]);
+ for(const [archiveReceipt,expectedReceipt] of [
+  [otherRace,deviceReceipt],[chosenReceipt,chosenReceipt]
+ ]){
+  const b=boot('?date=2026-11-08',null,null,
+   {...stored,receipts:[archiveReceipt]},fixedRefund,verified);
+  await new Promise(r=>setImmediate(r));
+  b.storage.set(deviceKey,deviceJson);
+  b.get('jraResultTrack').value='京都';
+  b.get('jraResultRace').value='8';
+  b.get('jraResultUrl').value=officialURL;
+  await b.get('jraResultCheck').onclick();
+  assert.deepEqual(JSON.parse(b.requests.at(-1).opts.body).receipts,[expectedReceipt]);
+  assert.match(b.get('jraResultCandidates').children.at(-1).textContent,/参考返還 100円/);
+  assert.equal(b.storage.get(deviceKey),deviceJson);
+ }
  // Dead heat: multiple JRA candidate winners may both be in frozen tickets.
  const deadHeat={...candidate,podiumShape:'third_place_dead_heat',
   matchingTrifectaCount:2,matchingTrioCount:2,
