@@ -115,7 +115,7 @@ from owner_research6_draft_receipts import (
     DraftReceiptError,
 )
 from owner_research79_archive_reference import (
-    ArchiveReviewWaitingForStart, review_archived_reference_batch,
+    ArchiveReviewChanged, ArchiveReviewWaitingForStart, review_archived_reference_batch,
 )
 from owner_research79_archive import (
     research79_archive_enabled, save_research79_first, read_research79_day,
@@ -1906,11 +1906,17 @@ def create_app(settings=None):
             try:
                 review = path.endswith('-review')
                 offset = 0
+                revision = None
                 if review and 'offset' in query:
                     raw = query.pop('offset')
                     if len(raw) != 1 or raw[0] not in {str(i) for i in range(0, 36, 4)}:
                         raise ValueError()
                     offset = int(raw[0])
+                if review and 'revision' in query:
+                    raw = query.pop('revision')
+                    if len(raw) != 1 or not re.fullmatch(r'[0-9a-f]{64}', raw[0]):
+                        raise ValueError()
+                    revision = raw[0]
                 if set(query) != {'date'} or len(query['date']) != 1:
                     raise ValueError()
                 day = query['date'][0]
@@ -1925,7 +1931,10 @@ def create_app(settings=None):
                     return response('503 Service Unavailable', {'archiveEnabled': False,
                                     'error': '79点予想のサーバー保存が無効です。'})
                 try:
-                    report = review_archived_reference_batch(settings, day, offset)
+                    report = review_archived_reference_batch(
+                        settings, day, offset, expected_revision=revision)
+                except ArchiveReviewChanged:
+                    return response('409 Conflict', {'code': 'archive_changed'})
                 except ArchiveReviewWaitingForStart:
                     return response('409 Conflict', {
                         'code': 'archive_races_not_started',

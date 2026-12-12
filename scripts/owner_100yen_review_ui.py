@@ -1286,6 +1286,7 @@ $('archive79Review').onclick=async()=>{
  const button=$('archive79Review');
  button.disabled=true;
  let offset=0, total=null, compared=0, pending=0, returned=0, pendingStake=0, refund=0;
+ let revision=null;
  let hits=0, comparedStake=0;
  const validStake=(yen,races)=>Number.isSafeInteger(yen)&&yen%100===0&&
   yen>=races*100&&yen<=races*4800;
@@ -1293,7 +1294,8 @@ $('archive79Review').onclick=async()=>{
  output.textContent='サーバーの発走前記録を確認中…';
  try{
   while(true){
-   const response=await fetch('/api/owner-research79-archive-review?date='+compact+'&offset='+offset,
+   const query='date='+compact+'&offset='+offset+(revision?'&revision='+revision:'');
+   const response=await fetch('/api/owner-research79-archive-review?'+query,
     {credentials:'same-origin',cache:'no-store',headers:{'X-Keiba-Request':'private','Accept':'application/json'}});
    const batch=await response.json();
    if(seq!==archiveReviewRequest||day!==$('day').value)return;
@@ -1302,10 +1304,15 @@ $('archive79Review').onclick=async()=>{
     if(!offset&&response.status===409&&batch.code==='archive_races_not_started'){
      output.textContent='保存したレースの発走予定時刻を過ぎてから照合できます。';return;
     }
+    if(response.status===409&&batch.code==='archive_changed'){
+     output.textContent='照合中に保存記録が変わりました。もう一度、最初から照合してください。';return;
+    }
     throw Error();
    }
    const count=batch.archiveRaceCount, size=batch.batchRaceCount;
    if(batch.version!=='owner-research79-archive-reference-batch-1'||batch.date!==compact||
+      typeof batch.archiveRevision!=='string'||!(/^[0-9a-f]{64}$/).test(batch.archiveRevision)||
+      (revision!==null&&batch.archiveRevision!==revision)||
       batch.offset!==offset||!Number.isInteger(count)||count<offset||count>36||
       (total!==null&&total!==count)||size!==Math.min(4,count-offset)||
       !Number.isInteger(batch.comparedRaces)||batch.comparedRaces<0||batch.comparedRaces>size||
@@ -1325,6 +1332,7 @@ $('archive79Review').onclick=async()=>{
         (!batch.candidateHitRaces&&batch.candidateReturnedYen!==0))||
       batch.nextOffset!==(offset+size<count?offset+size:null)||batch.settlementReady!==false||
       batch.officialJraVerified!==false||batch.officialRoiPercent!==null)throw Error();
+   revision=batch.archiveRevision;
    total=count; compared+=batch.comparedRaces; pending+=batch.pendingRaces;
    hits+=batch.candidateHitRaces; comparedStake+=batch.comparedStakeYen;
    returned+=batch.candidateReturnedYen||0; pendingStake+=batch.pendingStakeYen; refund+=batch.displayedRefundYen;

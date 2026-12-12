@@ -5,6 +5,7 @@ no database writes or promotion of source candidates to settled outcomes.
 Run in small batches so a future worker can process one day incrementally.
 """
 from datetime import datetime, timedelta
+from hashlib import sha256
 
 from owner_research79_archive import read_research79_day
 from jra_result_link_resolver import resolve_day_result_links, ResultLinkError
@@ -20,6 +21,10 @@ BATCH_SIZE = 4
 
 class ArchiveReviewWaitingForStart(ValueError):
     """At least one race in the signed archive has not reached its cutoff."""
+
+
+class ArchiveReviewChanged(ValueError):
+    """The signed archive differs from the first comparison batch."""
 
 
 def _comparison(candidate, day, track, race, picks):
@@ -57,7 +62,7 @@ def _comparison(candidate, day, track, race, picks):
     return matching, returned
 
 
-def review_archived_reference_batch(settings, day, offset=0, *, now=None,
+def review_archived_reference_batch(settings, day, offset=0, *, expected_revision=None, now=None,
                                     read=None, resolve=None, probe=None):
     """Read one stable ordered slice of a completed signed archive day.
 
@@ -73,8 +78,12 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
             or offset % BATCH_SIZE):
         raise ValueError("Invalid archive reference batch")
     records = (read or read_research79_day)(settings, day)
-    snapshots = sorted((entry["snapshot"] for entry in records),
-                       key=lambda row: (row["track"], row["race"]))
+    ordered = sorted(records, key=lambda row: (row["snapshot"]["track"], row["snapshot"]["race"]))
+    revision = sha256((day + ":" + ":".join(row["signature"] for row in ordered))
+                      .encode("ascii")).hexdigest()
+    if expected_revision is not None and expected_revision != revision:
+        raise ArchiveReviewChanged("Archive changed between comparison batches")
+    snapshots = [entry["snapshot"] for entry in ordered]
     if selected == today and any(
             _timestamp(row["scheduledOffAt"]) >= stamp for row in snapshots):
         raise ArchiveReviewWaitingForStart("Saved races have not all reached off time")
@@ -154,7 +163,7 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
     compared_stake = sum(r["fixedStakeYen"] for r in checked)
     fixed_stake = sum(r["fixedStakeYen"] for r in rows)
     return {
-        "version": VERSION, "date": day, "offset": offset,
+        "version": VERSION, "date": day, "offset": offset, "archiveRevision": revision,
         "archiveRaceCount": len(snapshots), "batchRaceCount": len(batch),
         "nextOffset": offset + len(batch) if offset + len(batch) < len(snapshots) else None,
         "comparedRaces": len(checked), "pendingRaces": len(batch) - len(checked),
