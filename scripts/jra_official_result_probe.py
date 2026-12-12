@@ -73,6 +73,12 @@ class _Visible(HTMLParser):
             return
         if tag in ("br", "hr"):
             self.parts.append("\n")
+        if tag == "img" and not self.table_starts:
+            label = (dict(attrs).get("alt") or "").strip()
+            if re.fullmatch(r"(?:[1-9]|1[0-2])レース", label):
+                # The official meeting header may print its race number only
+                # as an image label. Leave table cells and other images alone.
+                self.parts.extend(("\n", label, "\n"))
         if tag == "table":
             self.table_starts.append(len(self.rows))
         if tag == "tr":
@@ -250,17 +256,21 @@ def parse_public_result_candidate(html, url, date, track, race):
         raise JraPublicProbeError("Official visible page too large")
     y, m, d = [int(i) for i in date.split("-")]
     # Header is required near the results table (do not trust menu links).
-    header = re.search(
+    meeting = re.search(
         rf"{y}\s*年\s*{m}\s*月\s*{d}\s*日[\s\S]{{0,90}}?"
-        rf"{re.escape(track)}[\s\S]{{0,50}}?"
-        rf"(?:\b{race}\s*レース|\b{race}\s*R)",
+        rf"{re.escape(track)}",
         visible
     )
-    if not header or "レース結果" not in visible[:header.end()]:
+    race_label = (re.search(r"(?<!\d)([1-9]|1[0-2])\s*(?:レース|R)(?![A-Za-z0-9])",
+                            visible[meeting.end():meeting.end() + 58])
+                  if meeting else None)
+    if (not race_label or race_label.start() > 50 or int(race_label[1]) != race
+            or "レース結果" not in visible[:meeting.end()]):
         raise JraPublicProbeError("Official race identity not found")
+    header_end = meeting.end() + race_label.end()
     # Navigation itself contains 払戻金. Only the payout heading after
     # the visible race results and their runner table is admissible.
-    standings = visible.find("着順", header.end())
+    standings = visible.find("着順", header_end)
     payout_heading = re.compile(r"^[^\S\n]*払戻金[^\S\n]*$", re.MULTILINE)
     heading = payout_heading.search(visible, standings) if standings >= 0 else None
     if heading is None:
@@ -273,7 +283,7 @@ def parse_public_result_candidate(html, url, date, track, race):
     # Refund notices can also appear in the finishing table, before payouts.
     # A bare cancellation/exclusion cell is sufficient to defer the race;
     # a normal race with a horse that started but did not finish is distinct.
-    before_payouts = visible[header.end():heading.start()]
+    before_payouts = visible[header_end:heading.start()]
     special = ("不成立", "発売中止", "特払い", "全額返還")
     refund_markers = ("返還", "出走取消", "競走除外", "発走除外") + special
     if (any(marker in before_payouts or marker in payout_section
