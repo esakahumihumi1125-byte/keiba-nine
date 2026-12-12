@@ -81,7 +81,9 @@ def seal_auto_research_drafts(report, password, now=None):
         first, second, third = row.get("first"), row.get("second"), row.get("third")
         if (not all(isinstance(x, list) for x in (first, second, third))
                 or len(first) not in (1, 2, 3)
-                or not len(first) < len(second) <= 8
+                or not len(first) <= len(second) <= 8
+                or (len(first) == len(second)
+                    and (len(first) < 2 or first != second))
                 or not len(second) <= len(third) <= 12):
             raise ReceiptError("Invalid automatic formation")
         expected = sorted({(x, y, z) for x in first for y in second for z in third

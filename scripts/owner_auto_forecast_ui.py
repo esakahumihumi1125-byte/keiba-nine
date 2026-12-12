@@ -1586,7 +1586,9 @@ function validate(data,day){
     throw Error('見送り理由が不正です');
   }else{
    if(r.reason!=='two_factor_only'||r.first.length<1||r.first.length>3||
-    r.second.length<=r.first.length||r.second.length>8||
+    r.second.length<r.first.length||r.second.length>8||
+    (r.second.length===r.first.length&&
+      (r.first.length<2||!r.first.every((n,i)=>n===r.second[i])))||
     r.third.length<r.second.length||r.third.length>12||!r.points)
     throw Error('候補が不正です');
    const unique=new Set();
