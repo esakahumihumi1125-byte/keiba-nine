@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from owner_research79_archive_reference import (
-    ArchiveReviewWaitingForStart, review_archived_reference_batch,
+    ArchiveReviewChanged, ArchiveReviewWaitingForStart, review_archived_reference_batch,
 )
 from jra_official_result_probe import (
     parse_public_result_candidate, JraRefundReviewRequired, JraPublicProbeError,
@@ -161,6 +161,29 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
         self.assertEqual((report["comparedRaces"], report["pendingRaces"]), (1, 1))
         self.assertFalse(report["settlementReady"])
         self.assertIsNone(report["officialRoiPercent"])
+
+    def test_later_batch_detects_same_count_receipt_change_before_jra_requests(self):
+        saved = [record(n) for n in range(4, 9)]
+        read = Mock(return_value=saved)
+        index = Mock(side_effect=resolve)
+        probe = Mock(side_effect=candidate)
+        first = review_archived_reference_batch(
+            {}, COMPACT, now=NOW, read=read, resolve=index, probe=probe)
+        revision = first["archiveRevision"]
+        second = review_archived_reference_batch(
+            {}, COMPACT, first["nextOffset"], expected_revision=revision,
+            now=NOW, read=read, resolve=index, probe=probe)
+        self.assertEqual(second["archiveRevision"], revision)
+        self.assertEqual(second["batchRaceCount"], 1)
+        index.reset_mock()
+        probe.reset_mock()
+        saved[-1]["signature"] = "b" * 64
+        with self.assertRaises(ArchiveReviewChanged):
+            review_archived_reference_batch(
+                {}, COMPACT, first["nextOffset"], expected_revision=revision,
+                now=NOW, read=read, resolve=index, probe=probe)
+        index.assert_not_called()
+        probe.assert_not_called()
 
     def test_batch_limit_and_no_source_read_for_invalid_or_empty_day(self):
         read = Mock(return_value=[record(n) for n in range(1, 13)])

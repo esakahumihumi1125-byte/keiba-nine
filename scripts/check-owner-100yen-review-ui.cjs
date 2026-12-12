@@ -80,10 +80,13 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  const archiveDay=boot('?date=2026-11-08',null,null,null,null,null,null,
   '2026-11-09T11:00:00+09:00',null,null,[],(url,opts)=>{
    assert.equal(opts.headers['X-Keiba-Request'],'private');
-   const offset=Number(new URL(url,'https://example.test').searchParams.get('offset'));
+   const params=new URL(url,'https://example.test').searchParams;
+   const offset=Number(params.get('offset'));
+   assert.equal(params.get('revision'),offset===0?null:'a'.repeat(64));
    const size=offset===0?4:1;
    return {ok:true,json:async()=>({version:'owner-research79-archive-reference-batch-1',
-    date:'20261108',offset,archiveRaceCount:5,batchRaceCount:size,comparedRaces:size-1,
+    date:'20261108',offset,archiveRevision:'a'.repeat(64),
+    archiveRaceCount:5,batchRaceCount:size,comparedRaces:size-1,
     candidateHitRaces:offset===0?1:0,comparedStakeYen:(size-1)*100,batchFixedStakeYen:size*100,
     pendingRaces:1,pendingStakeYen:100,displayedRefundYen:100,candidateReturnedYen:offset===0?700:null,
     refundRaceCandidatePayoutYen:offset===0?250:0,
@@ -103,7 +106,8 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   '2026-11-09T11:00:00+09:00',null,null,[],()=>{
    deniedReads++;
    return {ok:true,json:async()=>({version:'owner-research79-archive-reference-batch-1',
-    date:'20261108',offset:0,archiveRaceCount:12,batchRaceCount:4,comparedRaces:0,
+    date:'20261108',offset:0,archiveRevision:'b'.repeat(64),
+    archiveRaceCount:12,batchRaceCount:4,comparedRaces:0,
     candidateHitRaces:0,comparedStakeYen:0,batchFixedStakeYen:12000,
     pendingRaces:4,pendingStakeYen:12000,displayedRefundYen:0,candidateReturnedYen:null,
     officialSourceAccess:'denied',nextOffset:4,settlementReady:false,
