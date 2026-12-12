@@ -425,6 +425,19 @@ def _safe_held_formation_48(runners):
                 30 <= x[0] <= 40, x[0], x[3], -x[2]
             ))
             return first, second, third
+    # If widening second place would split a tied tier or exceed 48,
+    # keep the complete top group in both slots. Existing drafts win above.
+    for first in (2, 3):
+        if not whole(first) or scores[first - 1] != scores[0]:
+            continue
+        options = [
+            (first * (first - 1) * (third - 2), third)
+            for third in range(first + 1, min(12, n) + 1)
+            if whole(third) and 12 <= first * (first - 1) * (third - 2) <= 48
+        ]
+        if options:
+            _, third = max(options, key=lambda x: (30 <= x[0] <= 40, x[0]))
+            return first, first, third
     return None
 
 

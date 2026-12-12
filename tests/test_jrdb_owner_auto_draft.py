@@ -180,6 +180,21 @@ class AutoDraftTests(unittest.TestCase):
             past, SETTINGS["KEIBA_OWNER_PASSWORD"],
             now=datetime(2099, 1, 1, 12, 30, tzinfo=JST)), [])
 
+    def test_whole_top_tier_can_fill_both_first_and_second_when_widening_exceeds_cap(self):
+        pairs = [("S", "S")] * 3 + [("A", "A")] * 5
+        out = generate(programme(8), research(pairs))
+        row = out["races"][0]
+        self.assertEqual(row["status"], "provisional_draft")
+        self.assertEqual(row["first"], [1, 2, 3])
+        self.assertEqual(row["second"], row["first"])
+        self.assertEqual(row["third"], list(range(1, 9)))
+        self.assertEqual(row["points"], 36)
+        receipts = seal_auto_research_drafts(
+            out, SETTINGS["KEIBA_OWNER_PASSWORD"],
+            now=datetime(2099, 1, 1, 9, tzinfo=JST))
+        self.assertEqual(len(receipts[0]["snapshot"]["trifectaTickets"]), 36)
+        self.assertFalse(receipts[0]["snapshot"]["predictionVerified"])
+
     def test_no_arbitrary_first_four_when_2_or_3_boundary_tied(self):
         # If the first four horses are exactly tied, the normal owner rule
         # of two first candidates (or three in a close race) remains intact.
