@@ -1005,7 +1005,7 @@ async function reviewResearch79Day(day,records,seq,button,holder){
   if(active())holder.replaceChildren(el('p','全Rの参考照合を安全に実行できませんでした。予想・収支は無変更です。','muted'));
  }finally{if(active())button.disabled=false;}
 }
-async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
+async function verifiedJraDraft(day,track,race,seq){
  const {receipts,source}=await signedForPreliminary(day);
  if(seq!==jraCandidateRequest)return null;
  const expected=expectedPreliminaryRaces(receipts,day);
@@ -1040,6 +1040,12 @@ async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
   throw Error('Unsigned or contradictory receipt review');
  const picks=new Set(chosen[0].snapshot.trifectaTickets.map(x=>x.join('-')));
  if(picks.size!==raceRow.trifectaPoints)throw Error('Ticket count mismatch');
+ return {kind:'verified',source,picks};
+}
+async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
+ const saved=await verifiedJraDraft(day,track,race,seq);
+ if(!saved||saved.kind!=='verified')return saved;
+ const {source,picks}=saved;
  const matched=report.trifectaCandidates.filter(x=>picks.has(x.ticket.join('-')));
  // Scenario only: a valid prestart HMAC receipt and a non-final,
  // unverified *single-page* JRA payout candidate. Assume no refunds.
@@ -1112,17 +1118,23 @@ async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
      if(!refund.length)return;
      const holder=$('jraResultCandidates');
      holder.append(el('p','JRA返還馬番 '+refund.join('・'),'pending'));
-     if(mode!=='research79')return;
      try{
-      const chosen=localResearch79(day).filter(x=>x.snapshot.track===track&&x.snapshot.race===race);
-      if(chosen.length!==1)return;
-      const picks=research79Picks(chosen[0]);
-      await verifyResearch79Batch(day.replaceAll('-',''),chosen);
+      let picks;
+      if(mode==='research79'){
+       const chosen=localResearch79(day).filter(x=>x.snapshot.track===track&&x.snapshot.race===race);
+       if(chosen.length!==1)return;
+       picks=research79Picks(chosen[0]);
+       await verifyResearch79Batch(day.replaceAll('-',''),chosen);
+      }else{
+       const saved=await verifiedJraDraft(day,track,race,seq);
+       if(!saved||saved.kind!=='verified')return;
+       picks=saved.picks;
+      }
       if(seq!==jraCandidateRequest)return;
       const affected=[...picks].filter(ticket=>ticket.split('-').some(n=>refund.includes(Number(n)))).length;
       holder.append(el('p','発走前の署名付き3連単 '+affected+'点／参考返還 '+yen(affected*100),'pending'));
      }catch(_){
-      if(seq===jraCandidateRequest)holder.append(el('p','端末の固定予想を確認できませんでした。','pending'));
+      if(seq===jraCandidateRequest)holder.append(el('p','発走前の署名付き固定予想を確認できませんでした。','pending'));
      }
      return;
     }
