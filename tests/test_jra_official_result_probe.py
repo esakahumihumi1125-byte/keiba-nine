@@ -26,7 +26,8 @@ def source():
 <style>3連単 9-8-7 999999円</style></head><body>
 <nav><p>レース結果／払戻金</p></nav>
 <header><h1>レース結果</h1>
-<div>2026年11月8日（日曜） 5回京都2日 8レース</div></header>
+<div>2026年11月8日（日曜） 5回京都2日 8レース</div>
+<div>発走時刻：14時00分</div></header>
 <main><h2>レース結果</h2><table><tr><th>着順</th><th>馬番</th></tr>
 <tr><td>1</td><td>7</td></tr><tr><td>2</td><td>8</td></tr>
 <tr><td>3</td><td>2</td></tr><tr><td>3</td><td>5</td></tr></table>
@@ -77,6 +78,7 @@ class PublicResultProbeTests(unittest.TestCase):
         self.assertEqual(report["podiumShape"], "third_place_dead_heat")
         self.assertEqual(report["matchingTrifectaCount"], 2)
         self.assertEqual(report["matchingTrioCount"], 2)
+        self.assertEqual(report["displayedPostTime"], "14:00")
         self.assertFalse(report["officialJraVerified"])
         self.assertFalse(report["sourceAuthenticityAttested"])
         self.assertFalse(report["finalityVerified"])

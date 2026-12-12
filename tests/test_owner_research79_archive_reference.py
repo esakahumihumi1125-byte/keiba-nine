@@ -25,6 +25,8 @@ COMPACT = DAY.replace("-", "")
 def record(race=8):
     return {"snapshot": {"date": COMPACT, "track": "京都", "race": race,
                          "tickets": [[7, 8, 2], [7, 8, 5], [1, 2, 3]],
+                         "capturedAt": DAY + "T12:00:00+09:00",
+                         "scheduledOffAt": DAY + "T14:30:00+09:00",
                          "amountYen": 300}, "signature": "a"*64}
 
 
@@ -76,7 +78,8 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
         self.assertIsNone(report["officialRoiPercent"])
 
     def test_refunds_and_probe_errors_never_count_as_losses(self):
-        for error in (JraRefundReviewRequired("refund", (7, 8)),
+        for error in (JraRefundReviewRequired("refund", (7, 8),
+                                              displayed_post_time="14:00"),
                       JraPublicProbeError("unavailable")):
             report = review_archived_reference_batch({}, COMPACT, now=NOW,
                         read=lambda *_: [record()], resolve=resolve,
@@ -92,7 +95,8 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
     def test_displayed_refund_counts_each_frozen_ticket_once(self):
         report = review_archived_reference_batch(
             {}, COMPACT, now=NOW, read=lambda *_: [record()], resolve=resolve,
-            probe=Mock(side_effect=JraRefundReviewRequired("refund", (7, 8), (7, 8))),
+            probe=Mock(side_effect=JraRefundReviewRequired(
+                "refund", (7, 8), (7, 8), displayed_post_time="14:00")),
         )
         self.assertEqual(report["displayedRefundYen"], 200)
         self.assertEqual(report["pendingStakeYen"], 300)
@@ -126,6 +130,28 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
         self.assertEqual(report["pendingStakeYen"], 600)
         self.assertEqual(report["races"][0]["status"], "source_access_pending")
         probe.assert_called_once()
+
+    def test_absent_or_earlier_displayed_off_keeps_payouts_and_refunds_pending(self):
+        for result_time in ("12:00", "11:59", None):
+            for refund in (False, True):
+                if refund:
+                    probe = Mock(side_effect=JraRefundReviewRequired(
+                        "refund", (7,), (7,), displayed_post_time=result_time))
+                else:
+                    probe = Mock(return_value={
+                        **candidate(URL, DAY, "京都", 8),
+                        "displayedPostTime": result_time,
+                    })
+                with self.subTest(result_time=result_time, refund=refund):
+                    report = review_archived_reference_batch(
+                        {}, COMPACT, now=NOW, read=lambda *_: [record()],
+                        resolve=resolve, probe=probe)
+                    row = report["races"][0]
+                    self.assertEqual(row["status"], "timing_pending")
+                    self.assertIsNone(row["displayedRefundYen"])
+                    self.assertIsNone(row["candidateReturnedYen"])
+                    self.assertEqual(report["comparedRaces"], 0)
+                    self.assertEqual(report["pendingStakeYen"], 300)
 
     def test_index_denial_keeps_even_previously_found_links_pending(self):
         def denied_after_first(day, targets, *, today):
