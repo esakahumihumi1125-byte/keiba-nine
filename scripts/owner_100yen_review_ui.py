@@ -63,6 +63,12 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p id="jraResultStatus" class="muted" role="status">未実行。ここを開くだけではJRAへ照会しません。</p>
 <div id="jraResultCandidates"></div>
 </details>
+<details><summary>JRAが公開した成績表PDFを開く</summary>
+<button id="jraResultReports" type="button">選択日の掲載PDFを探す</button>
+<p id="jraResultReportsStatus" class="muted" role="status"></p>
+<ul id="jraResultReportLinks"></ul>
+<p class="muted"><a href="https://www.jra.go.jp/datafile/seiseki/report/" target="_blank" rel="noopener noreferrer">JRAの年度別成績表一覧</a></p>
+</details>
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
 </main><script src="/owner-100yen-review.js?v=20261127-r79-race-link" defer></script></body></html>"""
@@ -1236,6 +1242,47 @@ function validDay(day){
  const d=new Date(day+'T12:00:00Z');
  return Number.isFinite(d.valueOf())&&d.toISOString().slice(0,10)===day;
 }
+let resultReportsRequest=0;
+const resultReportsButton=$('jraResultReports');
+resultReportsButton.onclick=async()=>{
+ const day=$('day').value, seq=++resultReportsRequest;
+ const status=$('jraResultReportsStatus'), list=$('jraResultReportLinks');
+ list.replaceChildren();
+ if(!validDay(day)){status.textContent='開催日を選んでください。';return;}
+ resultReportsButton.disabled=true;
+ status.textContent='JRAの成績表一覧を確認中…';
+ try{
+  const res=await fetch('/api/jra/result-report-links?date='+encodeURIComponent(day),{
+   cache:'no-store',credentials:'same-origin',
+   headers:{'X-Keiba-Request':'private','Accept':'application/json'}
+  });
+  const data=await res.json();
+  if(seq!==resultReportsRequest)return;
+  if(!res.ok){
+   status.textContent='掲載状況はJRA公式一覧でご確認ください。';return;
+  }
+  const base='https://www.jra.go.jp/datafile/seiseki/report/'+day.slice(0,4)+'/';
+  if(data.date!==day||data.pdfContentsRead!==false||data.settlementReady!==false||
+     !Array.isArray(data.links)||data.links.length>10)throw Error();
+  const seen=new Set();
+  const items=data.links.map(row=>{
+   if(!JRA_TRACKS.has(row.track)||seen.has(row.track)||
+      typeof row.url!=='string'||!row.url.startsWith(base)||
+      row.url.slice(base.length,base.length+5)!==day.slice(0,4)+'-'||
+      !/^20[0-9]{2}-[1-9][0-9]?[a-z]+[1-9][0-9]?\.pdf$/.test(row.url.slice(base.length)))
+    throw Error();
+   seen.add(row.track);
+   const link=el('a',row.track+' 成績表PDF');
+   link.href=row.url;link.target='_blank';link.rel='noopener noreferrer';
+   const item=el('li');item.append(link);return item;
+  });
+  list.replaceChildren(...items);
+  status.textContent=items.length?'JRA公式PDFを '+items.length+'場分確認しました。':
+   '選択日の成績表PDFはまだ一覧で確認できません。';
+ }catch(_){
+  if(seq===resultReportsRequest)status.textContent='JRA成績表一覧を確認できませんでした。';
+ }finally{if(seq===resultReportsRequest)resultReportsButton.disabled=false;}
+};
 function recentWeekendDate(targetDay,now=new Date()){
  const tokyo=now.toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
  const d=new Date(tokyo+'T12:00:00Z');
@@ -1378,6 +1425,9 @@ $('archive79Review').onclick=async()=>{
 const dayOfWeek=new Date(today+'T12:00:00Z').getUTCDay();
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
 $('day').onchange=()=>{
+ resultReportsRequest++;resultReportsButton.disabled=false;
+ $('jraResultReportsStatus').textContent='';
+ $('jraResultReportLinks').replaceChildren();
  request++;resetArchiveReview();$('load').disabled=false;clear();
  $('status').textContent='開催日を選んで確認してください。';
  clearPreliminary();clearJraCandidate();

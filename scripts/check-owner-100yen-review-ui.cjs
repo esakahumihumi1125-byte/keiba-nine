@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const js=fs.readFileSync('/tmp/keiba-owner-100yen-review.js','utf8');
 function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=null,
- jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null,dayLinksFixture=null,initialStorage=[],archiveReview=null){
+ jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null,dayLinksFixture=null,initialStorage=[],archiveReview=null,resultReportFixture=null){
  const elements=new Map(),requests=[],storage=new Map(initialStorage);
  let pending=null;
  function node(tag){
@@ -27,6 +27,9 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   const wait=pending;pending=null;
   if(wait)await wait;
   if(url.startsWith('/api/owner-research79-archive-review?'))return archiveReview(url,opts);
+  if(url.startsWith('/api/jra/result-report-links?'))return {
+   ok:!!resultReportFixture,json:async()=>resultReportFixture||{}
+  };
   if(url.startsWith('/api/owner-prestart-storage-status?')){
    const research=url.endsWith('&kind=research79');
    return {ok:true,json:async()=>({
@@ -77,6 +80,24 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  return {get,requests,storage,delay:p=>{pending=p}};
 }
 (async()=>{
+ const reportDate='2026-12-06';
+ const correctLink='https://www.jra.go.jp/datafile/seiseki/report/2026/2026-5nakayama2.pdf';
+ for(const [url,expected] of [[correctLink,true],[correctLink+'?fake=1',false]]){
+  const pdf=boot('?date='+reportDate,null,null,null,null,null,null,null,null,null,[],null,{
+   date:reportDate,pdfContentsRead:false,settlementReady:false,links:[{track:'中山',url}]
+  });
+  await new Promise(r=>setImmediate(r));
+  const reads=()=>pdf.requests.filter(x=>x.url.startsWith('/api/jra/result-report-links?'));
+  assert.equal(reads().length,0);
+  await pdf.get('jraResultReports').onclick();
+  assert.equal(reads().length,1);
+  const list=pdf.get('jraResultReportLinks');
+  assert.equal(list.children.length,Number(expected));
+  if(expected)assert.equal(list.children[0].children[0].href,correctLink);
+  pdf.get('day').value='2026-12-12';pdf.get('day').onchange();
+  assert.equal(list.children.length,0);
+  assert.equal(pdf.storage.size,0);
+ }
  const archiveDay=boot('?date=2026-11-08',null,null,null,null,null,null,
   '2026-11-09T11:00:00+09:00',null,null,[],(url,opts)=>{
    assert.equal(opts.headers['X-Keiba-Request'],'private');
