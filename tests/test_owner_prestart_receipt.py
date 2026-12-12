@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from owner_forecast_delivery import validate_owner_forecast, SCHEMA
 from owner_prestart_receipt import (
-    issue_preview_receipts, verify_preview_receipts, ReceiptError)
+    issue_preview_receipts, verify_preview_receipts, ReceiptError, _sign)
 from keiba_100yen_review import review_100yen
 from private_service import create_app
 from test_private_service import call, SETTINGS
@@ -126,6 +126,23 @@ class ResearchReceiptTests(unittest.TestCase):
             verify_preview_receipts(receipts+receipts, SETTINGS["KEIBA_OWNER_PASSWORD"], DAY)
         with self.assertRaises(ReceiptError):
             verify_preview_receipts(receipts, SETTINGS["KEIBA_OWNER_PASSWORD"], "2099-04-13")
+
+    def test_signed_scheduled_time_must_belong_to_the_race_day_in_japan(self):
+        key = SETTINGS["KEIBA_OWNER_PASSWORD"]
+        receipt, = issue_preview_receipts(
+            forecast(sample_race()), key, DAY,
+            now=datetime(2099, 4, 11, tzinfo=timezone.utc))["receipts"]
+        snapshot = receipt["snapshot"]
+        # UTC date can differ from the date at the track.
+        snapshot["scheduledOffAt"] = "2099-04-11T15:00:00+00:00"
+        receipt["signature"] = _sign(snapshot, key)
+        self.assertEqual(len(verify_preview_receipts([receipt], key, DAY)), 1)
+        for wrong_day in ("2099-04-12T15:00:00+00:00", "2099-04-13T10:00:00+09:00"):
+            with self.subTest(wrong_day=wrong_day):
+                snapshot["scheduledOffAt"] = wrong_day
+                receipt["signature"] = _sign(snapshot, key)
+                with self.assertRaises(ReceiptError):
+                    verify_preview_receipts([receipt], key, DAY)
 
     def test_private_http_freeze_and_review_without_official_results(self):
         app = create_app(setup(sample_race()))

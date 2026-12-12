@@ -172,14 +172,15 @@ def verify_preview_receipts(receipts, password, day):
             seen.add(key)
             locked = _time(snapshot["lockedAt"])
             off = _time(snapshot["scheduledOffAt"])
-            if (locked >= off or snapshot.get("sourceKind") != "prestart-locked"
+            if (off.astimezone(JST).date().isoformat() != key[0]
+                    or locked >= off or snapshot.get("sourceKind") != "prestart-locked"
                     or snapshot.get("actualPurchase") is not False):
                 raise ReceiptError("Invalid receipt timestamp")
             triple = _tickets(snapshot["trifectaTickets"], "trifecta")
             trio = _tickets(snapshot["trioTickets"], "trio")
             if not triple and not trio:
                 raise ReceiptError("Empty receipt")
-        except (ReviewInputError, KeyError, TypeError) as exc:
+        except (ReviewInputError, KeyError, TypeError, OverflowError) as exc:
             raise ReceiptError("Invalid receipt content") from exc
         predictions.append({key: value for key, value in snapshot.items()
                             if key not in ("scheduleVerified", "predictionVerified")})
