@@ -499,6 +499,22 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.match(singleScenario,/参考払戻 26,050円／参考差額 \+25,850円/);
  assert.match(singleScenario,/公式回収率と記録には一切算入しません/);
  assert.equal(matched.storage.size,0);
+ const fixedRefund={code:'refund_review_required',date:'2026-11-08',track:'京都',race:8,
+  officialJraVerified:false,settlementReady:false,nonstarterNumberCandidates:[2],
+  displayedRefundHorseNumbers:[2]};
+ for(const proof of [verified,null]){
+  const b=boot('?date=2026-11-08',null,null,stored,fixedRefund,proof);
+  await new Promise(r=>setImmediate(r));
+  b.get('jraResultTrack').value='京都';
+  b.get('jraResultRace').value='8';
+  b.get('jraResultUrl').value=officialURL;
+  await b.get('jraResultCheck').onclick();
+  assert.equal(b.requests.at(-1).url,'/api/owner-100yen-verify-receipts');
+  assert.match(b.get('jraResultStatus').textContent,/結果照合は保留/);
+  const rows=b.get('jraResultCandidates').children;
+  assert.equal(rows.some(x=>/署名付き3連単 1点／参考返還 100円/.test(x.textContent)),!!proof);
+  assert.equal(b.storage.size,0);
+ }
  // Dead heat: multiple JRA candidate winners may both be in frozen tickets.
  const deadHeat={...candidate,podiumShape:'third_place_dead_heat',
   matchingTrifectaCount:2,matchingTrioCount:2,
