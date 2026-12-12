@@ -152,6 +152,7 @@ from jrdb_final_numbers_manual import HTML as NUMBERS_HTML, JS as NUMBERS_JS, CS
 from jra_official_pdf_ui import HTML as JRA_PDF_HTML, JS as JRA_PDF_JS, CSS as JRA_PDF_CSS
 from jra_web_card_workflow import HTML as WEB_CARD_HTML, JS as WEB_CARD_JS, CSS as WEB_CARD_CSS
 from jra_official_pdf_discovery import discover_official_pdf_links, JRAIndexError
+from jra_result_report_links import discover_result_report_links, ResultReportError
 from jra_prestart_card_candidate import (
     probe_prestart_card, validate_racecard_url, JraPrestartCardError
 )
@@ -2255,6 +2256,20 @@ def create_app(settings=None):
                     return response('400 Bad Request', {'error': '開催日の形式・掲載期間を確認してください。'})
                 return response('502 Bad Gateway', {'error': 'JRA公式PDF一覧へ接続・解析できませんでした。後ほどJRA公式ページで確認してください。'})
             return response('200 OK', result)
+        if method == 'GET' and path == '/api/jra/result-report-links':
+            query = parse_qs(environ.get('QUERY_STRING', ''), keep_blank_values=True)
+            if set(query) != {'date'} or len(query['date']) != 1:
+                return response('400 Bad Request', {'error': '開催日を1つ指定してください。'})
+            try:
+                report = discover_result_report_links(query['date'][0])
+            except ResultReportError as exc:
+                if str(exc) == 'Invalid result report day':
+                    return response('400 Bad Request', {'error': '開催日を確認してください。'})
+                if str(exc) == 'Result report access denied':
+                    return response('503 Service Unavailable', {
+                        'error': 'JRA公式サイトが成績表一覧の取得を拒否しました。'})
+                return response('502 Bad Gateway', {'error': 'JRA成績表PDFの掲載を確認できません。'})
+            return response('200 OK', report)
         if method == 'GET' and path == '/api/jra/selected-race-card-link':
             # Explicit owner opt-in: JRA homepage + one identified card page
             # at most, NEVER a JRDB API call, receipt mutation, or official
