@@ -14,17 +14,35 @@ HEADER = re.compile(
 )
 RACE_DATE = re.compile(r"[0-9]{5}\s*([0-9]{1,2})月\s*([0-9]{1,2})日")
 POST = re.compile(r"(?m)^発走\s*([01]?[0-9]|2[0-3])時\s*([0-5][0-9])分(?:\s|\()")
+POST_CHANGE_TAG = re.compile(r"〔\s*発走時刻の変更\s*〕")
+POST_CHANGE = re.compile(
+    r"発走時刻を\s*([01]?[0-9]|2[0-3])時\s*([0-5][0-9])分に変更。")
+POST_DELAY = re.compile(r"発走時刻\s*[1-9][0-9]?分遅延。")
 PAYOUT = re.compile(r"(?m)^払戻金・\s*給付金[^\S\n]*$")
 PAY_MARK = re.compile(r"(?m)(?:^|[ \t])3連単[ \t]+")
 PAYOUT_END = re.compile(r"(?m)^(?:票数|5重勝)")
 PAYOUT_VALUE = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]{2})"
 PAYOUT_TOKEN = re.compile(r"[\x02-\x08\x0e-\x1f]+|" + PAYOUT_VALUE + r"円")
 SPECIAL = re.compile(r"返還|取消|除外|同着|不成立|発売中止|特払")
+REFUND_VOTES = re.compile(r"(?m)^3連単票数\s+差引計\s*[0-9]+\s*\(返還計\s*([0-9]+)\)")
 MAX_FILE_BYTES = 2_000_000
 
 
 class ResultReportContentsError(ValueError):
     pass
+
+
+def _comparison_cutoff(block, displayed):
+    """Use the earliest stated time and hold unrecognized adjustment notices."""
+    if "発走時刻" not in block:
+        return displayed, "no_adjustment_notice"
+    notes = POST_CHANGE_TAG.sub("", block)
+    changes = [f"{int(hour):02d}:{minute}" for hour, minute in POST_CHANGE.findall(notes)]
+    unexplained = POST_DELAY.sub("", POST_CHANGE.sub("", notes))
+    if ("発走時刻" in unexplained
+            or len(POST_CHANGE_TAG.findall(block)) > len(changes)):
+        return None, "unresolved_adjustment"
+    return min([displayed, *changes]), "recognized_adjustment"
 
 
 def _trifecta_amounts(chunk):
@@ -78,9 +96,14 @@ def parse_result_report_pages(pages, day, track):
             if len(times) != 1:
                 raise ResultReportContentsError("Missing or ambiguous PDF post time")
             hour, minute = map(int, times[0])
+            displayed = f"{hour:02d}:{minute:02d}"
+            cutoff, timing = _comparison_cutoff(block, displayed)
+            refunds = REFUND_VOTES.findall(block)
             races.append({
-                "race": int(race), "displayedPostTime": f"{hour:02d}:{minute:02d}",
+                "race": int(race), "displayedPostTime": displayed,
+                "prestartComparisonCutoff": cutoff, "postTimeNoticeStatus": timing,
                 "trifectaPayoutAmountsYen": _trifecta_amounts(block),
+                "trifectaRefundedVotes": int(refunds[0]) if len(refunds) == 1 else None,
                 "specialHandlingPossible": bool(SPECIAL.search(block)),
             })
     if len(races) != 12:

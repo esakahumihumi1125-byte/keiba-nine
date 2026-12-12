@@ -26,6 +26,8 @@ class ResultReportContentsTests(unittest.TestCase):
         self.assertEqual([r["race"] for r in out["races"]], list(range(1, 13)))
         self.assertEqual(out["races"][7], {
             "race": 8, "displayedPostTime": "14:00",
+            "prestartComparisonCutoff": "14:00", "trifectaRefundedVotes": None,
+            "postTimeNoticeStatus": "no_adjustment_notice",
             "trifectaPayoutAmountsYen": [26050, 48920], "specialHandlingPossible": True,
         })
         self.assertEqual(out["races"][10]["trifectaPayoutAmountsYen"], [42300])
@@ -39,6 +41,32 @@ class ResultReportContentsTests(unittest.TestCase):
             with self.subTest(payout=payout):
                 out = parse_result_report_pages(pages, DAY, "京都")
                 self.assertEqual(out["races"][0]["trifectaPayoutAmountsYen"], [])
+
+    def test_adjustments_use_earliest_time_and_leave_ambiguous_notices_pending(self):
+        for note, cutoff in (
+            ("〔発走時刻の変更〕 発走時刻を13時58分に変更。", "13:58"),
+            ("〔発走時刻の変更〕\n発走時刻を14時01分に変更。", "14:00"),
+            ("発走時刻2分遅延。", "14:00"),
+            ("〔発走時刻の変更〕", None),
+            ("発走時刻は別掲。", None),
+            ("発走時刻を24時00分に変更。", None),
+        ):
+            with self.subTest(note=note):
+                pages = [page(1) + note, *(page(r) for r in range(2, 13))]
+                row = parse_result_report_pages(pages, DAY, "京都")["races"][0]
+                self.assertEqual(row["displayedPostTime"], "14:00")
+                self.assertEqual(row["prestartComparisonCutoff"], cutoff)
+                self.assertEqual(row["postTimeNoticeStatus"], "recognized_adjustment"
+                                 if cutoff else "unresolved_adjustment")
+
+    def test_refund_votes_are_market_specific_and_do_not_settle_the_race(self):
+        summary = ("馬単票数 差引計 1234(返還計 55) 的中\n"
+                   "3連単票数 差引計 8985847(返還計 136270) 的中\n")
+        pages = [page(1) + summary, *(page(r) for r in range(2, 13))]
+        out = parse_result_report_pages(pages, DAY, "京都")
+        self.assertEqual(out["races"][0]["trifectaRefundedVotes"], 136270)
+        self.assertTrue(out["races"][0]["specialHandlingPossible"])
+        self.assertFalse(out["refundsVerified"])
 
     def test_missing_reordered_and_wrong_day_or_venue(self):
         pages = [page(r) for r in range(1, 13)]
