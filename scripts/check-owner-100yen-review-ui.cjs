@@ -216,7 +216,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.equal(urlSelection.storage.size,0);
  const candidate={
   version:'owner-jra-public-result-probe-1',
-  date:'2026-11-08',track:'京都',race:8,
+  date:'2026-11-08',track:'京都',race:8,displayedPostTime:'13:25',
   trifectaCandidates:[{ticket:[7,8,2],payoutYen:26050}],
   trioCandidates:[{ticket:[2,7,8],payoutYen:2320}],
   payoutMatchesDisplayedPodium:true,podiumShape:'single_third_place',
@@ -378,7 +378,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   assert.equal(button.disabled,false);
  }
  for(const [race,detail] of [[8,true],[9,false]]){
-  const refund={code:'refund_review_required',date:'2026-11-08',track:'京都',race,
+  const refund={code:'refund_review_required',date:'2026-11-08',track:'京都',race,displayedPostTime:'13:25',
    officialJraVerified:false,settlementReady:false,nonstarterNumberCandidates:[7,8]};
   const b=boot('?date=2026-11-08',null,null,null,refund,null,null,
    '2026-11-08T04:45:00Z',r79verify,dayLinks);
@@ -396,7 +396,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  }
  for(const [refundNumbers,expected] of [[[7,8],true],[[8,9],false]]){
   const refund={code:'refund_review_required',date:'2026-11-08',track:'京都',race:8,
-   officialJraVerified:false,settlementReady:false,nonstarterNumberCandidates:[7,8],
+   displayedPostTime:'13:25',officialJraVerified:false,settlementReady:false,nonstarterNumberCandidates:[7,8],
    displayedRefundHorseNumbers:refundNumbers};
   const b=boot('?date=2026-11-08&mode=research79&track='+encodeURIComponent('京都')+'&race=8',
    null,null,null,refund,null,null,'2026-11-08T04:45:00Z',r79verify,dayLinks);
@@ -407,6 +407,17 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   assert.equal(rows.length,expected?2:0);
   if(expected)assert.match(rows[1].textContent,/署名付き3連単 1点／参考返還 100円/);
  }
+ const lateDay=boot('?date=2026-11-08',null,null,null,{...candidate,displayedPostTime:'09:00'},
+  null,null,'2026-11-08T04:45:00Z',r79verify,dayLinks);
+ await new Promise(r=>setImmediate(r));
+ lateDay.storage.set(r79key,JSON.stringify([r79receipt]));
+ await lateDay.get('load').onclick();
+ await new Promise(r=>setImmediate(r));
+ const lateSection=lateDay.get('research79Index').children[0];
+ await lateSection.children[3].onclick();
+ const lateSummary=lateSection.children[4];
+ assert.match(lateSummary.children[0].textContent,/照合：0\/1R.*保留 1R/);
+ assert.match(lateSummary.children[4].textContent,/照合保留分 100円/);
  // Opening the review with verified, elapsed saved records triggers
  // one bounded read-only comparison, without pressing a button.
  const savedAuto=JSON.stringify([r79receipt]);
@@ -513,7 +524,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.match(singleScenario,/公式回収率と記録には一切算入しません/);
  assert.equal(matched.storage.size,0);
  const fixedRefund={code:'refund_review_required',date:'2026-11-08',track:'京都',race:8,
-  officialJraVerified:false,settlementReady:false,nonstarterNumberCandidates:[2],
+  displayedPostTime:'13:25',officialJraVerified:false,settlementReady:false,nonstarterNumberCandidates:[2],
   displayedRefundHorseNumbers:[2]};
  for(const proof of [verified,null]){
   const b=boot('?date=2026-11-08',null,null,stored,fixedRefund,proof);
@@ -745,6 +756,24 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   roiPercent:0,firstCandidateHits:0,firstCandidateEligibleRaces:1,trifectaHits:0,trioHits:0,
   pendingStakeYen:3000,note:'架空の検証'
  };
+ for(const mode of ['legacy','research79']){
+  for(const fixture of [candidate,fixedRefund]){
+   for(const displayedPostTime of [null,'8:59','08:59','09:00','14:00']){
+    const b=boot('?date=2026-11-08',null,null,stored,{...fixture,displayedPostTime},
+     verified,null,'2026-11-08T04:55:00Z',r79verify);
+    await new Promise(r=>setImmediate(r));
+    b.storage.set(r79key,JSON.stringify([r79receipt]));
+    b.get('jraResultMode').value=mode;
+    b.get('jraResultTrack').value='京都';
+    b.get('jraResultRace').value='8';
+    b.get('jraResultUrl').value=officialURL;
+    await b.get('jraResultCheck').onclick();
+    const rows=b.get('jraResultCandidates').children.map(x=>x.textContent);
+    assert.ok(rows.some(x=>x.includes('発走時刻表示より前の署名を確認できず')));
+    assert.ok(rows.every(x=>!x.includes('参考払戻')&&!x.includes('参考返還')));
+   }
+  }
+ }
  const d=boot('?date=2099-01-02',fake);
  await new Promise(r=>setImmediate(r));
  assert.equal(d.get('races').children.length,1);

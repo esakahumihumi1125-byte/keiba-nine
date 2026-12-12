@@ -868,7 +868,16 @@ function research79Picks(entry){
  if(picks.size!==p.points)throw Error('Duplicate research79 tickets');
  return picks;
 }
+const RESULT_TIME_PENDING='JRA発走時刻表示より前の署名を確認できず、参考照合を保留しました。';
+function signedBeforeJraPost(report,signedAt){
+ const time=report.displayedPostTime;
+ if(typeof time!=='string'||!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(time))return false;
+ const signed=Date.parse(signedAt),off=Date.parse(report.date+'T'+time+':00+09:00');
+ return signed<off&&off<Date.now();
+}
 function compareResearch79Candidate(report,p,picks){
+ if(!signedBeforeJraPost(report,p.capturedAt))
+  return {kind:'timing_pending',text:RESULT_TIME_PENDING};
  const matched=report.trifectaCandidates.filter(x=>picks.has(x.ticket.join('-')));
  const stakeYen=p.points*100,candidateReturnedYen=matched.reduce((sum,row)=>sum+row.payoutYen,0);
  if(!Number.isSafeInteger(candidateReturnedYen)||candidateReturnedYen<0||
@@ -981,10 +990,12 @@ async function reviewResearch79Day(day,records,seq,button,holder){
          deferred.officialJraVerified===false&&deferred.settlementReady===false&&
          Array.isArray(numbers)&&numbers.length>0&&numbers.length<=18&&
          new Set(numbers).size===numbers.length&&numbers.every(n=>Number.isInteger(n)&&n>=1&&n<=18)){
-       const affected=p.tickets.filter(ticket=>ticket.some(n=>numbers.includes(n))).length;
-       const refund=confirmedRefundNumbers(deferred,day,p.track,p.race);
-       status+=refund.length?'（JRA返還馬番 '+refund.join('・')+'／参考返還 '+yen(affected*100)+'）':
-        '（取消・除外馬番 '+numbers.join('・')+' を含む '+affected+'点／'+yen(affected*100)+'相当）';
+       if(signedBeforeJraPost(deferred,p.capturedAt)){
+        const affected=p.tickets.filter(ticket=>ticket.some(n=>numbers.includes(n))).length;
+        const refund=confirmedRefundNumbers(deferred,day,p.track,p.race);
+        status+=refund.length?'（JRA返還馬番 '+refund.join('・')+'／参考返還 '+yen(affected*100)+'）':
+         '（取消・除外馬番 '+numbers.join('・')+' を含む '+affected+'点／'+yen(affected*100)+'相当）';
+       }else status=RESULT_TIME_PENDING;
       }
      }
      rows.push([label,status,'—','—']);
@@ -993,6 +1004,7 @@ async function reviewResearch79Day(day,records,seq,button,holder){
     const candidate=validateJraCandidate(await response.json(),day,p.track,p.race);
     if(!active())return;
     const compared=compareResearch79Candidate(candidate,p,picks);
+    if(compared.kind==='timing_pending'){rows.push([label,compared.text,'—','—']);continue;}
     checked++;hits+=Number(compared.matched.length>0);
     stake+=compared.stakeYen;returned+=compared.candidateReturnedYen;
     rows.push([label,compared.matched.length?'候補一致':'候補不一致',yen(compared.stakeYen),yen(compared.candidateReturnedYen)]);
@@ -1046,11 +1058,13 @@ async function verifiedJraDraft(day,track,race,seq){
   throw Error('Unsigned or contradictory receipt review');
  const picks=new Set(chosen[0].snapshot.trifectaTickets.map(x=>x.join('-')));
  if(picks.size!==raceRow.trifectaPoints)throw Error('Ticket count mismatch');
- return {kind:'verified',source,picks};
+ return {kind:'verified',source,picks,lockedAt:chosen[0].snapshot.lockedAt};
 }
 async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
  const saved=await verifiedJraDraft(day,track,race,seq);
  if(!saved||saved.kind!=='verified')return saved;
+ if(!signedBeforeJraPost(report,saved.lockedAt))
+  return {kind:'timing_pending',text:RESULT_TIME_PENDING};
  const {source,picks}=saved;
  const matched=report.trifectaCandidates.filter(x=>picks.has(x.ticket.join('-')));
  // Scenario only: a valid prestart HMAC receipt and a non-final,
@@ -1125,18 +1139,23 @@ async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
      const holder=$('jraResultCandidates');
      holder.append(el('p','JRA返還馬番 '+refund.join('・'),'pending'));
      try{
-      let picks;
+      let picks,signedAt;
       if(mode==='research79'){
        const chosen=localResearch79(day).filter(x=>x.snapshot.track===track&&x.snapshot.race===race);
        if(chosen.length!==1)return;
        picks=research79Picks(chosen[0]);
+       signedAt=chosen[0].snapshot.capturedAt;
        await verifyResearch79Batch(day.replaceAll('-',''),chosen);
       }else{
        const saved=await verifiedJraDraft(day,track,race,seq);
        if(!saved||saved.kind!=='verified')return;
        picks=saved.picks;
+       signedAt=saved.lockedAt;
       }
       if(seq!==jraCandidateRequest)return;
+      if(!signedBeforeJraPost(deferred,signedAt)){
+       holder.append(el('p',RESULT_TIME_PENDING,'pending'));return;
+      }
       const affected=[...picks].filter(ticket=>ticket.split('-').some(n=>refund.includes(Number(n)))).length;
       holder.append(el('p','発走前の署名付き3連単 '+affected+'点／参考返還 '+yen(affected*100),'pending'));
      }catch(_){
@@ -1189,7 +1208,7 @@ async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
     if(!compared.matched.length)
      holder.append(el('p',
       '一致する3連単候補はありません（結果が最終確定した証拠ではありません）。','muted'));
-   }else if(compared?.kind==='no_receipt'){
+   }else if(compared?.kind==='no_receipt'||compared?.kind==='timing_pending'){
     matchState=compared.text;
     holder.append(el('p',matchState,'muted'));
    }
