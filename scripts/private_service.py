@@ -1766,8 +1766,28 @@ def create_app(settings=None):
                                       if archive_enabled(settings) else password)
                     report = issue_preview_receipts(forecast, signing_secret, selected)
                     if archive_enabled(settings):
-                        archived = save_first_and_read(
-                            settings, signing_secret, selected, report['receipts'])
+                        receipts = report['receipts']
+                        try:
+                            archived = save_first_and_read(
+                                settings, signing_secret, selected, receipts)
+                        except ArchiveDeadlinePassed:
+                            # The archive rejected the entire batch before writing.
+                            retry_at = datetime.fromisoformat(_now_in_jst())
+                            remaining = [
+                                receipt for receipt in receipts
+                                if datetime.fromisoformat(
+                                    receipt['snapshot']['scheduledOffAt']) > retry_at
+                            ]
+                            if len(remaining) == len(receipts):
+                                raise
+                            report['skippedStartedRaces'] += len(receipts) - len(remaining)
+                            report['issuedRaces'] = len(remaining)
+                            if remaining:
+                                archived = save_first_and_read(
+                                    settings, signing_secret, selected, remaining)
+                            else:
+                                archived = read_archived_day(
+                                    settings, signing_secret, selected)
                         report['receipts'] = archived
                         report['archiveEnabled'] = True
                         report['archiveRecordCount'] = len(archived)

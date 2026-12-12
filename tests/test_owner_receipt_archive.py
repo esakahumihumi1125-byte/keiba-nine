@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from owner_receipt_archive import (
-    FLAG, DSN_KEY, SIGNING_KEY, INSERT, SELECT, ArchiveUnavailable, archive_config,
+    FLAG, DSN_KEY, SIGNING_KEY, INSERT, SELECT, ArchiveDeadlinePassed,
+    ArchiveUnavailable, archive_config,
     archive_setup_status, save_first_and_read, read_day)
 from owner_prestart_receipt import issue_preview_receipts
 from test_owner_prestart_receipt import DAY, sample_race, forecast, setup, post
@@ -243,6 +244,43 @@ class OwnerArchiveTests(unittest.TestCase):
             self.assertEqual(call(
                 app,"/api/owner-100yen-archived",
                 QUERY_STRING="date=2099-02-31")["status"],"400 Bad Request")
+
+    def test_editorial_freeze_retries_only_races_still_before_off(self):
+        later_race = sample_race(race=2, time="10:30")
+        app = create_app({**ARCHIVE_CONFIG,
+                          **setup(sample_race(), later_race)})
+        issued_at = datetime(2099, 4, 12, 0, 59, 59, tzinfo=timezone.utc)
+        batch = issue_preview_receipts(
+            forecast(sample_race(), later_race), self.password, DAY,
+            now=issued_at)
+        later = batch["receipts"][1:]
+        for retry_at, remaining, saved in (
+            ("2099-04-12T10:00:00+09:00", later, later),
+            ("2099-04-12T10:30:00+09:00", [], batch["receipts"][:1]),
+        ):
+            with (self.subTest(retry_at=retry_at),
+                  patch("private_service.issue_preview_receipts",
+                        return_value=copy.deepcopy(batch)),
+                  patch("private_service._now_in_jst", return_value=retry_at),
+                  patch("private_service.save_first_and_read",
+                        side_effect=[ArchiveDeadlinePassed(), saved]) as save,
+                  patch("private_service.read_archived_day", return_value=saved) as load):
+                issued = post(app, "/api/owner-freeze-preday", {"date": DAY})
+                self.assertEqual(issued["status"], "200 OK")
+                payload = json.loads(issued["body"])
+                self.assertEqual(payload["receipts"], saved)
+                self.assertEqual(payload["issuedRaces"], len(remaining))
+                self.assertEqual(payload["skippedStartedRaces"], 2 - len(remaining))
+                self.assertEqual(payload["archiveRecordCount"], len(saved))
+                self.assertEqual(save.call_args_list[0].args[-1], batch["receipts"])
+                if remaining:
+                    self.assertEqual(save.call_count, 2)
+                    self.assertEqual(save.call_args.args[-1], remaining)
+                    load.assert_not_called()
+                else:
+                    self.assertEqual(save.call_count, 1)
+                    load.assert_called_once_with(ARCHIVE_CONFIG | setup(
+                        sample_race(), later_race), self.password, DAY)
 
     def test_owner_archive_read_is_read_only_and_authenticated(self):
         # The operator has opted into persistent Postgres in this synthetic
