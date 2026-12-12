@@ -1280,8 +1280,8 @@ function resetArchiveReview(){
 $('archive79Review').onclick=async()=>{
  const day=$('day').value, compact=day.replaceAll('-',''), output=$('archive79Status');
  const seq=++archiveReviewRequest;
- if(!validDay(day)||day>=today||Date.parse(today)-Date.parse(day)>7*86400000){
-  output.textContent='昨日までの直近7日間から開催日を選んでください。';return;
+ if(!validDay(day)||day>today||Date.parse(today)-Date.parse(day)>7*86400000){
+  output.textContent='本日から7日前までの開催日を選んでください。';return;
  }
  const button=$('archive79Review');
  button.disabled=true;
@@ -1299,6 +1299,9 @@ $('archive79Review').onclick=async()=>{
    if(seq!==archiveReviewRequest||day!==$('day').value)return;
    if(!response.ok){
     if(batch.archiveEnabled===false){output.textContent='79点予想のサーバー保存は無効です。';return;}
+    if(!offset&&response.status===409&&batch.code==='archive_races_not_started'){
+     output.textContent='保存したレースの発走予定時刻を過ぎてから照合できます。';return;
+    }
     throw Error();
    }
    const count=batch.archiveRaceCount, size=batch.batchRaceCount;

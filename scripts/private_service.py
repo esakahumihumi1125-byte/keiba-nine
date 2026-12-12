@@ -114,7 +114,9 @@ from owner_research6_draft_receipts import (
     issue_research6_draft_receipts, verify_research6_draft_receipts,
     DraftReceiptError,
 )
-from owner_research79_archive_reference import review_archived_reference_batch
+from owner_research79_archive_reference import (
+    ArchiveReviewWaitingForStart, review_archived_reference_batch,
+)
 from owner_research79_archive import (
     research79_archive_enabled, save_research79_first, read_research79_day,
 )
@@ -1924,6 +1926,10 @@ def create_app(settings=None):
                                     'error': '79点予想のサーバー保存が無効です。'})
                 try:
                     report = review_archived_reference_batch(settings, day, offset)
+                except ArchiveReviewWaitingForStart:
+                    return response('409 Conflict', {
+                        'code': 'archive_races_not_started',
+                        'error': '保存したレースの発走予定時刻を過ぎてから照合できます。'})
                 except (ArchiveUnavailable, JraPublicProbeError):
                     return response('503 Service Unavailable', {'error': '保存記録またはJRA結果を確認できません。'})
                 except ValueError:

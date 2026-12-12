@@ -18,6 +18,10 @@ VERSION = "owner-research79-archive-reference-batch-1"
 BATCH_SIZE = 4
 
 
+class ArchiveReviewWaitingForStart(ValueError):
+    """At least one race in the signed archive has not reached its cutoff."""
+
+
 def _comparison(candidate, day, track, race, picks):
     if (not isinstance(candidate, dict) or candidate.get("version") != PROBE_VERSION
             or (candidate.get("date"), candidate.get("track"), candidate.get("race")) != (day, track, race)
@@ -64,14 +68,16 @@ def review_archived_reference_batch(settings, day, offset=0, *, now=None,
     stamp = _timestamp(datetime.now(JST) if now is None else now)
     today = stamp.astimezone(JST).date()
     selected = datetime.strptime(day, "%Y%m%d").date()
-    if (not today - timedelta(days=7) <= selected < today
+    if (not today - timedelta(days=7) <= selected <= today
             or type(offset) is not int or not 0 <= offset < 36
             or offset % BATCH_SIZE):
         raise ValueError("Invalid archive reference batch")
-    # Past JST days only: no partial same-day archive can change the slice.
     records = (read or read_research79_day)(settings, day)
     snapshots = sorted((entry["snapshot"] for entry in records),
                        key=lambda row: (row["track"], row["race"]))
+    if selected == today and any(
+            _timestamp(row["scheduledOffAt"]) >= stamp for row in snapshots):
+        raise ArchiveReviewWaitingForStart("Saved races have not all reached off time")
     if offset and offset >= len(snapshots):
         raise ValueError("Archive offset out of range")
     batch = snapshots[offset:offset+BATCH_SIZE]
