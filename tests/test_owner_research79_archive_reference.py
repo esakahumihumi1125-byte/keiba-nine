@@ -7,7 +7,9 @@ from pathlib import Path
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from owner_research79_archive_reference import review_archived_reference_batch
+from owner_research79_archive_reference import (
+    ArchiveReviewWaitingForStart, review_archived_reference_batch,
+)
 from jra_official_result_probe import (
     parse_public_result_candidate, JraRefundReviewRequired, JraPublicProbeError,
     JraSourceAccessDenied,
@@ -139,6 +141,27 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
         self.assertIsNone(report["candidateReturnedYen"])
         probe.assert_not_called()
 
+    def test_same_day_waits_for_every_saved_race_before_any_result_read(self):
+        early, late = record(8), record(9)
+        early["snapshot"]["scheduledOffAt"] = DAY + "T13:00:00+09:00"
+        late["snapshot"]["scheduledOffAt"] = DAY + "T15:30:00+09:00"
+        read = Mock(return_value=[early, late])
+        index = Mock(side_effect=resolve)
+        probe = Mock(side_effect=candidate)
+        with self.assertRaises(ArchiveReviewWaitingForStart):
+            review_archived_reference_batch(
+                {}, COMPACT, now=datetime.fromisoformat(DAY + "T15:30:00+09:00"),
+                read=read, resolve=index, probe=probe)
+        index.assert_not_called()
+        probe.assert_not_called()
+
+        report = review_archived_reference_batch(
+            {}, COMPACT, now=datetime.fromisoformat(DAY + "T15:30:01+09:00"),
+            read=read, resolve=index, probe=probe)
+        self.assertEqual((report["comparedRaces"], report["pendingRaces"]), (1, 1))
+        self.assertFalse(report["settlementReady"])
+        self.assertIsNone(report["officialRoiPercent"])
+
     def test_batch_limit_and_no_source_read_for_invalid_or_empty_day(self):
         read = Mock(return_value=[record(n) for n in range(1, 13)])
         pending = Mock(side_effect=lambda day, targets, today: {
@@ -152,7 +175,7 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
             self.assertEqual(report["nextOffset"], next_offset)
         probe.assert_not_called()
         invalid_read = Mock()
-        for day, offset in (("20261109", 0), ("20261101", 0), (COMPACT, 2)):
+        for day, offset in (("20261110", 0), ("20261101", 0), (COMPACT, 2)):
             with self.assertRaises(ValueError):
                 review_archived_reference_batch({}, day, offset, now=NOW, read=invalid_read)
         invalid_read.assert_not_called()

@@ -113,6 +113,15 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.equal(deniedReads,1,'source denial stops the remaining day batches');
  assert.match(deniedArchive.get('archive79Status').textContent,
   /4R確認.*結果待ち 4R.*サーバー取得を拒否.*残り 8R未照合/);
+ const earlyArchive=boot('?date=2026-11-08',null,null,null,null,null,null,
+  '2026-11-08T11:00:00+09:00',null,null,[],()=>({
+   ok:false,status:409,json:async()=>({code:'archive_races_not_started'})
+  }));
+ await earlyArchive.get('archive79Review').onclick();
+ assert.equal(earlyArchive.requests.filter(x=>
+  x.url.startsWith('/api/owner-research79-archive-review?')).length,1);
+ assert.match(earlyArchive.get('archive79Status').textContent,/発走予定時刻を過ぎてから/);
+ assert.equal(earlyArchive.storage.size,0);
  const direct=boot('?date=2026-11-08&mode=research79&track='+encodeURIComponent('京都')+'&race=8');
  await new Promise(r=>setImmediate(r));
  assert.equal(direct.get('day').value,'2026-11-08');
