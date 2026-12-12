@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from jra_result_report_contents import ResultReportContentsError, parse_result_report_pages
+from jra_result_report_combinations import _verified_candidate
 
 DAY = "2026-11-08"
 
@@ -17,6 +18,24 @@ def page(race, *, time="14時00分", payout="\x02\x03\x04 42,300円"):
 
 
 class ResultReportContentsTests(unittest.TestCase):
+    def test_combination_requires_podium_and_independent_payout_agreement(self):
+        row = {"specialHandlingPossible": False, "trifectaPayoutAmountsYen": [42300]}
+        self.assertEqual(_verified_candidate(row, (2, 17, 18), (2, 17, 18), [42300]),
+                         {"ticket": [2, 17, 18], "payoutYen": 42300})
+        for decoded, podium, amounts in (
+            ((2, 18, 17), (2, 17, 18), [42300]),
+            ((2, 17, 18), (2, 17, 18), [42200]),
+            ((2, None, 18), (2, None, 18), [42300]),
+            ((2, 17, 17), (2, 17, 17), [42300]),
+        ):
+            self.assertIsNone(_verified_candidate(row, decoded, podium, amounts))
+        self.assertIsNone(_verified_candidate({**row, "specialHandlingPossible": True},
+                                              (2, 17, 18), (2, 17, 18), [42300]))
+
+    def test_unreadable_report_is_distinct_from_missing_races(self):
+        with self.assertRaisesRegex(ResultReportContentsError, "could not be decoded"):
+            parse_result_report_pages(["\ufffd" * 40], DAY, "京都")
+
     def test_day_order_times_dead_heat_amounts_and_special_marker(self):
         pages = [page(r) for r in range(1, 13)]
         pages[7] = page(8, payout="\x02\x03\x04\x02\x03\x05\n26,050円 48,920円")

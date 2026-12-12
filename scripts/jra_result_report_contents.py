@@ -76,9 +76,12 @@ def parse_result_report_pages(pages, day, track):
         raise ResultReportContentsError("Invalid report identity")
     races = []
     meeting = None
+    undecoded_pages = 0
     for text in pages:
         text = unicodedata.normalize("NFKC", text).replace("\r", "")
         headers = list(HEADER.finditer(text))
+        if not headers and text.count("\ufffd") >= 20:
+            undecoded_pages += 1
         for i, header in enumerate(headers):
             prefix = text[max(0, header.start() - 100):header.start()] + header[1]
             dates = list(RACE_DATE.finditer(prefix))
@@ -106,6 +109,8 @@ def parse_result_report_pages(pages, day, track):
                 "trifectaRefundedVotes": int(refunds[0]) if len(refunds) == 1 else None,
                 "specialHandlingPossible": bool(SPECIAL.search(block)),
             })
+    if len(races) != 12 and undecoded_pages:
+        raise ResultReportContentsError("PDF race text could not be decoded")
     if len(races) != 12:
         raise ResultReportContentsError("Incomplete PDF meeting")
     return {
@@ -115,7 +120,7 @@ def parse_result_report_pages(pages, day, track):
     }
 
 
-def read_result_report_pdf(path, day, track):
+def read_result_report_pdf(path, day, track, *, verify_combinations=False):
     """Decode a bounded local PDF. PDFium is needed only for the offline tool."""
     import pypdfium2
 
@@ -126,8 +131,12 @@ def read_result_report_pdf(path, day, track):
     with pypdfium2.PdfDocument(data) as pdf:
         if not 1 <= len(pdf) <= 12:
             raise ResultReportContentsError("Unexpected report page count")
-        return parse_result_report_pages(
+        report = parse_result_report_pages(
             (page.get_textpage().get_text_bounded() for page in pdf), day, track)
+    if verify_combinations:
+        from jra_result_report_combinations import add_legacy_trifecta_candidates
+        add_legacy_trifecta_candidates(data, report)
+    return report
 
 
 if __name__ == "__main__":
@@ -135,6 +144,8 @@ if __name__ == "__main__":
     cli.add_argument("pdf")
     cli.add_argument("date")
     cli.add_argument("track", choices=VENUES)
+    cli.add_argument("--verify-combinations", action="store_true")
     args = cli.parse_args()
-    print(json.dumps(read_result_report_pdf(args.pdf, args.date, args.track),
+    print(json.dumps(read_result_report_pdf(args.pdf, args.date, args.track,
+                                            verify_combinations=args.verify_combinations),
                      ensure_ascii=False, indent=2))
