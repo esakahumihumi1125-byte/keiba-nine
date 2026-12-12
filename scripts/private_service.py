@@ -2390,6 +2390,7 @@ def create_app(settings=None):
                 return response('409 Conflict', {
                     'code': 'refund_review_required',
                     'date': date, 'track': track, 'race': race,
+                    'displayedPostTime': exc.displayed_post_time,
                     'nonstarterNumberCandidates': list(exc.nonstarters),
                     'displayedRefundHorseNumbers': list(exc.refund_numbers),
                     'error': '取消・除外・返還等の表示があるため照合保留です。',
