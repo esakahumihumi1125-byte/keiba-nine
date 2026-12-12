@@ -6,6 +6,7 @@ Run in small batches so a future worker can process one day incrementally.
 """
 from datetime import datetime, timedelta
 from hashlib import sha256
+import re
 
 from owner_research79_archive import read_research79_day
 from jra_result_link_resolver import resolve_day_result_links, ResultLinkError
@@ -25,6 +26,14 @@ class ArchiveReviewWaitingForStart(ValueError):
 
 class ArchiveReviewChanged(ValueError):
     """The signed archive differs from the first comparison batch."""
+
+
+def _precedes_displayed_post_time(snapshot, day, displayed_time, now):
+    if not isinstance(displayed_time, str) or not re.fullmatch(
+            r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", displayed_time):
+        return False
+    displayed_off = datetime.fromisoformat(day + "T" + displayed_time + ":00+09:00")
+    return _timestamp(snapshot["capturedAt"]) < displayed_off < now
 
 
 def _comparison(candidate, day, track, race, picks):
@@ -136,11 +145,18 @@ def review_archived_reference_batch(settings, day, offset=0, *, expected_revisio
         try:
             candidate = (probe or probe_official_result_page)(url, iso, track, race)
             matched, amount = _comparison(candidate, iso, track, race, picks)
+            if not _precedes_displayed_post_time(
+                    p, iso, candidate.get("displayedPostTime"), stamp):
+                row["status"] = "timing_pending"
+                continue
         except JraSourceAccessDenied:
             source_access_denied = True
             row["status"] = "source_access_pending"
             continue
         except JraRefundReviewRequired as exc:
+            if not _precedes_displayed_post_time(p, iso, exc.displayed_post_time, stamp):
+                row["status"] = "timing_pending"
+                continue
             row["status"] = "refund_pending"
             numbers = exc.nonstarters
             if (isinstance(numbers, tuple) and 1 <= len(numbers) <= 18

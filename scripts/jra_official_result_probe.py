@@ -41,11 +41,13 @@ class JraSourceAccessDenied(JraPublicProbeError):
 class JraRefundReviewRequired(JraPublicProbeError):
     """Refund-sensitive page with optional, cross-checked reference payouts."""
 
-    def __init__(self, message, nonstarters=(), refund_numbers=(), trifecta_candidates=None):
+    def __init__(self, message, nonstarters=(), refund_numbers=(), trifecta_candidates=None,
+                 *, displayed_post_time=None):
         super().__init__(message)
         self.nonstarters = nonstarters
         self.refund_numbers = refund_numbers
         self.trifecta_candidates = trifecta_candidates
+        self.displayed_post_time = displayed_post_time
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -275,6 +277,15 @@ def parse_public_result_candidate(html, url, date, track, race):
     heading = payout_heading.search(visible, standings) if standings >= 0 else None
     if heading is None:
         raise JraPublicProbeError("Official result table not identified")
+    race_details = visible[meeting.end():standings]
+    displayed_post_time = None
+    if race_details.count("発走時刻") == 1:
+        time = re.search(
+            r"発走時刻\s*[:：]\s*([01]?[0-9]|2[0-3])\s*時\s*([0-5]?[0-9])\s*分",
+            race_details,
+        )
+        if time:
+            displayed_post_time = f"{int(time[1]):02d}:{int(time[2]):02d}"
     section = visible[heading.end():]
     payout_section = re.split(
         r"(?m)^[^\S\n]*(?:(?:[・*][^\S\n]*)?勝馬投票に(?:的中|関)"
@@ -305,10 +316,12 @@ def parse_public_result_candidate(html, url, date, track, race):
                 if all(set(refund_numbers).isdisjoint(row["ticket"]) for row in trip + trio):
                     refund_trifecta = trip
         raise JraRefundReviewRequired("Refund/special settlement needs manual source review",
-                                      nonstarters, refund_numbers, refund_trifecta)
+                                      nonstarters, refund_numbers, refund_trifecta,
+                                      displayed_post_time=displayed_post_time)
     trifecta, trio, podium = _checked_payouts(payout_section, p.rows)
     return {
         "version": VERSION, "date": date, "track": track, "race": race,
+        "displayedPostTime": displayed_post_time,
         "trifectaCandidates": trifecta, "trioCandidates": trio,
         "payoutMatchesDisplayedPodium": podium["payoutMatchesDisplayedPodium"],
         "podiumShape": podium["podiumShape"],
