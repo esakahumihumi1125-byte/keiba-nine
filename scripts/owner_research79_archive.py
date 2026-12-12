@@ -6,6 +6,7 @@ clock must precede scheduled off and the first inserted receipt wins.
 Provision migration separately; default OFF, no DB access at startup.
 """
 import json
+from datetime import datetime, timezone
 
 from owner_receipt_archive import (
     ArchiveUnavailable, archive_config, archive_signing_secret, _connect, _stored_payload,
@@ -13,9 +14,9 @@ from owner_receipt_archive import (
 from owner_research6_draft_receipts import (
     verify_research6_draft_receipts,
 )
-from owner_rebound_receipts import _day
+from owner_rebound_receipts import _day, _timestamp
 from owner_google_receipt_archive import (
-    google_archive_enabled, save_google_first, read_google_day,
+    GoogleArchiveDeadlinePassed, google_archive_enabled, save_google_first, read_google_day,
 )
 
 FLAG = "KEIBA_OWNER_RESEARCH79_ARCHIVE_ENABLED"
@@ -77,7 +78,21 @@ def save_research79_first(settings, day, receipts, *, connect=None):
         if dsn is None:
             if not receipts:
                 return read_research79_day(settings, day)
-            saved = save_google_first(settings, "research79", day, receipts)
+            try:
+                saved = save_google_first(settings, "research79", day, receipts)
+            except GoogleArchiveDeadlinePassed:
+                # Apps Script rejected the entire batch before committing.
+                # Retry once with the original signatures of unstarted races.
+                stamp = datetime.now(timezone.utc)
+                remaining = [(receipt, snapshot) for receipt, snapshot in zip(receipts, snapshots)
+                             if _timestamp(snapshot["scheduledOffAt"]) > stamp]
+                if len(remaining) == len(receipts):
+                    raise
+                if not remaining:
+                    return read_research79_day(settings, day)
+                snapshots = [snapshot for _, snapshot in remaining]
+                saved = save_google_first(
+                    settings, "research79", day, [receipt for receipt, _ in remaining])
             verified = verify_research6_draft_receipts(saved, secret, day)
             requested = {(p["track"], p["race"]) for p in snapshots}
             archived = {(p["track"], p["race"]) for p in verified}

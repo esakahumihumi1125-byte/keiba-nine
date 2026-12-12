@@ -3,7 +3,7 @@ import copy
 import json
 import sys
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -12,11 +12,12 @@ from owner_research79_archive import (
     FLAG, INSERT, SELECT, save_research79_first, read_research79_day,
 )
 from owner_receipt_archive import ArchiveUnavailable, SIGNING_KEY
-from owner_research6_draft_receipts import issue_research6_draft_receipts
+from owner_research6_draft_receipts import issue_research6_draft_receipts, _sign
 from test_owner_research6_draft_receipts import setup, DAY, NOW, SECRET
 from test_owner_receipt_archive import ARCHIVE_CONFIG
 from owner_google_receipt_archive import (
     FLAG as GOOGLE_FLAG, URL_KEY as GOOGLE_URL, TOKEN_KEY as GOOGLE_TOKEN,
+    GoogleArchiveDeadlinePassed,
 )
 
 
@@ -118,6 +119,31 @@ class Research79ArchiveTests(unittest.TestCase):
             self.assertEqual(save_research79_first(settings, DAY, []), self.receipts)
             read.assert_called_once_with(settings, "research79", DAY)
             save.assert_not_called()
+
+    def test_google_deadline_retries_only_unstarted_signed_races(self):
+        settings = {**self.settings, FLAG: "0", GOOGLE_FLAG: "1",
+                    GOOGLE_URL: "https://script.google.com/macros/s/" + "A"*40 + "/exec",
+                    GOOGLE_TOKEN: "token_" + "a"*48}
+        first = self.receipts[0]
+        stamp = datetime.fromisoformat(first["snapshot"]["scheduledOffAt"])
+        later = copy.deepcopy(first)
+        later["snapshot"].update(race=2, scheduledOffAt=(stamp + timedelta(hours=1)).isoformat())
+        later["signature"] = _sign(later["snapshot"], self.secret)
+        incoming = [first, later]
+        with (patch("owner_research79_archive.save_google_first",
+                    side_effect=[GoogleArchiveDeadlinePassed(), [later]]) as save,
+              patch("owner_research79_archive.datetime") as clock):
+            clock.now.return_value = stamp
+            self.assertEqual(save_research79_first(settings, DAY, incoming), [later])
+        self.assertEqual([args.args[3] for args in save.call_args_list], [incoming, [later]])
+        with (patch("owner_research79_archive.save_google_first",
+                    side_effect=GoogleArchiveDeadlinePassed()) as save,
+              patch("owner_research79_archive.read_google_day", return_value=[first]) as read,
+              patch("owner_research79_archive.datetime") as clock):
+            clock.now.return_value = stamp
+            self.assertEqual(save_research79_first(settings, DAY, [first]), [first])
+        save.assert_called_once()
+        read.assert_called_once_with(settings, "research79", DAY)
 
     def test_database_clock_rejects_before_capture_and_after_off(self):
         for now in (NOW - timedelta(seconds=1), NOW + timedelta(days=1)):
