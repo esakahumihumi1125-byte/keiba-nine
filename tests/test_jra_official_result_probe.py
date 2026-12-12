@@ -103,6 +103,27 @@ class PublicResultProbeTests(unittest.TestCase):
         self.assertEqual(report["trifectaCandidates"][0]["payoutYen"], 26050)
         self.assertFalse(report["settlementReady"])
 
+    def test_result_identity_accepts_the_official_race_number_image_label(self):
+        # JRA's result title can render the race number as an image beside the
+        # dated meeting description, instead of putting it in the same text.
+        image = '<img src="/race-number.png" alt="8レース">'
+        html = source().replace("5回京都2日 8レース</div>",
+                                "5回京都2日</div>" + image)
+        report = parse_public_result_candidate(html, URL, DAY, "京都", 8)
+        self.assertTrue(report["visibleRaceIdentityMatched"])
+        self.assertEqual(report["matchingTrifectaCount"], 2)
+        self.assertFalse(report["settlementReady"])
+        for alt in ("9レース", "前の8レース", ""):
+            with self.subTest(alt=alt), self.assertRaises(JraPublicProbeError):
+                parse_public_result_candidate(
+                    html.replace('alt="8レース"', f'alt="{alt}"'),
+                    URL, DAY, "京都", 8)
+        with self.assertRaises(JraPublicProbeError):
+            parse_public_result_candidate(
+                html.replace(image, '<img src="/race-number.png" alt="9レース">'
+                                    '<a href="#">8レース</a>'),
+                URL, DAY, "京都", 8)
+
     def test_refund_candidates_only_from_unique_finishing_table(self):
         from jra_official_result_probe import JraRefundReviewRequired
         rows = ("<tr><td>取消</td><td>9</td></tr>"
