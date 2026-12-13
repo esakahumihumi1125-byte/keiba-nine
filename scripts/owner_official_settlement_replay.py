@@ -134,7 +134,7 @@ def _unique_tickets(value, mode, *, with_yen):
 
 
 def _validate_payload(p):
-    if not isinstance(p, dict) or set(p) - {"officialOffAt"} != {
+    if not isinstance(p, dict) or set(p) - {"officialOffAt", "refundHorseNumbers"} != {
         "schema", "date", "track", "race", "sourceUrl",
         "sourceCollectedAt", "finalizedAt", "status",
         "trifectaPayouts", "trioPayouts",
@@ -168,12 +168,21 @@ def _validate_payload(p):
     trio = _unique_tickets(p["trioPayouts"], "trio", with_yen=True)
     refund_trip = _unique_tickets(p["trifectaRefunds"], "trifecta", with_yen=False)
     refund_trio = _unique_tickets(p["trioRefunds"], "trio", with_yen=False)
+    # The trusted signer may attest the published refund horse numbers for
+    # both pools. Expand only against saved tickets, not the entire field.
+    refund_numbers = p.get("refundHorseNumbers", [])
+    if (not isinstance(refund_numbers, list) or len(refund_numbers) > 18
+            or any(type(n) is not int or not 1 <= n <= 18 for n in refund_numbers)
+            or len(set(refund_numbers)) != len(refund_numbers)):
+        raise SettlementReplayError("Invalid official refund horse numbers")
+    refund_horses = frozenset(refund_numbers)
     if (set(trip) & set(refund_trip) or set(trio) & set(refund_trio)
-            or (p["status"] == "cancelled" and (trip or trio))
+            or any(not refund_horses.isdisjoint(t) for t in (*trip, *trio))
+            or (p["status"] == "cancelled" and (trip or trio or refund_horses))
             or (p["status"] == "settled" and not trip and not trio
-                and not refund_trip and not refund_trio)):
+                and not refund_trip and not refund_trio and not refund_horses)):
         raise SettlementReplayError("Inconsistent official settlement data")
-    return collected, finalized, official_off, trip, trio, refund_trip, refund_trio
+    return collected, finalized, official_off, trip, trio, refund_trip, refund_trio, refund_horses
 
 
 def replay_attested_settlements(receipts, receipt_secret, day,
@@ -207,13 +216,13 @@ def replay_attested_settlements(receipts, receipt_secret, day,
         if not hmac.compare_digest(attestation["signature"],
                                    _signature(payload, result_secret)):
             raise SettlementReplayError("Result signature mismatch")
-        collected, finalized, official_off, trip, trio, refunds_trip, refunds_trio = (
+        collected, finalized, official_off, trip, trio, refunds_trip, refunds_trio, refund_horses = (
             _validate_payload(payload))
         race = _identity(payload)
         if race[0] != day or race in signed or collected > now or finalized > now:
             raise SettlementReplayError("Result day, replay time or identity mismatch")
         signed[race] = (payload, collected, finalized, official_off,
-                        trip, trio, refunds_trip, refunds_trio)
+                        trip, trio, refunds_trip, refunds_trio, refund_horses)
 
     out, done, pending, gross, received, refunded = [], 0, 0, 0, 0, 0
     trifecta_hit_races, trio_hit_races = 0, 0
@@ -230,7 +239,10 @@ def replay_attested_settlements(receipts, receipt_secret, day,
         verified = signed.get(race)
         complete = False
         if verified is not None:
-            payload, collected, finalized, official_off, tr_payout, tri_payout, tr_ref, tri_ref = verified
+            (payload, collected, finalized, official_off, tr_payout, tri_payout,
+             explicit_tr_ref, explicit_tri_ref, refund_horses) = verified
+            tr_ref = {t for t in three if t in explicit_tr_ref or not refund_horses.isdisjoint(t)}
+            tri_ref = {t for t in trio if t in explicit_tri_ref or not refund_horses.isdisjoint(t)}
             # The listed start still limits receipt issuance. Once the
             # independent start is known, use it to check the result timeline.
             cancelled = payload["status"] == "cancelled"
@@ -260,8 +272,8 @@ def replay_attested_settlements(receipts, receipt_secret, day,
             continue
         if cancelled:
             cancelled_races += 1
-            tr_ref = dict.fromkeys(three, STAKE)
-            tri_ref = dict.fromkeys(trio, STAKE)
+            tr_ref = set(three)
+            tri_ref = set(trio)
         three_hits = [t for t in three if t in tr_payout]
         winning_trios = [t for t in trio if t in tri_payout]
         refunds = sum(t in tr_ref for t in three) + sum(t in tri_ref for t in trio)
