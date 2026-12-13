@@ -184,6 +184,27 @@ class MultiWinnerSettlementReplayTests(unittest.TestCase):
             [saved], PASS, DAY, [attest(payload())], RESULT_SECRET, now=NOW)
         self.assertEqual(result["attestedReplayRaces"], 1)
 
+    def test_verified_early_start_can_settle_before_original_schedule(self):
+        saved = receipts()
+        snapshot = saved[0]["snapshot"]
+        snapshot["scheduledOffAt"] = "2099-04-12T10:45:00+09:00"
+        saved[0]["signature"] = _sign(snapshot, PASS)
+        early = payload()
+        early.update(finalizedAt="2099-04-12T10:25:00+09:00",
+                     sourceCollectedAt="2099-04-12T10:26:00+09:00")
+        result = replay_attested_settlements(
+            saved, PASS, DAY, [attest(early)], RESULT_SECRET, now=NOW)
+        self.assertEqual(result["attestedReplayRaces"], 1)
+        self.assertEqual(result["grossStakeYen"], 800)
+        self.assertEqual(result["returnedYen"], 75070)
+
+        snapshot["lockedAt"] = early["officialOffAt"]
+        saved[0]["signature"] = _sign(snapshot, PASS)
+        pending = replay_attested_settlements(
+            saved, PASS, DAY, [attest(early)], RESULT_SECRET, now=NOW)
+        self.assertEqual(pending["attestedReplayRaces"], 0)
+        self.assertIsNone(pending["races"][0]["returnedYen"])
+
     def test_missing_pool_excludes_locked_race_from_roi_until_all_tickets_resolve(self):
         first = receipts()[0]
         snapshot = first["snapshot"]
@@ -254,8 +275,7 @@ class MultiWinnerSettlementReplayTests(unittest.TestCase):
             change(p)
             with self.subTest(change=repr(change)), self.assertRaises(SettlementReplayError):
                 attest(p)
-        # A result stamped before a race can be sealed syntactically,
-        # but the independent replay must reject it against the locked off-time.
+        # A result finalized before the independent start cannot be signed.
         pre_off = payload()
         pre_off["finalizedAt"] = "2099-04-12T09:00:00+09:00"
         with self.assertRaises(SettlementReplayError):
