@@ -83,6 +83,16 @@ def _signed_clock(value):
     return parsed.astimezone(JST)
 
 
+def same_archived_draft(original, current):
+    """Compare an already verified first receipt to the current sealed draft."""
+    return (
+        _signed_triplets(original["trifectaTickets"])
+        == _signed_triplets(current["trifectaTickets"])
+        and original["trioTickets"] == current["trioTickets"]
+        and original["scheduledOffAt"] == current["scheduledOffAt"]
+    )
+
+
 def _verify_delivery_alignment(report, current_time):
     """Reject swapped, stale, duplicated or unrelated receipts BEFORE redaction.
 
