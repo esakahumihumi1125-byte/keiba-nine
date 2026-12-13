@@ -6,9 +6,10 @@ nothing, and never promotes a supplied byte string to JRA website authenticity.
 It can produce a bounded reference comparison against already signed research-79
 pre-start receipts.  Official JRA website verification remains separate.
 """
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from jrdb_program_preview import TRACKS
+from owner_rebound_receipts import _timestamp
 from owner_research6_draft_receipts import (
     verify_research6_draft_receipts, DraftReceiptError,
 )
@@ -18,6 +19,7 @@ VERSION = "owner-jvdata-hr-result-reference-1"
 RECORD_LENGTH = 719
 MAX_RACES = 36
 MAX_PAYOUT = 1_000_000_000
+JST = timezone(timedelta(hours=9))
 
 
 class HrResultError(ValueError):
@@ -145,10 +147,10 @@ def normalize_hr_day(records, day):
     return [chosen[key][1] for key in sorted(chosen)]
 
 
-def compare_research79_with_hr(receipts, secret, day, hr_records):
+def compare_research79_with_hr(receipts, secret, day, hr_records, *, now=None):
     """Reference-only 100-yen comparison; never writes official ROI or receipts."""
     return _compare_research79(receipts, secret, day,
-                               normalize_hr_day(hr_records, day))
+                               normalize_hr_day(hr_records, day), now=now)
 
 
 def _validate_normalized_report(report, day):
@@ -235,13 +237,15 @@ def _validate_normalized_report(report, day):
     return clean
 
 
-def compare_research79_with_sanitized_hr(receipts, secret, day, report):
+def compare_research79_with_sanitized_hr(receipts, secret, day, report, *, now=None):
     """Compare a local sanitized export; uploaded values remain non-official."""
     return _compare_research79(receipts, secret, day,
-                               _validate_normalized_report(report, day))
+                               _validate_normalized_report(report, day), now=now)
 
 
-def _compare_research79(receipts, secret, day, normalized_results):
+def _compare_research79(receipts, secret, day, normalized_results, *, now):
+    stamp = _timestamp(datetime.now(timezone.utc) if now is None else now)
+    current_day = stamp.astimezone(JST).strftime("%Y%m%d")
     try:
         predictions = verify_research6_draft_receipts(receipts, secret, day)
     except DraftReceiptError:
@@ -254,8 +258,10 @@ def _compare_research79(receipts, secret, day, normalized_results):
         stake = len(tickets) * 100
         gross += stake
         result = results.get(key)
-        if result is None or (result["status"] == "settled"
-                              and not result["exactTrifectaReferenceReady"]):
+        if (result is None or _timestamp(prediction["scheduledOffAt"]) >= stamp
+                or result["recordCreatedDate"] > current_day
+                or (result["status"] == "settled"
+                    and not result["exactTrifectaReferenceReady"])):
             pending_stake += stake
             rows.append({"track": key[0], "race": key[1], "status": "pending",
                          "investedYen": None, "returnedYen": None,
