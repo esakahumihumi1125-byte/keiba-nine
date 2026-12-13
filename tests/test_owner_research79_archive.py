@@ -11,13 +11,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from owner_research79_archive import (
     FLAG, INSERT, SELECT, save_research79_first, read_research79_day,
 )
-from owner_receipt_archive import ArchiveUnavailable, SIGNING_KEY
+from owner_receipt_archive import ArchiveAuthorizationRequired, ArchiveUnavailable, SIGNING_KEY
 from owner_research6_draft_receipts import issue_research6_draft_receipts, _sign
 from test_owner_research6_draft_receipts import setup, DAY, NOW, SECRET
 from test_owner_receipt_archive import ARCHIVE_CONFIG
 from owner_google_receipt_archive import (
     FLAG as GOOGLE_FLAG, URL_KEY as GOOGLE_URL, TOKEN_KEY as GOOGLE_TOKEN,
-    GoogleArchiveDeadlinePassed,
+    GoogleArchiveAuthorizationRequired, GoogleArchiveDeadlinePassed,
 )
 
 
@@ -119,6 +119,20 @@ class Research79ArchiveTests(unittest.TestCase):
             self.assertEqual(save_research79_first(settings, DAY, []), self.receipts)
             read.assert_called_once_with(settings, "research79", DAY)
             save.assert_not_called()
+
+    def test_google_scope_denial_survives_research79_write_and_empty_retry(self):
+        settings = {**self.settings, FLAG: "0", GOOGLE_FLAG: "1",
+                    GOOGLE_URL: "https://script.google.com/macros/s/" + "A"*40 + "/exec",
+                    GOOGLE_TOKEN: "token_" + "a"*48}
+        with (patch("owner_research79_archive.save_google_first",
+                    side_effect=GoogleArchiveAuthorizationRequired()) as write,
+              patch("owner_research79_archive.read_google_day",
+                    side_effect=GoogleArchiveAuthorizationRequired()) as read):
+            for rows in (self.receipts, []):
+                with self.assertRaises(ArchiveAuthorizationRequired):
+                    save_research79_first(settings, DAY, rows)
+            write.assert_called_once()
+            read.assert_called_once()
 
     def test_google_deadline_retries_only_unstarted_signed_races(self):
         settings = {**self.settings, FLAG: "0", GOOGLE_FLAG: "1",

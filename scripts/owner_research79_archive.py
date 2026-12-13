@@ -114,6 +114,10 @@ def save_research79_first(settings, day, receipts, *, connect=None):
                 if not requested.issubset(archived):
                     raise ArchiveUnavailable("Research archive incomplete")
                 return saved
+    except GoogleArchiveAuthorizationRequired:
+        raise ArchiveAuthorizationRequired("Sheets permission required") from None
+    except ArchiveAuthorizationRequired:
+        raise
     except Exception:
         raise ArchiveUnavailable("Research archive unavailable") from None
 

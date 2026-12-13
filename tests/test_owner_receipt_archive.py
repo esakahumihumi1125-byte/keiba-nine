@@ -10,7 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from owner_receipt_archive import (
     FLAG, DSN_KEY, SIGNING_KEY, INSERT, SELECT, ArchiveDeadlinePassed,
-    ArchiveUnavailable, archive_config,
+    ArchiveUnavailable, ArchiveAuthorizationRequired, archive_config,
     archive_setup_status, save_first_and_read, read_day)
 from owner_prestart_receipt import issue_preview_receipts
 from test_owner_prestart_receipt import DAY, sample_race, forecast, setup, post
@@ -18,6 +18,7 @@ from private_service import create_app
 from test_private_service import call, SETTINGS
 from owner_google_receipt_archive import (
     FLAG as GOOGLE_FLAG, URL_KEY as GOOGLE_URL, TOKEN_KEY as GOOGLE_TOKEN,
+    GoogleArchiveAuthorizationRequired,
 )
 
 ARCHIVE_CONFIG = {
@@ -157,6 +158,26 @@ class OwnerArchiveTests(unittest.TestCase):
         with patch("owner_receipt_archive.read_google_day", return_value=changed):
             with self.assertRaises(ArchiveUnavailable):
                 read_day(config, self.password, DAY)
+
+    def test_google_scope_denial_survives_freeze_and_empty_retry(self):
+        config = {**ARCHIVE_CONFIG, FLAG: "0", GOOGLE_FLAG: "1",
+                  GOOGLE_URL: "https://script.google.com/macros/s/" + "A"*40 + "/exec",
+                  GOOGLE_TOKEN: "token_" + "a"*48}
+        with (patch("owner_receipt_archive.save_google_first",
+                    side_effect=GoogleArchiveAuthorizationRequired()) as save,
+              patch("owner_receipt_archive.read_google_day",
+                    side_effect=GoogleArchiveAuthorizationRequired()) as read):
+            with self.assertRaises(ArchiveAuthorizationRequired):
+                save_first_and_read(config, self.password, DAY, [])
+            read.assert_called_once()
+            with patch("private_service.issue_preview_receipts",
+                       return_value={"receipts": self.receipts}):
+                result = post(create_app(config), "/api/owner-freeze-preday", {"date": DAY})
+            self.assertEqual(result["status"], "503 Service Unavailable")
+            self.assertEqual(json.loads(result["body"])["code"],
+                             "archive_sheets_authorization_required")
+            self.assertNotIn("receipts", json.loads(result["body"]))
+            save.assert_called_once()
 
     def test_first_saved_ticket_is_never_replaced_by_later_forecast(self):
         saved = save_first_and_read(
