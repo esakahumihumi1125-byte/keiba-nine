@@ -17,7 +17,7 @@ POST = re.compile(r"(?m)^発走\s*([01]?[0-9]|2[0-3])時\s*([0-5][0-9])分(?:\s|
 POST_CHANGE_TAG = re.compile(r"〔\s*発走時刻の変更\s*〕")
 POST_CHANGE = re.compile(
     r"発走時刻を\s*([01]?[0-9]|2[0-3])時\s*([0-5][0-9])分に変更。")
-POST_DELAY = re.compile(r"発走時刻\s*[1-9][0-9]?分遅延。")
+POST_DELAY = re.compile(r"発走時刻\s*([1-9][0-9]?)分遅延。")
 PAYOUT = re.compile(r"(?m)^払戻金・\s*給付金[^\S\n]*$")
 PAY_MARK = re.compile(r"(?m)(?:^|[ \t])3連単[ \t]+")
 PAYOUT_END = re.compile(r"(?m)^(?:票数|5重勝)")
@@ -40,17 +40,28 @@ class ResultReportContentsError(ValueError):
     pass
 
 
-def _comparison_cutoff(block, displayed):
-    """Use the earliest stated time and hold unrecognized adjustment notices."""
+def _comparison_timing(block, displayed):
+    """Use the earliest time for signatures and the latest for result review."""
     if "発走時刻" not in block:
-        return displayed, "no_adjustment_notice"
+        return displayed, displayed, "no_adjustment_notice"
     notes = POST_CHANGE_TAG.sub("", block)
     changes = [f"{int(hour):02d}:{minute}" for hour, minute in POST_CHANGE.findall(notes)]
+    delays = POST_DELAY.findall(notes)
     unexplained = POST_DELAY.sub("", POST_CHANGE.sub("", notes))
-    if ("発走時刻" in unexplained
+    if ("発走時刻" in unexplained or len(delays) > 1
             or len(POST_CHANGE_TAG.findall(block)) > len(changes)):
-        return None, "unresolved_adjustment"
-    return min([displayed, *changes]), "recognized_adjustment"
+        return None, None, "unresolved_adjustment"
+    earliest = min(displayed, *changes) if changes else displayed
+    latest = max(displayed, *changes) if changes else displayed
+    if delays:
+        hour, minute = map(int, latest.split(":"))
+        # When the delay notice does not state a base, wait until the
+        # latest stated start plus the reported delay.
+        hour, minute = divmod(hour * 60 + minute + int(delays[0]), 60)
+        if hour >= 24:
+            return None, None, "unresolved_adjustment"
+        latest = f"{hour:02d}:{minute:02d}"
+    return earliest, latest, "recognized_adjustment"
 
 
 def _trifecta_amounts(chunk):
@@ -125,14 +136,15 @@ def parse_result_report_pages(pages, day, track):
                 raise ResultReportContentsError("Missing or ambiguous PDF post time")
             hour, minute = map(int, times[0])
             displayed = f"{hour:02d}:{minute:02d}"
-            cutoff, timing = _comparison_cutoff(block, displayed)
+            cutoff, not_before, timing = _comparison_timing(block, displayed)
             refunds = REFUND_VOTES.findall(block)
             # Exemption from a future eligibility rule is unrelated to payouts.
             special_text = block.replace(TIME_OVER_RULE_EXEMPTION, "")
             special = SPECIAL.findall(special_text)
             row = {
                 "race": int(race), "displayedPostTime": displayed,
-                "prestartComparisonCutoff": cutoff, "postTimeNoticeStatus": timing,
+                "prestartComparisonCutoff": cutoff, "comparisonNotBefore": not_before,
+                "postTimeNoticeStatus": timing,
                 "trifectaPayoutAmountsYen": _trifecta_amounts(block),
                 "trifectaRefundedVotes": int(refunds[0]) if len(refunds) == 1 else None,
                 "specialHandlingPossible": bool(special),
