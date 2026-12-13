@@ -126,6 +126,24 @@ class PublicResultProbeTests(unittest.TestCase):
                                     '<a href="#">8レース</a>'),
                 URL, DAY, "京都", 8)
 
+    def test_post_time_notice_after_payouts_withholds_time_but_keeps_candidates(self):
+        from jra_official_result_probe import JraRefundReviewRequired
+
+        for notice in ("発走時刻を13時59分に変更。", "発走時刻2分遅延。"):
+            with self.subTest(notice=notice):
+                html = source().replace(
+                    "</main>", "<h2>競走中の出来事</h2><p>" + notice + "</p></main>")
+                report = parse_public_result_candidate(html, URL, DAY, "京都", 8)
+                self.assertIsNone(report["displayedPostTime"])
+                self.assertEqual(report["matchingTrifectaCount"], 2)
+                self.assertFalse(report["settlementReady"])
+                refund = html.replace(
+                    "</table>", "<tr><td>除外</td><td>9</td></tr></table>", 1)
+                with self.assertRaises(JraRefundReviewRequired) as error:
+                    parse_public_result_candidate(refund, URL, DAY, "京都", 8)
+                self.assertIsNone(error.exception.displayed_post_time)
+                self.assertEqual(error.exception.nonstarters, (9,))
+
     def test_refund_candidates_only_from_unique_finishing_table(self):
         from jra_official_result_probe import JraRefundReviewRequired
         rows = ("<tr><td>取消</td><td>9</td></tr>"

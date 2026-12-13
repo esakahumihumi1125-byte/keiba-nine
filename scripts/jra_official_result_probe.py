@@ -279,7 +279,11 @@ def parse_public_result_candidate(html, url, date, track, race):
         raise JraPublicProbeError("Official result table not identified")
     race_details = visible[meeting.end():standings]
     displayed_post_time = None
-    if race_details.count("発走時刻") == 1:
+    # The header may only show the scheduled time, while the stewards'
+    # notes below the finishing table announce a change or delay. The
+    # existing candidate contract has one time for both signing and
+    # review, so do not use that time if the page has a second reference.
+    if visible[meeting.end():].count("発走時刻") == 1:
         time = re.search(
             r"発走時刻\s*[:：]\s*([01]?[0-9]|2[0-3])\s*時\s*([0-5]?[0-9])\s*分",
             race_details,

@@ -153,6 +153,21 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
                     self.assertEqual(report["comparedRaces"], 0)
                     self.assertEqual(report["pendingStakeYen"], 300)
 
+    def test_change_in_stewards_notes_keeps_late_signature_out_of_profit(self):
+        html = source().replace(
+            "</main>", "<p>発走時刻を13時58分に変更。</p></main>")
+        report = parse_public_result_candidate(html, URL, DAY, "京都", 8)
+        report["sourceReadCount"] = 1
+        entry = record()
+        entry["snapshot"]["capturedAt"] = DAY + "T13:59:00+09:00"
+        result = review_archived_reference_batch(
+            {}, COMPACT, now=NOW, read=lambda *_: [entry], resolve=resolve,
+            probe=Mock(return_value=report))
+        self.assertEqual(result["races"][0]["status"], "timing_pending")
+        self.assertEqual(result["comparedStakeYen"], 0)
+        self.assertEqual(result["pendingStakeYen"], 300)
+        self.assertIsNone(result["candidateReturnedYen"])
+
     def test_index_denial_keeps_even_previously_found_links_pending(self):
         def denied_after_first(day, targets, *, today):
             return {**resolve(day, targets, today=today), "officialSourceAccess": "denied"}
