@@ -53,6 +53,19 @@ class ResultReportContentsTests(unittest.TestCase):
         self.assertIsNone(_verified_candidates([(1, 2, 3), (1, 2, 4)],
                                                expected, [2000, 1000], [1000, 2000]))
 
+    def test_duplicate_payout_blocks_cannot_supply_a_reference_amount(self):
+        other_pages = [page(r) for r in range(2, 13)]
+        original = page(1)
+        for text in (
+            original + "払戻金・給付金\n3連単 \x02\x03\x04 44,000円\n",
+            original.replace("3連複 ", "3連単 "),
+        ):
+            with self.subTest(text=text):
+                result = parse_result_report_pages([text, *other_pages], DAY, "京都")
+                self.assertEqual(result["races"][0]["trifectaPayoutAmountsYen"], [])
+                self.assertEqual(result["races"][1]["trifectaPayoutAmountsYen"], [42300])
+                self.assertFalse(result["settlementReady"])
+
     def test_unreadable_report_is_distinct_from_missing_races(self):
         with self.assertRaisesRegex(ResultReportContentsError, "could not be decoded"):
             parse_result_report_pages(["\ufffd" * 40], DAY, "京都")
