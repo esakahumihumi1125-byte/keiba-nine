@@ -127,6 +127,24 @@ class ResultReportContentsTests(unittest.TestCase):
         self.assertTrue(out["races"][0]["specialHandlingPossible"])
         self.assertFalse(out["refundsVerified"])
 
+    def test_refund_candidate_needs_matching_horse_row_notice_and_votes(self):
+        entries = "4 8 競走馬A 牡3鹿 55 その他 (競走除外)\n"
+        note = "〔競走除外〕 競走馬A号は、疾病のため競走除外。\n"
+        votes = "3連単票数 差引計 1234(返還計 55) 的中\n"
+        for text, expected in (
+            (entries + note + votes, {"number": 8, "status": "競走除外"}),
+            (entries + note.replace("競走馬A", "競走馬B") + votes, None),
+            (entries + note + votes.replace("55", "0"), None),
+            (note + votes, None),
+            (entries + note + votes + "特払\n", None),
+        ):
+            with self.subTest(expected=expected, text=text):
+                pages = [page(1) + text, *(page(r) for r in range(2, 13))]
+                report = parse_result_report_pages(pages, DAY, "京都")
+                self.assertEqual(report["races"][0].get("trifectaRefundCandidate"), expected)
+                self.assertTrue(report["races"][0]["specialHandlingPossible"])
+                self.assertFalse(report["refundsVerified"])
+
     def test_missing_reordered_and_wrong_day_or_venue(self):
         pages = [page(r) for r in range(1, 13)]
         for value in (pages[:-1], [pages[1], pages[0], *pages[2:]],

@@ -26,6 +26,13 @@ PAYOUT_TOKEN = re.compile(r"[\x02-\x08\x0e-\x1f]+|" + PAYOUT_VALUE + r"円")
 SPECIAL = re.compile(r"返還|取消|除外|同着|不成立|発売中止|特払")
 TIME_OVER_RULE_EXEMPTION = "「タイムオーバーによる出走制限」の適用を除外"
 REFUND_VOTES = re.compile(r"(?m)^3連単票数\s+差引計\s*[0-9]+\s*\(返還計\s*([0-9]+)\)")
+NONSTARTER_STATUS = r"出走取消|競走除外|発走除外"
+NONSTARTER_ROW = re.compile(
+    rf"(?m)^[1-8][ \t]+([1-9]|1[0-8])[ \t]+([^ \t\n]+)[^\n]+"
+    rf"[ \t]+\(({NONSTARTER_STATUS})\)[ \t]*$")
+NONSTARTER_NOTICE = re.compile(
+    rf"(?m)^〔(?P<status>{NONSTARTER_STATUS})〕[ \t]+"
+    r"(?P<name>[^ \t\n]+?)号は、[^\n]+?(?P=status)。[ \t]*$")
 MAX_FILE_BYTES = 2_000_000
 
 
@@ -67,6 +74,23 @@ def _trifecta_amounts(chunk):
     return amounts
 
 
+def _single_refund_candidate(block, votes):
+    if votes is None or votes <= 0:
+        return None
+    runners = NONSTARTER_ROW.findall(block)
+    notices = NONSTARTER_NOTICE.findall(block)
+    if len(runners) != 1 or len(notices) != 1:
+        return None
+    number, name, status = runners[0]
+    if notices[0] != (status, name):
+        return None
+    remaining = NONSTARTER_NOTICE.sub("", NONSTARTER_ROW.sub("", block))
+    remaining = re.sub(r"\(返還計[ \t]*[0-9]+\)", "", remaining)
+    if SPECIAL.search(remaining):
+        return None
+    return {"number": int(number), "status": status}
+
+
 def parse_result_report_pages(pages, day, track):
     """Bind all 12 races to the expected date and venue before sharing facts."""
     try:
@@ -104,7 +128,8 @@ def parse_result_report_pages(pages, day, track):
             cutoff, timing = _comparison_cutoff(block, displayed)
             refunds = REFUND_VOTES.findall(block)
             # Exemption from a future eligibility rule is unrelated to payouts.
-            special = SPECIAL.findall(block.replace(TIME_OVER_RULE_EXEMPTION, ""))
+            special_text = block.replace(TIME_OVER_RULE_EXEMPTION, "")
+            special = SPECIAL.findall(special_text)
             row = {
                 "race": int(race), "displayedPostTime": displayed,
                 "prestartComparisonCutoff": cutoff, "postTimeNoticeStatus": timing,
@@ -114,6 +139,10 @@ def parse_result_report_pages(pages, day, track):
             }
             if special and set(special) == {"同着"}:
                 row["deadHeatNoticeCount"] = len(special)
+            refund_candidate = _single_refund_candidate(
+                special_text, row["trifectaRefundedVotes"])
+            if refund_candidate:
+                row["trifectaRefundCandidate"] = refund_candidate
             races.append(row)
     if len(races) != 12 and undecoded_pages:
         raise ResultReportContentsError("PDF race text could not be decoded")

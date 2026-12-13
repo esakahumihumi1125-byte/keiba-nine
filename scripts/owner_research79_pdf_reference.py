@@ -16,8 +16,14 @@ MAX_RECEIPT_BYTES = 300_000
 
 
 def _reference_payout(row, saved_tickets, candidates):
+    refund_number = row.get("trifectaRefundHorseNumber")
+    votes = row.get("trifectaRefundedVotes")
+    if ((votes is not None or refund_number is not None)
+            and (type(votes) is not int or votes <= 0
+                 or type(refund_number) is not int or not 1 <= refund_number <= 18
+                 or row.get("trifectaRefundCandidate", {}).get("number") != refund_number)):
+        raise ValueError("Invalid PDF refund candidate")
     if (row["specialHandlingPossible"] is not False
-            or row.get("trifectaRefundedVotes") is not None
             or not isinstance(candidates, list) or len(candidates) not in (1, 2)):
         raise ValueError("Invalid PDF payout candidate")
     if len(candidates) == 2 and not row.get("deadHeatNoticeCount"):
@@ -28,7 +34,7 @@ def _reference_payout(row, saved_tickets, candidates):
         ticket, amount = candidate["ticket"], candidate["payoutYen"]
         if (not isinstance(ticket, list) or len(ticket) != 3
                 or any(type(n) is not int or not 1 <= n <= 18 for n in ticket)
-                or len(set(ticket)) != 3 or tuple(ticket) in seen
+                or len(set(ticket)) != 3 or tuple(ticket) in seen or refund_number in ticket
                 or type(amount) is not int or not 100 <= amount <= 1_000_000_000):
             raise ValueError("Invalid PDF payout candidate")
         seen.add(tuple(ticket))
@@ -37,7 +43,8 @@ def _reference_payout(row, saved_tickets, candidates):
             returned += amount
     if row.get("trifectaPayoutAmountsYen") != amounts:
         raise ValueError("Invalid PDF payout candidate")
-    return returned
+    refund = 100 * sum(refund_number in ticket for ticket in saved_tickets)
+    return returned + refund, refund
 
 
 def compare_saved_research79_to_pdf_reports(receipts, secret, day, reports, *, now=None):
@@ -67,17 +74,18 @@ def compare_saved_research79_to_pdf_reports(receipts, secret, day, reports, *, n
                 raise ValueError("Ambiguous PDF payout candidates")
             candidates = [candidate]
         status = "source_pending"
-        received = None
+        received, refund = None, None
         if row and not _precedes_displayed_post_time(saved, day, cutoff, now):
             status = "timing_pending"
         elif row.get("specialHandlingPossible") is True:
             status = "special_handling_pending"
         elif candidates is not None:
-            received = _reference_payout(row, saved["tickets"], candidates)
+            received, refund = _reference_payout(row, saved["tickets"], candidates)
             status = "candidate_compared"
         results.append({
             "track": track, "race": race, "status": status,
             "fixedStakeYen": saved["amountYen"], "referenceReturnedYen": received,
+            "referenceRefundYen": refund,
         })
     compared = [row for row in results if row["status"] == "candidate_compared"]
     pending_stake = sum(row["fixedStakeYen"] for row in results
@@ -89,6 +97,8 @@ def compare_saved_research79_to_pdf_reports(receipts, secret, day, reports, *, n
         "pendingRaces": len(results) - len(compared), "pendingStakeYen": pending_stake,
         "referenceStakeYen": stake, "referenceReturnedYen": returned if compared else None,
         "referenceNetYen": returned - stake if compared else None,
+        "referenceRefundYen": sum(row["referenceRefundYen"] for row in compared)
+        if compared else None,
         "officialRoiPercent": None, "settlementReady": False, "actualPurchase": False,
     }
 
