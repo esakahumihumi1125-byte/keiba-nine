@@ -243,6 +243,16 @@ def compare_research79_with_sanitized_hr(receipts, secret, day, report, *, now=N
                                _validate_normalized_report(report, day), now=now)
 
 
+def _reference_result_usable(result):
+    payouts = result["trifectaPayouts"]
+    if result["status"] == "cancelled":
+        return not payouts
+    if not result["exactTrifectaReferenceReady"]:
+        return False
+    refunds = set(result["trifectaRefundHorseNumbers"])
+    return all(refunds.isdisjoint(payout["ticket"]) for payout in payouts)
+
+
 def _compare_research79(receipts, secret, day, normalized_results, *, now):
     stamp = _timestamp(datetime.now(timezone.utc) if now is None else now)
     current_day = stamp.astimezone(JST).strftime("%Y%m%d")
@@ -260,8 +270,7 @@ def _compare_research79(receipts, secret, day, normalized_results, *, now):
         result = results.get(key)
         if (result is None or _timestamp(prediction["scheduledOffAt"]) >= stamp
                 or result["recordCreatedDate"] > current_day
-                or (result["status"] == "settled"
-                    and not result["exactTrifectaReferenceReady"])):
+                or not _reference_result_usable(result)):
             pending_stake += stake
             rows.append({"track": key[0], "race": key[1], "status": "pending",
                          "investedYen": None, "returnedYen": None,
@@ -275,8 +284,6 @@ def _compare_research79(receipts, secret, day, normalized_results, *, now):
             refunds = set(result["trifectaRefundHorseNumbers"])
             winning = set(tickets) & set(payouts)
             refunded = {ticket for ticket in tickets if set(ticket) & refunds}
-            if winning & refunded:
-                raise HrResultError("Winning and refunded HR ticket overlap")
             candidate_return = (sum(payouts[ticket] for ticket in winning)
                                 + 100 * len(refunded))
         returned += candidate_return
