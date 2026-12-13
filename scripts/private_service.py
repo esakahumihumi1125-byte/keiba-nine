@@ -196,7 +196,8 @@ from owner_receipt_archive import (archive_enabled, archive_signing_secret,
                                    archive_setup_status,
                                    save_first_and_read,
                                    read_day as read_archived_day,
-                                   ArchiveUnavailable, ArchiveDeadlinePassed)
+                                   ArchiveUnavailable, ArchiveDeadlinePassed,
+                                   ArchiveAuthorizationRequired)
 from jrdb_one_race_trial import build_one_race_trial
 from jrdb_day_trial import build_day_trial
 from owner_one_race_trial_ui import HTML as AUTO_HTML, JS as AUTO_JS, CSS as AUTO_CSS
@@ -1863,6 +1864,10 @@ def create_app(settings=None):
                 if enabled:
                     try:
                         count = len(read_research79_day(settings, selected.replace('-', '')))
+                    except ArchiveAuthorizationRequired:
+                        return response('503 Service Unavailable', {
+                            'code': 'archive_sheets_authorization_required',
+                            'error': 'Apps ScriptにGoogle Sheetsのアクセス許可が必要です。'})
                     except ArchiveUnavailable:
                         return response('503 Service Unavailable', {
                             'error': '79点固定記録を安全に確認できません。'})
@@ -1898,6 +1903,10 @@ def create_app(settings=None):
                 # Publicly safe metadata only. No source rows, signatures,
                 # horse IDs, original tickets or payout numbers in JSON.
                 saved_coordinates = summarize_saved_races(verified, selected)
+            except ArchiveAuthorizationRequired:
+                return response('503 Service Unavailable', {
+                    'code': 'archive_sheets_authorization_required',
+                    'error': 'Apps ScriptにGoogle Sheetsのアクセス許可が必要です。'})
             except (ArchiveUnavailable, ReceiptError, ReviewInputError):
                 return response('503 Service Unavailable', {
                     'error': 'サーバー固定記録の安全な確認ができません。保存完了とは扱えません。'

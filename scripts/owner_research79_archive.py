@@ -9,7 +9,8 @@ import json
 from datetime import datetime, timezone
 
 from owner_receipt_archive import (
-    ArchiveUnavailable, archive_config, archive_signing_secret, _connect, _stored_payload,
+    ArchiveUnavailable, ArchiveAuthorizationRequired,
+    archive_config, archive_signing_secret, _connect, _stored_payload,
 )
 from owner_research6_draft_receipts import (
     verify_research6_draft_receipts,
@@ -17,6 +18,7 @@ from owner_research6_draft_receipts import (
 from owner_rebound_receipts import _day, _timestamp
 from owner_google_receipt_archive import (
     GoogleArchiveDeadlinePassed, google_archive_enabled, save_google_first, read_google_day,
+    GoogleArchiveAuthorizationRequired,
 )
 
 FLAG = "KEIBA_OWNER_RESEARCH79_ARCHIVE_ENABLED"
@@ -129,5 +131,7 @@ def read_research79_day(settings, day, *, connect=None):
         with connector(dsn) as conn:
             with conn.cursor() as cursor:
                 return _read(cursor, day, secret)
+    except GoogleArchiveAuthorizationRequired:
+        raise ArchiveAuthorizationRequired("Sheets permission required") from None
     except Exception:
         raise ArchiveUnavailable("Research archive unavailable") from None

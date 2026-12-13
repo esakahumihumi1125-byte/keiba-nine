@@ -1318,8 +1318,9 @@ archiveCheckButton.onclick=async()=>{
    const response=await fetch('/api/owner-prestart-storage-status?date='+encodeURIComponent(day)+
      (is79?'&kind=research79':''),{credentials:'same-origin',cache:'no-store',
       headers:{'X-Keiba-Request':'private','Accept':'application/json'}});
-   if(!response.ok)return '確認できません';
    const data=await response.json();
+   if(!response.ok)return data?.code==='archive_sheets_authorization_required'?
+    'Apps ScriptでSheetsへのアクセス許可が必要':'確認できません';
    if(data.version!==(is79?'owner-research79-storage-status-1':'owner-prestart-storage-status-2')||
       data.date!==day||data.providerRequests!==0||data.actualPurchase!==false||
       data.officialJraVerified!==false)return '確認できません';

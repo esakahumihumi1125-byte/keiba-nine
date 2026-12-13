@@ -340,7 +340,10 @@ function doPost(e) {
       check = 'archive_sheets_authorization';
       const auth = ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL, [ARC_SHEETS_SCOPE]);
       if (auth.getAuthorizationStatus() !== ScriptApp.AuthorizationStatus.NOT_REQUIRED)
-        throw new Error('Sheets permission required');
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false, schema: ARC_ARCHIVE_SCHEMA, kind: body.kind, date: body.date,
+          code: 'archive_sheets_authorization_required',
+        })).setMimeType(ContentService.MimeType.JSON);
       check = 'archive_storage';
       const receipts = body.action === 'archive_write'
         ? arcArchiveWrite_(body.kind, body.date, body.receipts)

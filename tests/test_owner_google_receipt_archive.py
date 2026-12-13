@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from owner_google_receipt_archive import (
     FLAG, URL_KEY, TOKEN_KEY, GoogleArchiveUnavailable, GoogleArchiveDeadlinePassed,
+    GoogleArchiveAuthorizationRequired,
     google_archive_enabled, save_google_first, read_google_day,
 )
 
@@ -94,6 +95,19 @@ class GoogleReceiptArchiveTests(unittest.TestCase):
         with self.assertRaises(GoogleArchiveUnavailable) as error:
             save_google_first(SETTINGS, "prestart", DAY, [RECEIPT],
                               opener=open_reply("2026-12-13"))
+        self.assertIs(type(error.exception), GoogleArchiveUnavailable)
+
+    def test_sheets_scope_signal_matches_archive_identity(self):
+        def reply(day):
+            return lambda *_args, **_kwargs: Reply(json.dumps({
+                "ok": False, "schema": "arc-race-google-archive-v1",
+                "kind": "prestart", "date": day,
+                "code": "archive_sheets_authorization_required",
+            }).encode())
+        with self.assertRaises(GoogleArchiveAuthorizationRequired):
+            read_google_day(SETTINGS, "prestart", DAY, opener=reply(DAY))
+        with self.assertRaises(GoogleArchiveUnavailable) as error:
+            read_google_day(SETTINGS, "prestart", DAY, opener=reply("2026-12-13"))
         self.assertIs(type(error.exception), GoogleArchiveUnavailable)
 
 
