@@ -60,6 +60,27 @@ class Research79PDFReferenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.compare([self.report])
 
+    def test_refunds_only_signed_combinations_containing_the_nonstarter(self):
+        tickets = self.saved["tickets"]
+        winner = tickets[0]
+        number = next(n for ticket in tickets for n in ticket if n not in winner)
+        count = sum(number in ticket for ticket in tickets)
+        self.row.update(
+            trifectaRefundedVotes=555,
+            trifectaRefundCandidate={"number": number, "status": "出走取消"},
+            trifectaRefundHorseNumber=number,
+        )
+        original = copy.deepcopy(self.receipts)
+        out = self.compare([self.report])
+        self.assertEqual(self.receipts, original)
+        self.assertEqual(out["referenceStakeYen"], 4000)
+        self.assertEqual(out["referenceRefundYen"], count * 100)
+        self.assertEqual(out["referenceReturnedYen"], 42400 + count * 100)
+        self.assertIsNone(out["officialRoiPercent"])
+        self.row["trifectaRefundHorseNumber"] = winner[0]
+        with self.assertRaises(ValueError):
+            self.compare([self.report])
+
     def test_missing_pdf_missing_combination_late_capture_and_special_stay_pending(self):
         for changes, status in (
             ({"trifectaTicketCandidate": None}, "source_pending"),

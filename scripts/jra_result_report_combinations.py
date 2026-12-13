@@ -112,12 +112,28 @@ def _payout_yen(spans, x, y, tolerance):
     return None
 
 
+def _matches_refund_runner(spans, order, number_x, payout_y, candidate):
+    # JRA's layout places this marker on the nonstarter's own row.
+    # Keep separate stewards' notes and other columns out of the match.
+    marks = [s["bbox"][1] for s in spans
+             if 298 < s["bbox"][0] - number_x < 330
+             and s["bbox"][1] < payout_y
+             and _compact(s["text"]) == "(" + candidate["status"] + ")"]
+    if len(marks) != 1 or len({number for _, number in order}) != len(order):
+        return False
+    matching = [(i, number) for i, (y, number) in enumerate(order)
+                if abs(y - marks[0]) < 1.7]
+    return (len(matching) == 1 and matching[0][0] >= 3
+            and matching[0][1] == candidate["number"])
+
+
 def _check_column(pdf, fonts, cache, spans, row):
     tie_count = row.get("deadHeatNoticeCount", 0)
+    refund = row.get("trifectaRefundCandidate")
     expected_amounts = row["trifectaPayoutAmountsYen"]
     if (len(expected_amounts) not in (1, 2)
-            or row.get("trifectaRefundedVotes") is not None
-            or (row["specialHandlingPossible"] and not tie_count)):
+            or (row.get("trifectaRefundedVotes") is not None and refund is None)
+            or (row["specialHandlingPossible"] and not (tie_count or refund))):
         return None
     labels = [s for s in spans if _compact(s["text"]) == "3連単"]
     if len(labels) != 1:
@@ -138,6 +154,8 @@ def _check_column(pdf, fonts, cache, spans, row):
         if abs(s["bbox"][0] - number_x) < 1.2 and s["bbox"][1] < y
         and "FutoMin" in s["font"] and re.fullmatch(r"[1-9]|1[0-8]", _compact(s["text"]))
     )
+    if refund and not _matches_refund_runner(spans, order, number_x, y, refund):
+        return None
     tied_rows = set()
     if tie_count:
         marks = [s["bbox"][1] for s in spans
@@ -198,5 +216,8 @@ def add_legacy_trifecta_candidates(data, report):
                         row["trifectaTicketCandidate"] = candidates[0]
                     else:
                         row["trifectaTicketCandidates"] = candidates
-                    if row.get("deadHeatNoticeCount"):
+                    refund = row.get("trifectaRefundCandidate")
+                    if refund:
+                        row["trifectaRefundHorseNumber"] = refund["number"]
+                    if row.get("deadHeatNoticeCount") or refund:
                         row["specialHandlingPossible"] = False
