@@ -119,6 +119,31 @@ class LiveFormalShadowTests(unittest.TestCase):
             self.assertEqual(out["rosterOrTimeUnavailableRaces"], 1)
             self.assertEqual(out["formalTrifectaCount"], 0)
 
+    def test_malformed_roster_keeps_other_races_in_formal_coverage(self):
+        for broken_field in ("runners", "horses"):
+            with self.subTest(broken_field=broken_field):
+                report = production_shaped()
+                first, = report["races"]
+                report["races"].append({**copy.deepcopy(first), "race": 2})
+                report["raceCount"] = 2
+                report["tenFactorPreview"] = ten_factor_contract(report)
+                if broken_field == "runners":
+                    report["races"][0].pop("runners")
+                else:
+                    report["tenFactorPreview"]["races"][0]["horses"] = None
+
+                out = live_formal_gate_shadow(report, DAY, now=NOW)
+                self.assertEqual(out["raceCount"], 2)
+                self.assertEqual(out["rosterOrTimeUnavailableRaces"], 1)
+                self.assertEqual(out["prestartFormalGateRuns"], 1)
+                self.assertEqual(out["formalEvidenceCoverage"]["checkedRunnerCount"],
+                                 first["horseCount"])
+                self.assertEqual(
+                    [r["status"] for r in out["races"]],
+                    ["roster_or_schedule_unavailable", "blocked_missing_verified_evidence"],
+                )
+                self.assertEqual(out["formalTrifectaCount"], 0)
+
     def test_partial_or_unconfirmed_declared_roster_is_not_checked(self):
         for declared in (None, 0, True, "7", 6, 8, 19):
             report = production_shaped()
