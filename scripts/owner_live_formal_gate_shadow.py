@@ -108,10 +108,9 @@ def live_formal_gate_shadow(report, day, *, now):
             outside.append(key)
             continue
         raw, shadows = draft.get("runners"), ten_race.get("horses")
-        if not isinstance(raw, list) or not isinstance(shadows, list):
-            raise CoverageError("Formal shadow expected redacted runner lists")
         declared = draft.get("horseCount")
-        if (type(declared) is not int or not 1 <= declared <= 18
+        if (not isinstance(raw, list) or not isinstance(shadows, list)
+                or type(declared) is not int or not 1 <= declared <= 18
                 or declared != len(raw)
                 or len(raw) != len(shadows)
                 or type(ten_race.get("runnerCount")) is not int
