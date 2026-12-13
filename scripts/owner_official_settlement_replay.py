@@ -231,10 +231,13 @@ def replay_attested_settlements(receipts, receipt_secret, day,
         complete = False
         if verified is not None:
             payload, collected, finalized, official_off, tr_payout, tri_payout, tr_ref, tri_ref = verified
-            # A cancellation can be finalized before off, after the forecast.
+            # The listed start still limits receipt issuance. Once the
+            # independent start is known, use it to check the result timeline.
             cancelled = payload["status"] == "cancelled"
+            result_off = off if official_off is None else official_off
             if (locked >= off or finalized <= locked or collected <= locked
-                    or (not cancelled and (finalized <= off or collected <= off))):
+                    or (not cancelled
+                        and (finalized <= result_off or collected <= result_off))):
                 raise SettlementReplayError("Result chronology conflicts with locked forecast")
             # A signed result can cover one pool while the other is missing.
             # Without payouts, only an explicit refund can resolve each ticket.
