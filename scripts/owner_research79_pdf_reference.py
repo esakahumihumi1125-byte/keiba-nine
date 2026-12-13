@@ -15,6 +15,31 @@ from owner_rebound_receipts import _timestamp
 MAX_RECEIPT_BYTES = 300_000
 
 
+def _reference_payout(row, saved_tickets, candidates):
+    if (row["specialHandlingPossible"] is not False
+            or row.get("trifectaRefundedVotes") is not None
+            or not isinstance(candidates, list) or len(candidates) not in (1, 2)):
+        raise ValueError("Invalid PDF payout candidate")
+    if len(candidates) == 2 and not row.get("deadHeatNoticeCount"):
+        raise ValueError("Missing PDF dead-heat evidence")
+    seen, amounts = set(), []
+    returned = 0
+    for candidate in candidates:
+        ticket, amount = candidate["ticket"], candidate["payoutYen"]
+        if (not isinstance(ticket, list) or len(ticket) != 3
+                or any(type(n) is not int or not 1 <= n <= 18 for n in ticket)
+                or len(set(ticket)) != 3 or tuple(ticket) in seen
+                or type(amount) is not int or not 100 <= amount <= 1_000_000_000):
+            raise ValueError("Invalid PDF payout candidate")
+        seen.add(tuple(ticket))
+        amounts.append(amount)
+        if ticket in saved_tickets:
+            returned += amount
+    if row.get("trifectaPayoutAmountsYen") != amounts:
+        raise ValueError("Invalid PDF payout candidate")
+    return returned
+
+
 def compare_saved_research79_to_pdf_reports(receipts, secret, day, reports, *, now=None):
     """Research comparison only. PDF reports must come from the internal parser."""
     if date.fromisoformat(day).isoformat() != day:
@@ -36,24 +61,20 @@ def compare_saved_research79_to_pdf_reports(receipts, secret, day, reports, *, n
         row = index[track][race - 1] if track in index else {}
         cutoff = row.get("prestartComparisonCutoff")
         candidate = row.get("trifectaTicketCandidate")
+        candidates = row.get("trifectaTicketCandidates")
+        if candidate is not None:
+            if candidates is not None:
+                raise ValueError("Ambiguous PDF payout candidates")
+            candidates = [candidate]
         status = "source_pending"
         received = None
         if row and not _precedes_displayed_post_time(saved, day, cutoff, now):
             status = "timing_pending"
         elif row.get("specialHandlingPossible") is True:
             status = "special_handling_pending"
-        elif candidate is not None:
-            ticket, amount = candidate["ticket"], candidate["payoutYen"]
-            if (row["specialHandlingPossible"] is not False
-                    or row.get("trifectaRefundedVotes") is not None
-                    or not isinstance(ticket, list) or len(ticket) != 3
-                    or any(type(n) is not int or not 1 <= n <= 18 for n in ticket)
-                    or len(set(ticket)) != 3
-                    or type(amount) is not int or not 100 <= amount <= 1_000_000_000
-                    or row.get("trifectaPayoutAmountsYen") != [amount]):
-                raise ValueError("Invalid PDF payout candidate")
+        elif candidates is not None:
+            received = _reference_payout(row, saved["tickets"], candidates)
             status = "candidate_compared"
-            received = amount if ticket in saved["tickets"] else 0
         results.append({
             "track": track, "race": race, "status": status,
             "fixedStakeYen": saved["amountYen"], "referenceReturnedYen": received,

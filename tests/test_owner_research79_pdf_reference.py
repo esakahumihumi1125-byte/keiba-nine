@@ -41,6 +41,25 @@ class Research79PDFReferenceTests(unittest.TestCase):
         self.assertIsNone(out["officialRoiPercent"])
         self.assertFalse(out["settlementReady"])
 
+    def test_sums_only_the_two_way_dead_heat_payouts_on_signed_tickets(self):
+        tickets = self.saved["tickets"]
+        self.row.update(
+            trifectaTicketCandidate=None, deadHeatNoticeCount=1,
+            trifectaTicketCandidates=[
+                {"ticket": tickets[0][:], "payoutYen": 42400},
+                {"ticket": tickets[1][:], "payoutYen": 2000},
+            ],
+            trifectaPayoutAmountsYen=[42400, 2000],
+        )
+        self.assertEqual(self.compare([self.report])["referenceReturnedYen"], 44400)
+        second = self.row["trifectaTicketCandidates"][1]
+        second["ticket"] = [16, 17, 18]
+        self.assertNotIn(second["ticket"], tickets)
+        self.assertEqual(self.compare([self.report])["referenceReturnedYen"], 42400)
+        second["ticket"] = tickets[0][:]
+        with self.assertRaises(ValueError):
+            self.compare([self.report])
+
     def test_missing_pdf_missing_combination_late_capture_and_special_stay_pending(self):
         for changes, status in (
             ({"trifectaTicketCandidate": None}, "source_pending"),
