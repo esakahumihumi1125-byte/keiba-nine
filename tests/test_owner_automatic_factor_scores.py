@@ -81,7 +81,9 @@ class AutomaticFactorTests(unittest.TestCase):
             'conditionProviderFetchStatus': 'received',
             'races': [{'track': '東京', 'race': 1, 'surface': '芝',
                        'going': '重', 'goingAvailable': True,
-                       'conditionSnapshotPresent': True}]}
+                       'conditionSnapshotPresent': True,
+                       'conditionUpdateRecorded': True,
+                       'conditionUpdateCutoffStatus': 'before_or_at_cutoff'}]}
         before = copy.deepcopy(data), copy.deepcopy(context)
         out = automatic_factor_scores(*data, DAY, now=NOW, race_context=context)
         ground = [h['factors']['ground'] for h in out['races'][0]['horses']]
@@ -104,13 +106,19 @@ class AutomaticFactorTests(unittest.TestCase):
         self.assertEqual(ungraded['newProviderRequests'], 0)
         # A pre-lock observation remains a provisional grade, not an
         # official or calibrated ground ability assessment.
-        before_lock = copy.deepcopy(context)
-        before_lock['races'][0]['conditionUpdateCutoffStatus'] = 'before_or_at_cutoff'
-        restored = automatic_factor_scores(*data, DAY, now=NOW,
-                                           race_context=before_lock)
-        self.assertEqual([h['factors']['ground']['points']
-                          for h in restored['races'][0]['horses']],
-                         [10.8, 8.4, 4.2, None])
+        for timing in ({'conditionUpdateCutoffStatus': 'unknown'},
+                       {'conditionUpdateCutoffStatus': None},
+                       {'conditionUpdateRecorded': False}):
+            with self.subTest(timing=timing):
+                unknown = copy.deepcopy(context)
+                unknown['races'][0].update(timing)
+                withheld = automatic_factor_scores(*data, DAY, now=NOW,
+                                                   race_context=unknown)
+                for horse in withheld['races'][0]['horses']:
+                    self.assertIsNone(horse['factors']['ground']['points'])
+                    self.assertEqual(horse['factors']['ground']['reason'],
+                                     'ground_going_unknown')
+                    self.assertIsNotNone(horse['factors']['pace']['points'])
         good = copy.deepcopy(context)
         good['races'][0]['going'] = '良'
         good_rows = automatic_factor_scores(*data, DAY, now=NOW, race_context=good)
@@ -338,8 +346,12 @@ class AutomaticFactorTests(unittest.TestCase):
                              result['comparableFactorResearch']['reviewedHeldRaces'])
             self.assertFalse(result['comparableFactorResearch']['bettingReady'])
             self.assertEqual(
-                result['automaticFactorScores']['races'][0]['horses'][0]['factors']['ground']['points'],
-                10.8)
+                result['raceContext']['races'][0]['conditionUpdateCutoffStatus'],
+                'unknown')
+            horse = result['automaticFactorScores']['races'][0]['horses'][0]
+            self.assertIsNone(horse['factors']['ground']['points'])
+            self.assertEqual(horse['factors']['ground']['reason'], 'ground_going_unknown')
+            self.assertTrue(result['raceContext']['races'][0]['goingAvailable'])
             for mock in mocks: mock.assert_called_once()
             unauth = call(app, '/api/jrdb/owner-auto-draft', QUERY_STRING='date=' + DAY, auth='')
             self.assertEqual(unauth['status'], '401 Unauthorized')
