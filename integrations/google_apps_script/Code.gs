@@ -187,6 +187,11 @@ function arcArchiveSheet_(kind, initialize) {
       .setValues([ARC_ARCHIVE_HEADERS]);
     sheet.setFrozenRows(1);
   }
+  if (sheet) {
+    const [header] = sheet.getRange(1, 1, 1, ARC_ARCHIVE_HEADERS.length).getValues();
+    if (!ARC_ARCHIVE_HEADERS.every((label, i) => header[i] === label))
+      throw new Error('Archive header mismatch');
+  }
   return sheet;
 }
 function arcArchiveDigest_(text) {
@@ -220,9 +225,16 @@ function arcArchiveIdentity_(receipt, kind, date, stored = false) {
       typeof issuedAt !== 'string' || typeof s.scheduledOffAt !== 'string')
     throw new Error('Bad receipt identity');
   const captured = new Date(issuedAt).valueOf();
-  const off = new Date(s.scheduledOffAt).valueOf(), now = Date.now();
+  const offTime = new Date(s.scheduledOffAt);
+  const off = offTime.valueOf(), now = Date.now();
   if (!Number.isFinite(captured) || !Number.isFinite(off) ||
       captured >= off || captured > now) throw new Error('Not prestart');
+  // Stored rows can use legacy timestamp formats. Never append a new
+  // record with ambiguous offsets or a start on another Japanese date.
+  const zoned = /T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+  if (!stored && (!zoned.test(issuedAt) || !zoned.test(s.scheduledOffAt)
+      || keibaDate_(offTime).replace(/-/g, '') !== compact))
+    throw new Error('Archive schedule date mismatch');
   return {track: s.track, race: s.race, off: s.scheduledOffAt, captured};
 }
 function arcArchiveRows_(sheet, date) {
