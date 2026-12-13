@@ -1,8 +1,10 @@
 """Synthetic 719-byte HR fixtures only; no JV-Link or JRA network access."""
 import copy
+from datetime import datetime, timedelta
 import json
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -12,6 +14,8 @@ from owner_jvdata_hr_result import (
 )
 from owner_research6_draft_receipts import issue_research6_draft_receipts
 from test_owner_research6_draft_receipts import setup, DAY, NOW, SECRET
+
+AFTER_RACING = NOW + timedelta(hours=10)
 
 
 def hr(*, day=DAY, track="05", race=1, division="1", payouts=((1, 2, 3, 12340),),
@@ -81,7 +85,7 @@ class HrResultTests(unittest.TestCase):
         result = compare_research79_with_hr(
             receipts, SECRET, DAY,
             [hr(track="05", race=1,
-                payouts=((winner[0], winner[1], winner[2], 25000),))])
+                payouts=((winner[0], winner[1], winner[2], 25000),))], now=AFTER_RACING)
         self.assertEqual(result["grossStakeYen"], snapshot["amountYen"])
         self.assertEqual(result["referenceReturnedYen"], 25000)
         self.assertEqual(result["referenceRoiPercent"], 625.0)
@@ -90,6 +94,24 @@ class HrResultTests(unittest.TestCase):
         self.assertFalse(result["changesExistingReceipts"])
         self.assertFalse(result["changesOfficialRoi"])
         self.assertFalse(result["actualPurchase"])
+
+    def test_future_revision_and_unstarted_race_cannot_contribute_to_reference_return(self):
+        programme, history = setup()
+        receipts = issue_research6_draft_receipts(
+            history, programme, SECRET, DAY, now=NOW)["receipts"]
+        saved = receipts[0]["snapshot"]
+        scheduled = datetime.fromisoformat(saved["scheduledOffAt"])
+        future_revision = bytearray(hr())
+        future_revision[3:11] = (AFTER_RACING + timedelta(days=1)).strftime("%Y%m%d").encode()
+        for stamp, record in ((NOW, hr()), (scheduled, hr()),
+                              (AFTER_RACING, bytes(future_revision))):
+            with self.subTest(stamp=stamp):
+                report = compare_research79_with_hr(
+                    receipts, SECRET, DAY, [record], now=stamp)
+                self.assertEqual(report["reviewedRaces"], 0)
+                self.assertEqual(report["pendingStakeYen"], saved["amountYen"])
+                self.assertIsNone(report["races"][0]["returnedYen"])
+                self.assertIsNone(report["referenceRoiPercent"])
 
     def test_missing_hr_keeps_full_stake_pending_and_tamper_is_rejected(self):
         programme, history = setup()
@@ -119,7 +141,8 @@ class HrResultTests(unittest.TestCase):
             "actualPurchase": False, "changesExistingReceipts": False,
             "changesOfficialRoi": False,
         }
-        result = compare_research79_with_sanitized_hr(receipts, SECRET, DAY, report)
+        result = compare_research79_with_sanitized_hr(
+            receipts, SECRET, DAY, report, now=AFTER_RACING)
         self.assertEqual(result["referenceReturnedYen"], 9000)
         self.assertFalse(result["officialJraWebsiteVerified"])
         for changed in (
@@ -156,12 +179,15 @@ class HrReferenceRouteTests(unittest.TestCase):
         body = {"date": DAY, "receipts": receipts, "hrReport": report}
         self.assertEqual(call(app, path, method="POST", data=body, auth="")["status"],
                          "401 Unauthorized")
-        response = call(app, path, method="POST", data=body)
+        with patch("owner_jvdata_hr_result.datetime", wraps=datetime) as clock:
+            clock.now.return_value = AFTER_RACING
+            response = call(app, path, method="POST", data=body)
         self.assertEqual(response["status"], "200 OK")
         result = json.loads(response["body"])
         self.assertFalse(result["officialJraWebsiteVerified"])
         self.assertFalse(result["settlementReady"])
         self.assertFalse(result["changesOfficialRoi"])
+        self.assertEqual(result["reviewedRaces"], 1)
         for bad in (
             {**body, "receipts": [{**receipts[0], "signature": "0" * 64}]},
             {**body, "hrReport": {**report, "jvDataSourceAuthenticityVerified": True}},
