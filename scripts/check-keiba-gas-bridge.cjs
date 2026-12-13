@@ -59,10 +59,12 @@ const ctx={
  })},
  SpreadsheetApp:{
   flush:()=>{},
-  create:name=>{assert.equal(lockHeld,true);const id='sheet-'+(books.size+1),sheets=new Map();const book={
+  create:name=>{assert.equal(lockHeld,true);const id='sheet-'+(books.size+1),sheets=new Map();let nextSheetId=0;const book={
    getId:()=>id,getSheetByName:n=>sheets.get(n)||null,
    getSpreadsheetTimeZone:()=> 'Asia/Tokyo',
-   insertSheet:n=>{const rows=[];const sheet={
+   archiveMoveTab:(from,to)=>{sheets.set(to,sheets.get(from));sheets.delete(from);},
+   insertSheet:n=>{const rows=[];const sheetId=nextSheetId++;const sheet={
+    getSheetId:()=>sheetId,
     getLastRow:()=>rows.length,
     getParent:()=>book,
     setFrozenRows:()=>{},
@@ -216,6 +218,23 @@ assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-09',t
 prestart.getRange(4,4,1,1).setValues([['2026-11-09T00:28:00Z']]);
 assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-11-09',token}).ok,false,
  'a storage timestamp earlier than lockedAt cannot validate');
+const archiveBook=books.get(db.get('ARC_RACE_ARCHIVE_SPREADSHEET_ID'));
+archiveBook.archiveMoveTab('発走前固定','退避');
+assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token}).ok,false,
+ 'a previously used archive tab must not disappear as an empty day');
+assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
+ token,receipts:[receipt]}).ok,false,'a missing tab must not be recreated on retry');
+assert.equal(archiveBook.getSheetByName('発走前固定'),null);
+const replacement=archiveBook.insertSheet('発走前固定');
+replacement.getRange(1,1,1,7).setValues([header]);
+assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token}).ok,false,
+ 'a replacement tab with the original name and header must not be accepted');
+assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
+ token,receipts:[receipt]}).ok,false,'the replacement must not receive receipts');
+assert.equal(replacement.getLastRow(),1);
+archiveBook.archiveMoveTab('退避','発走前固定');
+assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token})
+ .receipts,[receipt,next],'restoring the original tab retains its first writes');
 const legacy=JSON.parse(JSON.stringify(receipt));
 legacy.snapshot.capturedAt=legacy.snapshot.lockedAt;
 delete legacy.snapshot.lockedAt;
