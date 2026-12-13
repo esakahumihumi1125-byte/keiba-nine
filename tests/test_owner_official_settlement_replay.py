@@ -229,6 +229,38 @@ class MultiWinnerSettlementReplayTests(unittest.TestCase):
                 self.assertEqual(complete["grossStakeYen"], 1000)
                 self.assertEqual(complete["returnedYen"], returned)
 
+    def test_refund_horses_resolve_only_affected_saved_tickets_once(self):
+        first = receipts()[0]
+        snapshot = first["snapshot"]
+        snapshot["trioTickets"] = [[1, 2, 4], [1, 3, 4]]
+        first["signature"] = _sign(snapshot, PASS)
+        source = payload()
+        source["trifectaPayouts"].pop()
+        source["trifectaRefunds"] = [{"ticket": [1, 2, 4]}]
+        source["trioRefunds"] = [{"ticket": [1, 2, 4]}]
+        source["refundHorseNumbers"] = [4]
+        result = replay_attested_settlements(
+            [first], PASS, DAY, [attest(source)], RESULT_SECRET, now=NOW)
+        self.assertEqual(result["attestedReplayRaces"], 1)
+        self.assertEqual(result["grossStakeYen"], 1000)
+        self.assertEqual(result["refundedTicketCount"], 6)
+        self.assertEqual(result["refundYen"], 600)
+        self.assertEqual(result["returnedYen"], 26650)
+
+        snapshot["trioTickets"].append([1, 2, 3])
+        first["signature"] = _sign(snapshot, PASS)
+        pending = replay_attested_settlements(
+            [first], PASS, DAY, [attest(source)], RESULT_SECRET, now=NOW)
+        self.assertEqual(pending["pendingStakeYen"], 1100)
+        self.assertIsNone(pending["races"][0]["returnedYen"])
+
+    def test_invalid_refund_horses_and_payout_conflicts_are_rejected(self):
+        for values in ([3], [5, 5], [True], [19], ["5"], None):
+            with self.subTest(values=values), self.assertRaises(SettlementReplayError):
+                attest({**payload(), "refundHorseNumbers": values})
+        with self.assertRaises(SettlementReplayError):
+            attest({**payload(status="cancelled"), "refundHorseNumbers": [5]})
+
     def test_signed_source_and_frozen_ticket_tampering_are_rejected(self):
         original = receipts()
         valid = attest(payload())
