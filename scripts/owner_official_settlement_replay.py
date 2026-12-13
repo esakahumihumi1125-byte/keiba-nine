@@ -134,7 +134,7 @@ def _unique_tickets(value, mode, *, with_yen):
 
 
 def _validate_payload(p):
-    if not isinstance(p, dict) or set(p) != {
+    if not isinstance(p, dict) or set(p) - {"officialOffAt"} != {
         "schema", "date", "track", "race", "sourceUrl",
         "sourceCollectedAt", "finalizedAt", "status",
         "trifectaPayouts", "trioPayouts",
@@ -147,9 +147,16 @@ def _validate_payload(p):
         day, _, _ = _identity(p)
         collected = _time(p["sourceCollectedAt"])
         finalized = _time(p["finalizedAt"])
+        official_off = _time(p["officialOffAt"]) if "officialOffAt" in p else None
+        jst = timezone(timedelta(hours=9))
+        race_day = datetime.fromisoformat(day).date()
+        if official_off is not None and (
+                p["status"] != "settled"
+                or official_off.astimezone(jst).date() != race_day
+                or official_off >= finalized):
+            raise ValueError()
         if (collected < finalized
-                or finalized.astimezone(timezone(timedelta(hours=9))).date() <
-                    datetime.fromisoformat(day).date()
+                or finalized.astimezone(jst).date() < race_day
                 or p["sourceVerificationMethod"] !=
                     "server_authenticated_jra_page"
                 or p["status"] not in ("settled", "cancelled")):
@@ -166,7 +173,7 @@ def _validate_payload(p):
             or (p["status"] == "settled" and not trip and not trio
                 and not refund_trip and not refund_trio)):
         raise SettlementReplayError("Inconsistent official settlement data")
-    return collected, finalized, trip, trio, refund_trip, refund_trio
+    return collected, finalized, official_off, trip, trio, refund_trip, refund_trio
 
 
 def replay_attested_settlements(receipts, receipt_secret, day,
@@ -200,12 +207,12 @@ def replay_attested_settlements(receipts, receipt_secret, day,
         if not hmac.compare_digest(attestation["signature"],
                                    _signature(payload, result_secret)):
             raise SettlementReplayError("Result signature mismatch")
-        collected, finalized, trip, trio, refunds_trip, refunds_trio = (
+        collected, finalized, official_off, trip, trio, refunds_trip, refunds_trio = (
             _validate_payload(payload))
         race = _identity(payload)
         if race[0] != day or race in signed or collected > now or finalized > now:
             raise SettlementReplayError("Result day, replay time or identity mismatch")
-        signed[race] = (payload, collected, finalized,
+        signed[race] = (payload, collected, finalized, official_off,
                         trip, trio, refunds_trip, refunds_trio)
 
     out, done, pending, gross, received, refunded = [], 0, 0, 0, 0, 0
@@ -223,7 +230,7 @@ def replay_attested_settlements(receipts, receipt_secret, day,
         verified = signed.get(race)
         complete = False
         if verified is not None:
-            payload, collected, finalized, tr_payout, tri_payout, tr_ref, tri_ref = verified
+            payload, collected, finalized, official_off, tr_payout, tri_payout, tr_ref, tri_ref = verified
             # A cancellation can be finalized before off, after the forecast.
             cancelled = payload["status"] == "cancelled"
             if (locked >= off or finalized <= locked or collected <= locked
@@ -231,8 +238,11 @@ def replay_attested_settlements(receipts, receipt_secret, day,
                 raise SettlementReplayError("Result chronology conflicts with locked forecast")
             # A signed result can cover one pool while the other is missing.
             # Without payouts, only an explicit refund can resolve each ticket.
+            # A legacy signed result without the independently established
+            # off time cannot prove the receipt predates an early start.
             complete = cancelled or (
-                (tr_payout or all(ticket in tr_ref for ticket in three))
+                official_off is not None and locked < official_off
+                and (tr_payout or all(ticket in tr_ref for ticket in three))
                 and (tri_payout or all(ticket in tri_ref for ticket in trio)))
         if not complete:
             pending += 1
