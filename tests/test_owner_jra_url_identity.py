@@ -74,6 +74,7 @@ class OfficialRaceUrlIdentityTests(unittest.TestCase):
         as_other["date"] = "2026-11-08"
         as_other["track"] = "京都"
         as_other["race"] = 8
+        as_other["officialOffAt"] = "2026-11-08T14:00:00+09:00"
         as_other["finalizedAt"] = "2026-11-08T15:30:00+09:00"
         as_other["sourceCollectedAt"] = "2026-11-08T15:40:00+09:00"
         result = sign_authenticated_source_record(as_other, RESULT_SECRET)

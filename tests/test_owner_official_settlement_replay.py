@@ -41,6 +41,7 @@ def payload(track="東京", race=1, status="settled"):
         "sourceCollectedAt": "2099-04-12T11:25:00+09:00",
         "finalizedAt": "2099-04-12T11:00:00+09:00",
         "status": status,
+        **({"officialOffAt": "2099-04-12T10:15:00+09:00"} if status == "settled" else {}),
         "trifectaPayouts": [
             {"ticket": [1, 2, 3], "payoutYen": 26050},
             {"ticket": [1, 2, 4], "payoutYen": 48920},
@@ -164,6 +165,24 @@ class MultiWinnerSettlementReplayTests(unittest.TestCase):
         self.assertEqual(out["refundYen"], 0)
         self.assertEqual(out["cancelledRaces"], 0)
         self.assertTrue(all(r["refundYen"] is None and r["payoutYen"] is None for r in out["races"]))
+
+    def test_official_start_is_required_and_early_starts_do_not_count(self):
+        saved = receipts()[0]
+        snapshot = saved["snapshot"]
+        snapshot["lockedAt"] = "2099-04-12T09:30:00+09:00"
+        saved["signature"] = _sign(snapshot, PASS)
+        legacy = payload()
+        del legacy["officialOffAt"]
+        for item in (legacy, {**payload(), "officialOffAt": "2099-04-12T09:29:00+09:00"},
+                     {**payload(), "officialOffAt": "2099-04-12T09:30:00+09:00"}):
+            with self.subTest(item=item):
+                result = replay_attested_settlements(
+                    [saved], PASS, DAY, [attest(item)], RESULT_SECRET, now=NOW)
+                self.assertEqual(result["pendingStakeYen"], 800)
+                self.assertIsNone(result["races"][0]["returnedYen"])
+        result = replay_attested_settlements(
+            [saved], PASS, DAY, [attest(payload())], RESULT_SECRET, now=NOW)
+        self.assertEqual(result["attestedReplayRaces"], 1)
 
     def test_missing_pool_excludes_locked_race_from_roi_until_all_tickets_resolve(self):
         first = receipts()[0]
