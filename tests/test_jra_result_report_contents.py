@@ -5,7 +5,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from jra_result_report_contents import ResultReportContentsError, parse_result_report_pages
-from jra_result_report_combinations import _dead_heats_below_podium, _verified_candidate
+from jra_result_report_combinations import (
+    _dead_heat_rows, _expected_trifectas, _verified_candidates,
+)
 
 DAY = "2026-11-08"
 
@@ -19,26 +21,37 @@ def page(race, *, time="14時00分", payout="\x02\x03\x04 42,300円"):
 
 class ResultReportContentsTests(unittest.TestCase):
     def test_combination_requires_podium_and_independent_payout_agreement(self):
-        row = {"specialHandlingPossible": False, "trifectaPayoutAmountsYen": [42300]}
-        self.assertEqual(_verified_candidate(row, (2, 17, 18), (2, 17, 18), [42300]),
-                         {"ticket": [2, 17, 18], "payoutYen": 42300})
-        for decoded, podium, amounts in (
-            ((2, 18, 17), (2, 17, 18), [42300]),
-            ((2, 17, 18), (2, 17, 18), [42200]),
-            ((2, None, 18), (2, None, 18), [42300]),
-            ((2, 17, 17), (2, 17, 17), [42300]),
+        expected = {(2, 17, 18)}
+        self.assertEqual(_verified_candidates([(2, 17, 18)], expected, [42300], [42300]),
+                         [{"ticket": [2, 17, 18], "payoutYen": 42300}])
+        for tickets, podium, amounts in (
+            ([(2, 18, 17)], expected, [42300]),
+            ([(2, 17, 18)], expected, [42200]),
+            ([(2, None, 18)], {(2, None, 18)}, [42300]),
+            ([(2, 17, 17)], {(2, 17, 17)}, [42300]),
         ):
-            self.assertIsNone(_verified_candidate(row, decoded, podium, amounts))
-        self.assertIsNone(_verified_candidate({**row, "specialHandlingPossible": True},
-                                              (2, 17, 18), (2, 17, 18), [42300]))
+            self.assertIsNone(_verified_candidates(tickets, podium, amounts, [42300]))
 
-    def test_dead_heat_marker_must_align_below_podium(self):
-        rows = [(y, number) for y, number in zip(range(100, 170, 10), range(1, 8))]
-        self.assertTrue(_dead_heats_below_podium(rows, [140.4, 150.4], 2))
-        for marks, count in (([130.4], 1), ([140.4], 2), ([143], 1),
-                             ([140, 140.4], 2)):
+    def test_two_way_dead_heat_maps_to_two_distinct_payoffs(self):
+        rows = list(zip(range(100, 170, 10), range(1, 8)))
+        for marks, tickets in (
+            ([110.4], {(1, 2, 3), (2, 1, 3)}),
+            ([120.4], {(1, 2, 3), (1, 3, 2)}),
+            ([130.4], {(1, 2, 3), (1, 2, 4)}),
+            ([140.4, 150.4], {(1, 2, 3)}),
+            ([130.4, 140.4], set()),
+        ):
+            with self.subTest(marks=marks):
+                tied = _dead_heat_rows(rows, marks, len(marks))
+                self.assertEqual(_expected_trifectas(rows, tied), tickets)
+        for marks, count in (([100.4], 1), ([140.4], 2), ([143], 1), ([140, 140.4], 2)):
             with self.subTest(marks=marks, count=count):
-                self.assertFalse(_dead_heats_below_podium(rows, marks, count))
+                self.assertIsNone(_dead_heat_rows(rows, marks, count))
+        expected = {(1, 2, 3), (1, 2, 4)}
+        self.assertIsNone(_verified_candidates([(1, 2, 3), (1, 2, 3)],
+                                               expected, [1000, 2000], [1000, 2000]))
+        self.assertIsNone(_verified_candidates([(1, 2, 3), (1, 2, 4)],
+                                               expected, [2000, 1000], [1000, 2000]))
 
     def test_unreadable_report_is_distinct_from_missing_races(self):
         with self.assertRaisesRegex(ResultReportContentsError, "could not be decoded"):

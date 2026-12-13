@@ -1,4 +1,4 @@
-"""Cross-check ordinary trifecta glyphs against the podium in legacy JRA PDFs."""
+"""Cross-check trifecta glyphs against the podium in legacy JRA PDFs."""
 from hashlib import sha256
 from io import BytesIO
 import re
@@ -54,38 +54,68 @@ def _font_codes(pdf, xref):
     return table
 
 
-def _verified_candidate(row, decoded, podium, amounts, *, lower_dead_heat=False):
-    if ((row["specialHandlingPossible"] and not lower_dead_heat) or len(amounts) != 1
-            or amounts != row["trifectaPayoutAmountsYen"]
-            or len(decoded) != 3 or decoded != podium
-            or any(type(n) is not int or not 1 <= n <= 18 for n in decoded)
-            or len(set(decoded)) != 3):
+def _verified_candidates(tickets, expected, amounts, expected_amounts):
+    if (len(tickets) != len(expected)
+            or amounts != expected_amounts
+            or len(amounts) != len(tickets)
+            or set(tickets) != expected
+            or any(len(ticket) != 3 or len(set(ticket)) != 3
+                   or any(type(n) is not int or not 1 <= n <= 18 for n in ticket)
+                   for ticket in tickets)):
         return None
-    return {"ticket": list(decoded), "payoutYen": amounts[0]}
+    return [{"ticket": list(ticket), "payoutYen": amount}
+            for ticket, amount in zip(tickets, amounts)]
 
 
-def _dead_heats_below_podium(order, marks, expected_count):
-    """Match each coordinate of a tie notice to one finishing-table row.
-
-    The marker sits on the second or later horse in the tied group. A
-    marker on row four can therefore still be a tie for third place.
-    """
+def _dead_heat_rows(order, marks, expected_count):
+    """Return the finishing rows marked as tied with their previous row."""
     if (not 1 <= expected_count == len(marks)
             or len({number for _, number in order}) != len(order)):
-        return False
+        return None
     matched = set()
     for mark_y in marks:
         rows = [i for i, (row_y, _) in enumerate(order)
                 if abs(row_y - mark_y) < 1.7]
-        if len(rows) != 1 or rows[0] < 4 or rows[0] in matched:
-            return False
+        if len(rows) != 1 or rows[0] == 0 or rows[0] in matched:
+            return None
         matched.add(rows[0])
-    return True
+    return matched
+
+
+def _expected_trifectas(order, tied_rows):
+    if len(order) < 3:
+        return set()
+    first, second, third = (number for _, number in order[:3])
+    podium = (first, second, third)
+    upper_ties = tied_rows & {1, 2, 3}
+    if not upper_ties:
+        return {podium}
+    # Only a two-horse tie affecting the podium is supported.
+    if upper_ties == {1}:
+        return {podium, (second, first, third)}
+    if upper_ties == {2}:
+        return {podium, (first, third, second)}
+    if upper_ties == {3} and 4 not in tied_rows and len(order) >= 4:
+        return {podium, (first, second, order[3][1])}
+    return set()
+
+
+def _payout_yen(spans, x, y, tolerance):
+    paid = sorted(
+        (s["bbox"][0], _compact(s["text"])) for s in spans
+        if x + 70 < s["bbox"][0] < x + 175 and abs(s["bbox"][1] - y) < tolerance
+        and "FutoGo" in s["font"]
+    )
+    amount = "".join(value for _, value in paid)
+    if re.fullmatch(r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]{2})円", amount):
+        return int(amount[:-1].replace(",", ""))
+    return None
 
 
 def _check_column(pdf, fonts, cache, spans, row):
     tie_count = row.get("deadHeatNoticeCount", 0)
-    if (len(row["trifectaPayoutAmountsYen"]) != 1
+    expected_amounts = row["trifectaPayoutAmountsYen"]
+    if (len(expected_amounts) not in (1, 2)
             or row.get("trifectaRefundedVotes") is not None
             or (row["specialHandlingPossible"] and not tie_count)):
         return None
@@ -93,40 +123,49 @@ def _check_column(pdf, fonts, cache, spans, row):
     if len(labels) != 1:
         return None
     x, y = labels[0]["bbox"][:2]
-    symbols = [s for s in spans if abs(s["bbox"][0] - x - 28) < 2
-               and abs(s["bbox"][1] - y) < 3 and "EdiF" in s["font"]]
-    if len(symbols) != 1 or len(symbols[0]["text"]) != 3:
+    symbols = sorted(
+        (s for s in spans if abs(s["bbox"][0] - x - 28) < 2
+         and abs(s["bbox"][1] - y) < 3 and "EdiF" in s["font"]),
+        key=lambda s: s["bbox"][1])
+    if (len(symbols) != len(expected_amounts)
+            or any(len(symbol["text"]) != 3 for symbol in symbols)):
         return None
-    refs = fonts.get(symbols[0]["font"], set())
-    if len(refs) != 1:
+    if len(symbols) == 2 and symbols[1]["bbox"][1] - symbols[0]["bbox"][1] < 3:
         return None
-    xref = next(iter(refs))
-    if xref not in cache:
-        cache[xref] = _font_codes(pdf, xref)
-    decoded = tuple(cache[xref].get(ord(c)) for c in symbols[0]["text"])
     number_x = 28 if x < 420 else 438.4
     order = sorted(
         (s["bbox"][1], int(_compact(s["text"]))) for s in spans
         if abs(s["bbox"][0] - number_x) < 1.2 and s["bbox"][1] < y
         and "FutoMin" in s["font"] and re.fullmatch(r"[1-9]|1[0-8]", _compact(s["text"]))
     )
-    lower_dead_heat = False
+    tied_rows = set()
     if tie_count:
         marks = [s["bbox"][1] for s in spans
                  if abs(s["bbox"][0] - number_x - 329) < 2
                  and s["bbox"][1] < y and _compact(s["text"]) == "同着"]
-        lower_dead_heat = _dead_heats_below_podium(order, marks, tie_count)
-    paid = sorted(
-        (s["bbox"][0], _compact(s["text"])) for s in spans
-        if x + 70 < s["bbox"][0] < x + 175 and abs(s["bbox"][1] - y) < 3
-        and "FutoGo" in s["font"]
-    )
-    amount = "".join(value for _, value in paid)
-    if not re.fullmatch(r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]{2})円", amount):
+        tied_rows = _dead_heat_rows(order, marks, tie_count)
+        if tied_rows is None:
+            return None
+    expected = _expected_trifectas(order, tied_rows)
+    if len(expected) != len(symbols):
         return None
-    return _verified_candidate(row, decoded, tuple(n for _, n in order[:3]),
-                               [int(amount[:-1].replace(",", ""))],
-                               lower_dead_heat=lower_dead_heat)
+
+    tickets, amounts = [], []
+    for symbol in symbols:
+        refs = fonts.get(symbol["font"], set())
+        if len(refs) != 1:
+            return None
+        xref = next(iter(refs))
+        if xref not in cache:
+            cache[xref] = _font_codes(pdf, xref)
+        tickets.append(tuple(cache[xref].get(ord(c)) for c in symbol["text"]))
+        # Preserve the single-row layout. With two rows, pair each amount
+        # to its symbol's baseline, so an amount cannot be transferred.
+        if len(symbols) == 1:
+            amounts.append(_payout_yen(spans, x, y, 3))
+        else:
+            amounts.append(_payout_yen(spans, x, symbol["bbox"][1], 1.5))
+    return _verified_candidates(tickets, expected, amounts, expected_amounts)
 
 
 def add_legacy_trifecta_candidates(data, report):
@@ -152,7 +191,12 @@ def add_legacy_trifecta_candidates(data, report):
                 fonts.setdefault(font[3].split("+")[-1], set()).add(font[0])
             for side, spans in enumerate(columns):
                 row = report["races"][page_index * 2 + side]
-                candidate = _check_column(pdf, fonts, cache, spans, row)
-                row["trifectaTicketCandidate"] = candidate
-                if candidate is not None and row.get("deadHeatNoticeCount"):
-                    row["specialHandlingPossible"] = False
+                candidates = _check_column(pdf, fonts, cache, spans, row)
+                row["trifectaTicketCandidate"] = None
+                if candidates:
+                    if len(candidates) == 1:
+                        row["trifectaTicketCandidate"] = candidates[0]
+                    else:
+                        row["trifectaTicketCandidates"] = candidates
+                    if row.get("deadHeatNoticeCount"):
+                        row["specialHandlingPossible"] = False
