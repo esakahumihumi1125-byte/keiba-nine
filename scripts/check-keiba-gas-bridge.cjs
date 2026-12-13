@@ -175,6 +175,13 @@ const next={snapshot:{...receipt.snapshot,race:2,
  scheduledOffAt:'2026-11-08T01:15:00.000Z'},signature:'d'.repeat(64)};
 const lateNew={...receipt,snapshot:{...receipt.snapshot,race:3}};
 now='2026-11-08T00:46:00Z';
+for (const invalid of [
+ {...next, snapshot:{...next.snapshot, scheduledOffAt:'2026-11-08T15:00:00Z'}},
+ {...next, snapshot:{...next.snapshot, scheduledOffAt:'2026-11-08T01:15:00'}},
+]) {
+ assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
+  token,receipts:[invalid]}).ok,false,'ambiguous or cross-day starts cannot append');
+}
 const expiredBatch=post({action:'archive_write',kind:'prestart',date:'2026-11-08',
  token,receipts:[next,lateNew]});
 assert.equal(expiredBatch.ok,false,'a started unrecorded race rejects the batch');
@@ -195,6 +202,17 @@ const signatureOrder=(a,b)=>a.signature.localeCompare(b.signature);
 assert.deepEqual(readFull.receipts.sort(signatureOrder),fullDay.sort(signatureOrder),
  'the issued snapshots and signatures survive the day archive round trip');
 const prestart=books.get(db.get('ARC_RACE_ARCHIVE_SPREADSHEET_ID')).getSheetByName('発走前固定');
+const header = prestart.getRange(1, 1, 1, 7).getValues()[0];
+prestart.getRange(1, 1, 1, 2).setValues([[header[1], header[0]]]);
+const originalLength = prestart.getLastRow();
+assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-11-09',token}).ok,
+ false,'a shifted header does not look like a valid archive');
+assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-09',
+ token,receipts:fullDay}).ok,false,'a shifted header blocks retry writes');
+assert.equal(prestart.getLastRow(),originalLength);
+prestart.getRange(1, 1, 1, 7).setValues([header]);
+assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-09',token})
+ .receipts.sort(signatureOrder),fullDay,'correcting the header recovers identical records');
 prestart.getRange(4,4,1,1).setValues([['2026-11-09T00:28:00Z']]);
 assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-11-09',token}).ok,false,
  'a storage timestamp earlier than lockedAt cannot validate');
