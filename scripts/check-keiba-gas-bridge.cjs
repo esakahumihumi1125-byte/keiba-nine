@@ -278,6 +278,16 @@ research.getRange(2,3,1,1).setValues([[2]]);
 assert.equal(post({action:'archive_read',kind:'research79',date:'20261108',token}).ok,false,
  'race column must agree with the original receipt');
 research.getRange(2,3,1,1).setValues([[1]]);
+const originalStoredAt=research.getRange(2,4,1,1).getValues()[0][0];
+research.getRange(2,4,1,1).setValues([['2026-11-08T00:30:00.001Z']]);
+assert.equal(post({action:'archive_read',kind:'research79',date:'20261108',token}).ok,false,
+ 'a future storedAt must not validate even if it precedes the scheduled start');
+assert.equal(post({action:'archive_write',kind:'research79',date:'20261108',
+ token,receipts:[researchReceipt]}).ok,false,'the future row cannot be replaced');
+assert.equal(research.getLastRow(),2);
+research.getRange(2,4,1,1).setValues([[originalStoredAt]]);
+assert.deepEqual(post({action:'archive_read',kind:'research79',date:'20261108',token})
+ .receipts,[researchReceipt],'restoring the timestamp recovers the first receipt');
 research.getRange(2,4,1,1).setValues([['2026-11-08T00:45:00.000Z']]);
 assert.equal(post({action:'archive_read',kind:'research79',date:'20261108',token}).ok,false,
  'a timestamp at the start cannot pass as a prestart write');

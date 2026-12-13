@@ -281,6 +281,7 @@ function arcArchiveRead_(kind, date) {
 }
 function arcArchiveReceipts_(rows, kind, date) {
   if (rows.length > 36) throw new Error('Too many archive rows');
+  const checkedAt = Date.now();
   const seen = new Set();
   return rows.sort((a, b) => String(a[1]).localeCompare(String(b[1])) || a[2] - b[2])
     .map(row => {
@@ -293,7 +294,8 @@ function arcArchiveReceipts_(rows, kind, date) {
       const off = new Date(identity.off).valueOf();
       if (row[1] !== identity.track || row[2] !== identity.race ||
           new Date(row[4]).valueOf() !== off || !Number.isFinite(storedAt) ||
-          storedAt < identity.captured || storedAt >= off) throw new Error('Archive metadata conflict');
+          storedAt < identity.captured || storedAt > checkedAt || storedAt >= off)
+        throw new Error('Archive metadata conflict');
       seen.add(key);
       return receipt;
     });
