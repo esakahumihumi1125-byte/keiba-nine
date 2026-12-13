@@ -11,6 +11,8 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlsplit
 import re
 
+from jra_official_result_probe import JraPublicProbeError, decode_jra_html
+
 VERSION = "owner-jra-advance-programme-reference-1"
 JST = timezone(timedelta(hours=9))
 VENUES = frozenset(("札幌", "函館", "福島", "新潟", "東京", "中山",
@@ -193,11 +195,9 @@ def probe_advance_programme(day, *, today=None, fetch_html=None):
                 raw = response.read(MAX_HTML_BYTES + 1)
                 if len(raw) > MAX_HTML_BYTES:
                     raise AdvanceProgrammeError("JRA calendar too large")
-                encoding = response.headers.get_content_charset() or "utf-8"
-                if encoding.lower() not in (
-                        "utf-8", "cp932", "shift_jis", "shift-jis"):
-                    raise AdvanceProgrammeError("Unsupported JRA calendar encoding")
-                html = raw.decode(encoding)
+                html = decode_jra_html(raw, response.headers.get_content_charset())
+        except JraPublicProbeError:
+            raise AdvanceProgrammeError("Unsupported JRA calendar encoding") from None
         except AdvanceProgrammeError:
             raise
         except Exception:

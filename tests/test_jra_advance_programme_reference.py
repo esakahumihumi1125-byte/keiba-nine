@@ -2,6 +2,8 @@
 import sys
 import unittest
 from datetime import date
+from email.message import Message
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -94,6 +96,22 @@ class AdvanceProgrammeTests(unittest.TestCase):
         self.assertEqual(calendar_url(DAY), URL)
         self.assertEqual(calendar_url("2026-12-05"),
                          "https://www.jra.go.jp/keiba/calendar2026/2026/12/1205.html")
+
+    def test_http_calendar_reads_shift_jis_declared_only_in_html(self):
+        body = sample().replace("<html>", '<html><meta charset="Shift_JIS">')
+        with BytesIO(body.encode("shift_jis")) as response:
+            response.headers = Message()
+            response.headers["Content-Type"] = "text/html"
+            response.geturl = lambda: URL
+            with patch("jra_advance_programme_reference.build_opener") as opener:
+                get = opener.return_value.open
+                get.return_value = response
+                report = probe_advance_programme(DAY, today=date(2026, 11, 15))
+                get.assert_called_once()
+                self.assertEqual(get.call_args.args[0].full_url, URL)
+        self.assertEqual(report["raceCount"], 36)
+        self.assertEqual(report["races"][0]["track"], "東京")
+        self.assertIs(report["officialPostTimeVerified"], False)
 
     def test_partial_duplicate_wrong_date_or_spoofed_html_fail_closed(self):
         original = sample()
