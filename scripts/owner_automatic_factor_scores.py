@@ -79,12 +79,19 @@ def _ground_condition_research(race, entry, context):
             or context.get('conditionSnapshotPresent') is not True
             or context.get('goingAvailable') is not True):
         return None, 'ground_going_unknown'
-    if context.get('conditionUpdateCutoffStatus') == 'after_cutoff':
+    cutoff_status = context.get('conditionUpdateCutoffStatus')
+    if cutoff_status == 'after_cutoff':
         return None, 'ground_source_after_cutoff'
     going = context.get('going')
     if going == '良':
         return None, 'ground_good_not_scored'
     if going not in ('稍重', '重', '不良'):
+        return None, 'ground_going_unknown'
+    # A condition can be visible without an offset-aware timestamp. It
+    # remains useful as a display observation, but it cannot grade a horse
+    # unless the feed revision can be placed before the prediction cutoff.
+    if (cutoff_status != 'before_or_at_cutoff'
+            or context.get('conditionUpdateRecorded') is not True):
         return None, 'ground_going_unknown'
     mudder = entry.get('mudder_cd')
     if type(mudder) is not str or mudder not in ('1', '2', '3'):
