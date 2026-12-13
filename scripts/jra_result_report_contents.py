@@ -24,6 +24,7 @@ PAYOUT_END = re.compile(r"(?m)^(?:票数|5重勝)")
 PAYOUT_VALUE = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]{2})"
 PAYOUT_TOKEN = re.compile(r"[\x02-\x08\x0e-\x1f]+|" + PAYOUT_VALUE + r"円")
 SPECIAL = re.compile(r"返還|取消|除外|同着|不成立|発売中止|特払")
+TIME_OVER_RULE_EXEMPTION = "「タイムオーバーによる出走制限」の適用を除外"
 REFUND_VOTES = re.compile(r"(?m)^3連単票数\s+差引計\s*[0-9]+\s*\(返還計\s*([0-9]+)\)")
 MAX_FILE_BYTES = 2_000_000
 
@@ -107,7 +108,11 @@ def parse_result_report_pages(pages, day, track):
                 "prestartComparisonCutoff": cutoff, "postTimeNoticeStatus": timing,
                 "trifectaPayoutAmountsYen": _trifecta_amounts(block),
                 "trifectaRefundedVotes": int(refunds[0]) if len(refunds) == 1 else None,
-                "specialHandlingPossible": bool(SPECIAL.search(block)),
+                # This exact stewards' note exempts a runner from a
+                # future eligibility restriction. It says nothing about
+                # whether the horse started or tickets were refunded.
+                "specialHandlingPossible": bool(SPECIAL.search(
+                    block.replace(TIME_OVER_RULE_EXEMPTION, ""))),
             })
     if len(races) != 12 and undecoded_pages:
         raise ResultReportContentsError("PDF race text could not be decoded")

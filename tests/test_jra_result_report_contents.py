@@ -78,6 +78,22 @@ class ResultReportContentsTests(unittest.TestCase):
                 self.assertEqual(row["postTimeNoticeStatus"], "recognized_adjustment"
                                  if cutoff else "unresolved_adjustment")
 
+    def test_time_over_eligibility_exemption_does_not_mean_race_exclusion(self):
+        note = "〔その他〕 「タイムオーバーによる出走制限」の適用を除外。"
+        other_pages = [page(r) for r in range(2, 13)]
+        for refund, held in (
+            ("", False),
+            (" 〔競走除外〕 8番は疾病のため競走除外。", True),
+            ("\n3連単票数 差引計 1234(返還計 55)", True),
+        ):
+            with self.subTest(refund=refund):
+                out = parse_result_report_pages(
+                    [page(1) + note + refund, *other_pages], DAY, "京都")
+                row = out["races"][0]
+                self.assertIs(row["specialHandlingPossible"], held)
+                self.assertEqual(row["trifectaPayoutAmountsYen"], [42300])
+                self.assertFalse(out["settlementReady"])
+
     def test_refund_votes_are_market_specific_and_do_not_settle_the_race(self):
         summary = ("馬単票数 差引計 1234(返還計 55) 的中\n"
                    "3連単票数 差引計 8985847(返還計 136270) 的中\n")
