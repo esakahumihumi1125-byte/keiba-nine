@@ -27,6 +27,10 @@ class GoogleArchiveDeadlinePassed(GoogleArchiveUnavailable):
     """The archive rejected an expired batch without adding any rows."""
 
 
+class GoogleArchiveAuthorizationRequired(GoogleArchiveUnavailable):
+    """The authenticated Apps Script needs access to Google Sheets."""
+
+
 def google_archive_enabled(settings):
     return (settings.get(FLAG) == "1"
             and settings.get("KEIBA_RENDER_PRIVATE_ONLY") == "1"
@@ -80,6 +84,9 @@ def _call(settings, action, kind, day, receipts=None, *, opener=urlopen):
     if (action == "archive_write" and result.get("ok") is False
             and result.get("code") == "archive_deadline_passed"):
         raise GoogleArchiveDeadlinePassed("Archive batch expired")
+    if (result.get("ok") is False
+            and result.get("code") == "archive_sheets_authorization_required"):
+        raise GoogleArchiveAuthorizationRequired("Sheets permission required")
     if (result.get("ok") is not True
             or not isinstance(result.get("receipts"), list)
             or len(result["receipts"]) > 36):

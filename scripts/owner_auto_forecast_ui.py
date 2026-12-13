@@ -12387,6 +12387,10 @@ async function refresh(){
   });
   const result=await response.json();
   if(sequence!==request||dayInput.value!==day)return;
+  if(response.status===503&&result?.code==='archive_sheets_authorization_required'){
+   output.textContent=day+'｜Apps Scriptで authorizeArcRaceSheets を実行し、Google Sheetsへのアクセスを許可してください。保存の確認は保留中です。';
+   return;
+  }
   if(!response.ok||!result||
      result.version!=='owner-prestart-storage-status-2'||
      result.date!==day||typeof result.archiveEnabled!=='boolean'||

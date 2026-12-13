@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from private_service import create_app
 from test_private_service import SETTINGS, call
 from owner_auto_forecast_ui import HTML, JS
+from owner_google_receipt_archive import GoogleArchiveAuthorizationRequired
 
 
 class OwnerPrestartStorageStatusTests(unittest.TestCase):
@@ -144,6 +145,30 @@ class OwnerPrestartStorageStatusTests(unittest.TestCase):
             result = call(self.app, self.url, **query)
             self.assertIsNone(json.loads(result["body"])["verifiedServerSignedRaceCount"])
             read.assert_not_called()
+
+    def test_sheets_permission_error_reaches_both_status_routes_without_counts(self):
+        settings = {
+            **SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+            "KEIBA_OWNER_GOOGLE_ARCHIVE_ENABLED": "1",
+            "KEIBA_OWNER_GOOGLE_ARCHIVE_URL":
+                "https://script.google.com/macros/s/synthetic_deploy_identifier/exec",
+            "KEIBA_OWNER_GOOGLE_ARCHIVE_TOKEN": "synthetic_token_" * 3,
+            "KEIBA_OWNER_RECEIPT_SIGNING_SECRET":
+                "test-signing-secret-0123456789abcdefghijklmnopqrstuvwxyz",
+        }
+        app = create_app(settings)
+        for kind, module in (("", "owner_receipt_archive"),
+                             ("&kind=research79", "owner_research79_archive")):
+            with (self.subTest(kind=kind),
+                  patch(module + ".read_google_day",
+                        side_effect=GoogleArchiveAuthorizationRequired("Sheets")) as read):
+                response = call(app, self.url, QUERY_STRING="date=2026-11-23" + kind)
+                self.assertEqual(response["status"], "503 Service Unavailable")
+                data = json.loads(response["body"])
+                self.assertEqual(data["code"], "archive_sheets_authorization_required")
+                self.assertNotIn("verifiedServerSignedRaceCount", data)
+                self.assertNotIn(b"synthetic_", response["body"])
+                read.assert_called_once()
 
     def test_private_date_header_method_and_preview_gate(self):
         self.assertEqual(call(self.app, self.url, auth="", **self.query)["status"],

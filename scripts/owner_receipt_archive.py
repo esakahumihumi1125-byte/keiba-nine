@@ -15,6 +15,7 @@ from owner_google_receipt_archive import (
     google_archive_enabled, google_archive_missing_keys,
     save_google_first, read_google_day,
     GoogleArchiveUnavailable, GoogleArchiveDeadlinePassed,
+    GoogleArchiveAuthorizationRequired,
 )
 
 FLAG = "KEIBA_OWNER_RECEIPT_ARCHIVE_ENABLED"
@@ -41,6 +42,10 @@ class ArchiveUnavailable(RuntimeError):
 
 class ArchiveDeadlinePassed(ArchiveUnavailable):
     """The storage clock rejected an expired batch before writing."""
+
+
+class ArchiveAuthorizationRequired(ArchiveUnavailable):
+    """The configured owner storage requires Sheets authorization."""
 
 
 def archive_enabled(settings):
@@ -215,6 +220,8 @@ def read_day(settings, password, day, connect=None):
         with connector(dsn) as conn:
             with conn.cursor() as cursor:
                 return _read_rows(cursor, day, password)
+    except GoogleArchiveAuthorizationRequired:
+        raise ArchiveAuthorizationRequired("Sheets permission required") from None
     except GoogleArchiveUnavailable:
         raise ArchiveUnavailable("Receipt archive unavailable") from None
     except ArchiveUnavailable:

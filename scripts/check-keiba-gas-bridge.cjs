@@ -140,10 +140,14 @@ print(json.dumps(issued['receipts']))
 const [receipt]=issuedPrestart('2026-11-08','福島',1);
 assert.ok(receipt.snapshot.lockedAt);
 sheetsAuthorized=false;
-assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token}),{ok:false},
+const noSheetsScope={ok:false,schema:'arc-race-google-archive-v1',kind:'prestart',
+ date:'2026-11-08',code:'archive_sheets_authorization_required'};
+assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token}),noSheetsScope,
  'an empty, unauthorized archive does not look ready');
 assert.deepEqual(post({action:'archive_write',kind:'prestart',date:'2026-11-08',token,
- receipts:[receipt]}),{ok:false},'an unauthorized write does not touch Sheets');
+ receipts:[receipt]}),noSheetsScope,'an unauthorized write does not touch Sheets');
+assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-08',
+ token:'incorrect'}),{ok:false});
 assert.equal(books.size,0);
 assert.equal(post({action:'read',date:'2026-11-08',token}).races.length,1,
  'missing Sheets permission does not disable the mail reader');
