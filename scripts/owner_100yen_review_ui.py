@@ -22,6 +22,10 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <button id="load" type="button">この日の100円仮想収支を確認</button>
 <p class="muted">直近の土日ボタンは日付選択と保存済み記録の再表示だけ。変則開催は日付を選んでください。新しいJRDBの有料照会や予想・購入はしません。</p>
 <p id="status" class="muted" role="status">開催日を選んで確認してください。</p><p class="muted">端末内だけの固定記録は、別端末・ブラウザでは見られない場合があります。<a href="/owner-backup">発走前記録のバックアップ・復元</a></p></section>
+<section><h2>発走前予想の検証状況</h2>
+<p id="accuracyCoverage" class="muted" role="status"></p></section>
+<section><h2>全体の集計</h2>
+<div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
 <section><h2>サーバーに発走前保存した79点予想</h2>
 <button type="button" id="archive79Review">この日のJRA結果と参考照合</button>
 <button type="button" id="archiveConnectionCheck">2項目・79点の発走前保存を確認</button>
@@ -32,6 +36,12 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
 <section><h2>競馬場別</h2><div id="venue"></div></section>
 <section><h2>各レース</h2><div id="races"></div></section>
+<section><h2>サーバーに発走前保存した79点予想</h2>
+<button type="button" id="archive79Review">この日のJRA結果と参考照合</button>
+<button type="button" id="archiveConnectionCheck">2項目・79点の発走前保存を確認</button>
+<p class="muted" id="archiveConnectionResult" role="status"></p>
+<p class="muted" id="archive79Status" role="status"></p></section>
+<div id="research79Index"></div>
 <section><h2>JRDB暫定着順との参考比較（任意）</h2>
 <p class="muted">発走前に固定したサーバー署名付き3連単だけを、JRDBのレース後暫定着順と比較します。押したときだけJRDB成績を最大1回取得。JRA公式の的中判定・払い戻し・100円仮想収支とは完全に別です。同着・取消・不完全資料は判定保留にします。</p>
 <button id="provisionalCheck" type="button">固定3連単とJRDB暫定着順を参考照合</button>
@@ -71,7 +81,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 </details>
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
-</main><script src="/owner-100yen-review.js?v=20261127-r79-race-link" defer></script></body></html>"""
+</main><script src="/owner-100yen-review.js?v=20261213-review-evidence" defer></script></body></html>"""
 
 CSS = """*{box-sizing:border-box}html{color-scheme:dark}
 body{background:#09172b;color:#edf4ff;margin:0;font:15px/1.6 system-ui,sans-serif}
@@ -196,30 +206,41 @@ function check(v,day){
  }
  return v;
 }
-function clear(){for(const k of ['summary','venue','races','research79Index'])$(k).replaceChildren();
- $('coverage').textContent='';}
-function draw(input,day){
+function clear(){
+ for(const k of ['summary','venue','races','research79Index'])$(k).replaceChildren();
+ $('coverage').textContent='';
+ $('accuracyCoverage').textContent='';
+}
+function draw(input,day,signed){
  const v=check(input,day),total=$('summary');clear();
+ const eligible=v.firstCandidateEligibleRaces;
+ const accuracy=$('accuracyCoverage');
+ if(!signed){
+  accuracy.textContent='発走前を証明する署名付き記録が未確認のため、精度検証は未集計です。';
+ }else{
+  accuracy.textContent='署名付き研究記録 '+v.races.length+'R。JRAの発走時刻と確定結果の独立確認が未接続のため、精度検証は未集計です。';
+ }
  total.append(stat('結果確認済み',v.reviewedRaces+'R'),
   stat('結果待ち',v.pendingRaces+'R'),
   stat('固定済み100円仮想投資（結果待ち含む）',
    yen(v.totalInvestedYen+v.pendingStakeYen)),
-  stat('仮想投資（結果確認済みのみ）',yen(v.totalInvestedYen)),
-  stat('仮想払戻（確認済みのみ）',yen(v.totalReturnedYen)),
+  stat('仮想投資（結果確認済みのみ）',v.reviewedRaces?yen(v.totalInvestedYen):'未集計'),
+  stat('仮想払戻（確認済みのみ）',v.reviewedRaces?yen(v.totalReturnedYen):'未集計'),
   stat('仮想収支',v.reviewedRaces?yen(v.totalProfitYen):'未確定'),
   stat('仮想回収率',pct(v.roiPercent)),
-  stat('1着候補の的中',v.firstCandidateHits+'/'+v.firstCandidateEligibleRaces+'R'));
+  stat('1着候補の的中',eligible?v.firstCandidateHits+'/'+eligible+'R':'未集計'));
  $('coverage').textContent='結果待ち '+yen(v.pendingStakeYen)+'分の買い目は確定集計の対象外。'+v.note;
  if(v.venueBreakdown.length){
   for(const x of v.venueBreakdown){
    const card=el('article',undefined,'venue-card');
    card.append(el('h3',x.track),el('p','結果確認済み '+x.reviewedRaces+'R ／ 結果待ち '+x.pendingRaces+'R'));
    const figures=el('div',undefined,'summary');
-   figures.append(stat('確認済みの仮想投資',yen(x.investedYen)),
-    stat('確認済みの仮想払戻',yen(x.returnedYen)),
+   figures.append(stat('確認済みの仮想投資',x.reviewedRaces?yen(x.investedYen):'未集計'),
+    stat('確認済みの仮想払戻',x.reviewedRaces?yen(x.returnedYen):'未集計'),
     stat('仮想収支',x.reviewedRaces?yen(x.profitYen):'未確定'),
     stat('仮想回収率',pct(x.roiPercent)));
-   card.append(figures,el('p','3連単的中 '+x.trifectaHits+'R ／ 3連複的中 '+x.trioHits+'R'),
+   card.append(figures,el('p',x.reviewedRaces?
+    '3連単的中 '+x.trifectaHits+'R ／ 3連複的中 '+x.trioHits+'R':'的中は未集計'),
     el('small','結果待ちの仮想投資 '+yen(x.pendingStakeYen)));
    $('venue').append(card);
   }
@@ -1449,11 +1470,12 @@ $('load').onclick=async()=>{
   const {body,signed,serverArchived}=await readReport(day);
   if(seq!==request||$('day').value!==day)return;
   if(!body.available){
+   $('accuracyCoverage').textContent='この日の精度検証は未集計です。';
    showResearch79Index(day);
    $('status').textContent='この日の100円仮想収支の集計対象は未登録です（この端末・接続先で未確認）。別端末の記録は未確認です。仮想収支を作成していません。';
    return;
   }
-  draw(body.review,day);
+  draw(body.review,day,signed);
   showResearch79Index(day);
   $('status').textContent=serverArchived?
    '非公開サーバーに保存した署名付き研究記録。公式発走時刻と結果は未照合・実購入ではありません。':

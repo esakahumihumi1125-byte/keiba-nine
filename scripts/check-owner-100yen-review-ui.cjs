@@ -182,6 +182,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.match(a.requests[0].url,/date=2099-01-02$/);
  assert.match(a.requests[1].url,/date=2099-01-02$/);
  assert.match(a.get('status').textContent,/未登録/);
+ assert.match(a.get('accuracyCoverage').textContent,/精度検証は未集計/);
  assert.equal(a.get('load').disabled,false);
  assert.equal(a.storage.size,0);
  // Monday JST: default to Sunday and select either weekend day in one tap.
@@ -803,6 +804,25 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.deepEqual(venueCard.children[2].children.map(cell=>cell.children[1].textContent),
   ['4,000円','0円','-4,000円','0.0%']);
  assert.match(venueCard.children[4].textContent,/3,000円/);
+ assert.match(d.get('accuracyCoverage').textContent,/署名付き記録が未確認/);
+ const pendingOnly={
+  ...fake,races:[fake.races[1]],reviewedRaces:0,totalInvestedYen:0,totalProfitYen:0,
+  roiPercent:null,firstCandidateEligibleRaces:0,
+  venueBreakdown:[{...fake.venueBreakdown[0],reviewedRaces:0,investedYen:0,
+   profitYen:0,firstCandidateEligibleRaces:0,roiPercent:null}]
+ };
+ const pendingSigned=boot('?date=2099-01-02',null,null,null,null,{
+  available:true,serverSigned:true,captureAuditVerified:false,officialScheduleVerified:false,
+  officialFeedConnected:false,review:pendingOnly
+ });
+ await new Promise(r=>setImmediate(r));
+ pendingSigned.storage.set('keiba-nine-owner-server-receipts-v1',JSON.stringify([
+  {snapshot:{date:'2099-01-02'}}
+ ]));
+ await pendingSigned.get('load').onclick();
+ assert.match(pendingSigned.get('accuracyCoverage').textContent,/署名付き研究記録 1R。.*精度検証は未集計/);
+ assert.deepEqual(pendingSigned.get('summary').children.slice(3,5).map(cell=>cell.children[1].textContent),
+  ['未集計','未集計']);
  const dashboard=d.get('summary').children;
  assert.equal(dashboard[2].children[1].textContent,'7,000円');
  assert.equal(dashboard[3].children[1].textContent,'4,000円');
