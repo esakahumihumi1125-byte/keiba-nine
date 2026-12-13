@@ -21,7 +21,7 @@ BATCH_SIZE = 4
 
 
 class ArchiveReviewWaitingForStart(ValueError):
-    """At least one race in the signed archive has not reached its cutoff."""
+    """None of the signed races has passed its scheduled start."""
 
 
 class ArchiveReviewChanged(ValueError):
@@ -73,7 +73,7 @@ def _comparison(candidate, day, track, race, picks):
 
 def review_archived_reference_batch(settings, day, offset=0, *, expected_revision=None, now=None,
                                     read=None, resolve=None, probe=None):
-    """Read one stable ordered slice of a completed signed archive day.
+    """Read one stable ordered slice of a signed archive day.
 
     Missing/unavailable sources and refunds remain pending. Reference
     amounts only cover parsed ordinary races; no official ROI is computed.
@@ -93,23 +93,25 @@ def review_archived_reference_batch(settings, day, offset=0, *, expected_revisio
     if expected_revision is not None and expected_revision != revision:
         raise ArchiveReviewChanged("Archive changed between comparison batches")
     snapshots = [entry["snapshot"] for entry in ordered]
-    if selected == today and any(
-            _timestamp(row["scheduledOffAt"]) >= stamp for row in snapshots):
-        raise ArchiveReviewWaitingForStart("Saved races have not all reached off time")
+    started = {(p["track"], p["race"]) for p in snapshots
+               if _timestamp(p["scheduledOffAt"]) < stamp}
+    if snapshots and not started:
+        raise ArchiveReviewWaitingForStart("No saved race has passed its scheduled start")
     if offset and offset >= len(snapshots):
         raise ValueError("Archive offset out of range")
     batch = snapshots[offset:offset+BATCH_SIZE]
     iso = selected.isoformat()
-    targets = [{"track": p["track"], "race": p["race"]} for p in batch]
+    targets = [{"track": p["track"], "race": p["race"]} for p in batch
+               if (p["track"], p["race"]) in started]
     index_reads = result_reads = 0
     links = {}
     source_access_denied = False
     if targets:
         report = (resolve or resolve_day_result_links)(iso, targets, today=today)
         if (not isinstance(report, dict) or report.get("date") != iso
-                or report.get("raceCount") != len(batch)
+                or report.get("raceCount") != len(targets)
                 or not isinstance(report.get("races"), list)
-                or len(report["races"]) != len(batch)
+                or len(report["races"]) != len(targets)
                 or type(report.get("indexReadCount")) is not int
                 or not 0 <= report["indexReadCount"] <= 8):
             raise ResultLinkError("Invalid archived result links")
@@ -137,6 +139,9 @@ def review_archived_reference_batch(settings, day, offset=0, *, expected_revisio
                "matchingCandidateCount": None, "refundAffectedPoints": None,
                "displayedRefundYen": None, "refundRaceCandidatePayoutYen": None}
         rows.append(row)
+        if (track, race) not in started:
+            row["status"] = "race_not_started"
+            continue
         url = links.get((track, race))
         if not url or source_access_denied:
             continue

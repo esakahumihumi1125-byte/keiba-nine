@@ -182,7 +182,7 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
         self.assertIsNone(report["candidateReturnedYen"])
         probe.assert_not_called()
 
-    def test_same_day_waits_for_every_saved_race_before_any_result_read(self):
+    def test_same_day_limits_lookup_to_saved_races_after_scheduled_start(self):
         early, late = record(8), record(9)
         early["snapshot"]["scheduledOffAt"] = DAY + "T13:00:00+09:00"
         late["snapshot"]["scheduledOffAt"] = DAY + "T15:30:00+09:00"
@@ -191,17 +191,37 @@ class ArchiveReferenceBatchTests(unittest.TestCase):
         probe = Mock(side_effect=candidate)
         with self.assertRaises(ArchiveReviewWaitingForStart):
             review_archived_reference_batch(
-                {}, COMPACT, now=datetime.fromisoformat(DAY + "T15:30:00+09:00"),
+                {}, COMPACT, now=datetime.fromisoformat(DAY + "T13:00:00+09:00"),
                 read=read, resolve=index, probe=probe)
         index.assert_not_called()
         probe.assert_not_called()
 
         report = review_archived_reference_batch(
-            {}, COMPACT, now=datetime.fromisoformat(DAY + "T15:30:01+09:00"),
+            {}, COMPACT, now=datetime.fromisoformat(DAY + "T15:30:00+09:00"),
             read=read, resolve=index, probe=probe)
         self.assertEqual((report["comparedRaces"], report["pendingRaces"]), (1, 1))
+        self.assertEqual(report["pendingStakeYen"], 300)
+        self.assertEqual(report["races"][1]["status"], "race_not_started")
+        self.assertIsNone(report["races"][1]["candidateReturnedYen"])
+        self.assertEqual(index.call_args.args[1], [{"track": "京都", "race": 8}])
+        probe.assert_called_once_with(URL, DAY, "京都", 8)
         self.assertFalse(report["settlementReady"])
         self.assertIsNone(report["officialRoiPercent"])
+
+    def test_batch_with_only_upcoming_races_does_not_access_jra(self):
+        saved = [record(n) for n in range(1, 6)]
+        saved[0]["snapshot"]["scheduledOffAt"] = DAY + "T13:00:00+09:00"
+        index, probe = Mock(), Mock()
+        report = review_archived_reference_batch(
+            {}, COMPACT, 4, now=datetime.fromisoformat(DAY + "T14:00:00+09:00"),
+            read=lambda *_: saved, resolve=index, probe=probe)
+        self.assertEqual(report["archiveRaceCount"], 5)
+        self.assertEqual(report["batchRaceCount"], 1)
+        self.assertEqual(report["pendingRaces"], 1)
+        self.assertEqual(report["races"][0]["status"], "race_not_started")
+        self.assertIsNone(report["nextOffset"])
+        index.assert_not_called()
+        probe.assert_not_called()
 
     def test_later_batch_detects_same_count_receipt_change_before_jra_requests(self):
         saved = [record(n) for n in range(4, 9)]
