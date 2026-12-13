@@ -21,7 +21,8 @@ class Research79PDFReferenceTests(unittest.TestCase):
                        "settlementReady": False,
                        "races": [{"race": number} for number in range(1, 13)]}
         self.row = self.report["races"][self.saved["race"] - 1]
-        self.row.update(prestartComparisonCutoff="14:00", specialHandlingPossible=False,
+        self.row.update(prestartComparisonCutoff="14:00", comparisonNotBefore="14:00",
+                        specialHandlingPossible=False,
                         trifectaPayoutAmountsYen=[42400],
                         trifectaTicketCandidate={"ticket": self.saved["tickets"][0][:],
                                                 "payoutYen": 42400})
@@ -96,6 +97,18 @@ class Research79PDFReferenceTests(unittest.TestCase):
                 self.assertEqual(out["pendingStakeYen"], 4000)
                 self.assertIsNone(out["referenceReturnedYen"])
         self.assertEqual(self.compare([])["pendingRaces"], 1)
+
+    def test_waits_until_the_later_result_time_without_moving_signature_cutoff(self):
+        self.row.update(prestartComparisonCutoff="13:59", comparisonNotBefore="14:02")
+        for when, status in (("14:00:00", "timing_pending"), ("14:02:00", "timing_pending"),
+                             ("14:02:01", "candidate_compared")):
+            with self.subTest(when=when):
+                stamp = datetime.fromisoformat(f"{ISO_DAY}T{when}+09:00")
+                out = compare_saved_research79_to_pdf_reports(
+                    self.receipts, SECRET, ISO_DAY, [self.report], now=stamp)
+                self.assertEqual(out["races"][0]["status"], status)
+        self.row["prestartComparisonCutoff"] = "09:00"
+        self.assertEqual(self.compare([self.report])["races"][0]["status"], "timing_pending")
 
     def test_wrong_date_and_tampered_record_are_rejected(self):
         with self.assertRaises(ValueError):

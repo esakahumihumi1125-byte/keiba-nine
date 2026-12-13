@@ -75,7 +75,10 @@ def compare_saved_research79_to_pdf_reports(receipts, secret, day, reports, *, n
             candidates = [candidate]
         status = "source_pending"
         received, refund = None, None
-        if row and not _precedes_displayed_post_time(saved, day, cutoff, now):
+        if row and (not _precedes_displayed_post_time(saved, day, cutoff, now)
+                    or not _precedes_displayed_post_time(
+                        saved, day, row.get("comparisonNotBefore"), now)
+                    or _timestamp(saved["scheduledOffAt"]) >= now):
             status = "timing_pending"
         elif row.get("specialHandlingPossible") is True:
             status = "special_handling_pending"

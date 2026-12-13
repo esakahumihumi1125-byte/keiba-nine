@@ -66,7 +66,8 @@ class ResultReportContentsTests(unittest.TestCase):
         self.assertEqual([r["race"] for r in out["races"]], list(range(1, 13)))
         self.assertEqual(out["races"][7], {
             "race": 8, "displayedPostTime": "14:00",
-            "prestartComparisonCutoff": "14:00", "trifectaRefundedVotes": None,
+            "prestartComparisonCutoff": "14:00", "comparisonNotBefore": "14:00",
+            "trifectaRefundedVotes": None,
             "postTimeNoticeStatus": "no_adjustment_notice",
             "trifectaPayoutAmountsYen": [26050, 48920], "specialHandlingPossible": True,
             "deadHeatNoticeCount": 1,
@@ -84,19 +85,21 @@ class ResultReportContentsTests(unittest.TestCase):
                 self.assertEqual(out["races"][0]["trifectaPayoutAmountsYen"], [])
 
     def test_adjustments_use_earliest_time_and_leave_ambiguous_notices_pending(self):
-        for note, cutoff in (
-            ("〔発走時刻の変更〕 発走時刻を13時58分に変更。", "13:58"),
-            ("〔発走時刻の変更〕\n発走時刻を14時01分に変更。", "14:00"),
-            ("発走時刻2分遅延。", "14:00"),
-            ("〔発走時刻の変更〕", None),
-            ("発走時刻は別掲。", None),
-            ("発走時刻を24時00分に変更。", None),
+        for note, cutoff, not_before in (
+            ("〔発走時刻の変更〕 発走時刻を13時58分に変更。", "13:58", "14:00"),
+            ("〔発走時刻の変更〕\n発走時刻を14時01分に変更。", "14:00", "14:01"),
+            ("発走時刻2分遅延。", "14:00", "14:02"),
+            ("〔発走時刻の変更〕", None, None),
+            ("発走時刻は別掲。", None, None),
+            ("発走時刻1分遅延。 発走時刻2分遅延。", None, None),
+            ("発走時刻を24時00分に変更。", None, None),
         ):
             with self.subTest(note=note):
                 pages = [page(1) + note, *(page(r) for r in range(2, 13))]
                 row = parse_result_report_pages(pages, DAY, "京都")["races"][0]
                 self.assertEqual(row["displayedPostTime"], "14:00")
                 self.assertEqual(row["prestartComparisonCutoff"], cutoff)
+                self.assertEqual(row["comparisonNotBefore"], not_before)
                 self.assertEqual(row["postTimeNoticeStatus"], "recognized_adjustment"
                                  if cutoff else "unresolved_adjustment")
 
