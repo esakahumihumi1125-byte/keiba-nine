@@ -200,6 +200,10 @@ def save_first_and_read(settings, password, day, new_receipts, connect=None):
                 return saved
     except GoogleArchiveDeadlinePassed:
         raise ArchiveDeadlinePassed("Archive batch expired") from None
+    except GoogleArchiveAuthorizationRequired:
+        raise ArchiveAuthorizationRequired("Sheets permission required") from None
+    except ArchiveAuthorizationRequired:
+        raise
     except (ArchiveUnavailable, ReceiptError, GoogleArchiveUnavailable):
         raise ArchiveUnavailable("Cannot safely archive receipts") from None
     except Exception:

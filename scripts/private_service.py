@@ -1796,6 +1796,10 @@ def create_app(settings=None):
                     else:
                         report['archiveEnabled'] = False
                         report['archiveRecordCount'] = 0
+                except ArchiveAuthorizationRequired:
+                    return response('503 Service Unavailable', {
+                        'code': 'archive_sheets_authorization_required',
+                        'error': 'Apps ScriptにGoogle Sheetsのアクセス許可が必要です。'})
                 except (OwnerForecastError, ReceiptError, ReviewInputError,
                         ArchiveUnavailable):
                     return response('503 Service Unavailable', {
@@ -3387,6 +3391,12 @@ def create_app(settings=None):
                         'trainingRunnersWithBothIndices', 0),
                     expired_before_delivery,
                 )
+            except ArchiveAuthorizationRequired:
+                return response('503 Service Unavailable', {
+                    'code': 'archive_sheets_authorization_required',
+                    'error': 'Apps ScriptにGoogle Sheetsのアクセス許可が必要です。',
+                    'failureStage': stage, 'failureKind': 'receipt_guard',
+                    'failureDetail': None})
             except (JRDBError, ProgrammeFormatError, CoverageError,
                     ReceiptError, ArchiveUnavailable, ValueError, TypeError, KeyError) as exc:
                 if isinstance(exc, JRDBError):
@@ -3654,6 +3664,11 @@ def create_app(settings=None):
                             preview['research79Archive'] = {
                                 'enabled': True, 'available': bool(archived),
                                 'recordCount': len(archived), 'storageReady': True}
+                        except ArchiveAuthorizationRequired:
+                            preview['research79Archive'] = {
+                                'enabled': True, 'available': False,
+                                'recordCount': None, 'storageReady': False,
+                                'code': 'archive_sheets_authorization_required'}
                         except (ArchiveUnavailable, DraftReceiptError):
                             preview['research79Archive'] = {
                                 'enabled': True, 'available': False,
