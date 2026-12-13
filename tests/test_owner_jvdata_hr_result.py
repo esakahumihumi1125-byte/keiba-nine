@@ -12,7 +12,7 @@ from owner_jvdata_hr_result import (
     parse_hr_record, normalize_hr_day, compare_research79_with_hr,
     compare_research79_with_sanitized_hr, HrResultError,
 )
-from owner_research6_draft_receipts import issue_research6_draft_receipts
+from owner_research6_draft_receipts import issue_research6_draft_receipts, _sign
 from test_owner_research6_draft_receipts import setup, DAY, NOW, SECRET
 
 AFTER_RACING = NOW + timedelta(hours=10)
@@ -94,6 +94,33 @@ class HrResultTests(unittest.TestCase):
         self.assertFalse(result["changesExistingReceipts"])
         self.assertFalse(result["changesOfficialRoi"])
         self.assertFalse(result["actualPurchase"])
+
+    def test_conflicting_payout_and_refund_hold_only_the_affected_race(self):
+        programme, history = setup()
+        first, = issue_research6_draft_receipts(
+            history, programme, SECRET, DAY, now=NOW)["receipts"]
+        second = copy.deepcopy(first)
+        second["snapshot"]["race"] = 2
+        second["signature"] = _sign(second["snapshot"], SECRET)
+        saved = first["snapshot"]
+        chosen_ticket = tuple(saved["tickets"][0])
+        unchosen_ticket = (16, 17, 18)
+        self.assertNotIn(list(unchosen_ticket), saved["tickets"])
+        for contradictory in (
+            hr(payouts=((*chosen_ticket, 12500),), refunds=(chosen_ticket[0],)),
+            hr(payouts=((*unchosen_ticket, 12500),), refunds=(16,)),
+            hr(division="9", payouts=((*chosen_ticket, 12500),)),
+        ):
+            with self.subTest(record=contradictory[2:3]):
+                result = compare_research79_with_hr(
+                    [first, second], SECRET, DAY,
+                    [contradictory, hr(race=2, payouts=((*chosen_ticket, 9000),))],
+                    now=AFTER_RACING)
+                self.assertEqual(result["reviewedRaces"], 1)
+                self.assertEqual(result["pendingStakeYen"], saved["amountYen"])
+                self.assertIsNone(result["races"][0]["returnedYen"])
+                self.assertEqual(result["races"][1]["returnedYen"], 9000)
+                self.assertIsNone(result["referenceRoiPercent"])
 
     def test_future_revision_and_unstarted_race_cannot_contribute_to_reference_return(self):
         programme, history = setup()
