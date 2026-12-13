@@ -65,14 +65,14 @@ def _comparison_timing(block, displayed):
 
 
 def _trifecta_amounts(chunk):
-    heading = PAYOUT.search(chunk)
-    if heading is None:
+    headings = list(PAYOUT.finditer(chunk))
+    if len(headings) != 1:
         return []
-    payout = PAYOUT_END.split(chunk[heading.end():], maxsplit=1)[0]
-    market = PAY_MARK.search(payout)
-    if market is None:
+    payout = PAYOUT_END.split(chunk[headings[0].end():], maxsplit=1)[0]
+    markets = list(PAY_MARK.finditer(payout))
+    if len(markets) != 1:
         return []
-    cells = payout[market.end():]
+    cells = payout[markets[0].end():]
     tokens = PAYOUT_TOKEN.findall(cells)
     if PAYOUT_TOKEN.sub("", cells).strip():
         return []
