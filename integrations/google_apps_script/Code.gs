@@ -169,7 +169,11 @@ function authorizeArcRaceSheets() {
 function arcArchiveSheet_(kind, initialize) {
   if (!ARC_ARCHIVE_KINDS.includes(kind)) throw new Error('Bad archive kind');
   const properties = PropertiesService.getScriptProperties();
+  const bindingKey = 'ARC_RACE_ARCHIVE_TAB_' + kind;
+  const binding = properties.getProperty(bindingKey);
   let id = properties.getProperty('ARC_RACE_ARCHIVE_SPREADSHEET_ID');
+  if (binding && (!id || !binding.startsWith(id + ':')))
+    throw new Error('Archive workbook identity mismatch');
   let book;
   if (id) {
     book = SpreadsheetApp.openById(id);
@@ -181,6 +185,9 @@ function arcArchiveSheet_(kind, initialize) {
   }
   const name = kind === 'prestart' ? '発走前固定' : '79点研究固定';
   let sheet = book.getSheetByName(name);
+  // A renamed, deleted or replaced tab must not look like an empty archive.
+  if (binding && (!sheet || binding !== id + ':' + sheet.getSheetId()))
+    throw new Error('Archive tab identity mismatch');
   if (!sheet && initialize) {
     sheet = book.insertSheet(name);
     sheet.getRange(1, 1, 1, ARC_ARCHIVE_HEADERS.length)
@@ -191,6 +198,9 @@ function arcArchiveSheet_(kind, initialize) {
     const [header] = sheet.getRange(1, 1, 1, ARC_ARCHIVE_HEADERS.length).getValues();
     if (!ARC_ARCHIVE_HEADERS.every((label, i) => header[i] === label))
       throw new Error('Archive header mismatch');
+    // Adopt an existing legacy tab only on a write under the archive lock.
+    if (initialize && !binding)
+      properties.setProperty(bindingKey, id + ':' + sheet.getSheetId());
   }
   return sheet;
 }
