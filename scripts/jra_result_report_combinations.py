@@ -54,8 +54,8 @@ def _font_codes(pdf, xref):
     return table
 
 
-def _verified_candidate(row, decoded, podium, amounts):
-    if (row["specialHandlingPossible"] or len(amounts) != 1
+def _verified_candidate(row, decoded, podium, amounts, *, lower_dead_heat=False):
+    if ((row["specialHandlingPossible"] and not lower_dead_heat) or len(amounts) != 1
             or amounts != row["trifectaPayoutAmountsYen"]
             or len(decoded) != 3 or decoded != podium
             or any(type(n) is not int or not 1 <= n <= 18 for n in decoded)
@@ -64,8 +64,30 @@ def _verified_candidate(row, decoded, podium, amounts):
     return {"ticket": list(decoded), "payoutYen": amounts[0]}
 
 
+def _dead_heats_below_podium(order, marks, expected_count):
+    """Match each coordinate of a tie notice to one finishing-table row.
+
+    The marker sits on the second or later horse in the tied group. A
+    marker on row four can therefore still be a tie for third place.
+    """
+    if (not 1 <= expected_count == len(marks)
+            or len({number for _, number in order}) != len(order)):
+        return False
+    matched = set()
+    for mark_y in marks:
+        rows = [i for i, (row_y, _) in enumerate(order)
+                if abs(row_y - mark_y) < 1.7]
+        if len(rows) != 1 or rows[0] < 4 or rows[0] in matched:
+            return False
+        matched.add(rows[0])
+    return True
+
+
 def _check_column(pdf, fonts, cache, spans, row):
-    if (row["specialHandlingPossible"] or len(row["trifectaPayoutAmountsYen"]) != 1):
+    tie_count = row.get("deadHeatNoticeCount", 0)
+    if (len(row["trifectaPayoutAmountsYen"]) != 1
+            or row.get("trifectaRefundedVotes") is not None
+            or (row["specialHandlingPossible"] and not tie_count)):
         return None
     labels = [s for s in spans if _compact(s["text"]) == "3連単"]
     if len(labels) != 1:
@@ -88,6 +110,12 @@ def _check_column(pdf, fonts, cache, spans, row):
         if abs(s["bbox"][0] - number_x) < 1.2 and s["bbox"][1] < y
         and "FutoMin" in s["font"] and re.fullmatch(r"[1-9]|1[0-8]", _compact(s["text"]))
     )
+    lower_dead_heat = False
+    if tie_count:
+        marks = [s["bbox"][1] for s in spans
+                 if abs(s["bbox"][0] - number_x - 329) < 2
+                 and s["bbox"][1] < y and _compact(s["text"]) == "同着"]
+        lower_dead_heat = _dead_heats_below_podium(order, marks, tie_count)
     paid = sorted(
         (s["bbox"][0], _compact(s["text"])) for s in spans
         if x + 70 < s["bbox"][0] < x + 175 and abs(s["bbox"][1] - y) < 3
@@ -97,7 +125,8 @@ def _check_column(pdf, fonts, cache, spans, row):
     if not re.fullmatch(r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]{2})円", amount):
         return None
     return _verified_candidate(row, decoded, tuple(n for _, n in order[:3]),
-                               [int(amount[:-1].replace(",", ""))])
+                               [int(amount[:-1].replace(",", ""))],
+                               lower_dead_heat=lower_dead_heat)
 
 
 def add_legacy_trifecta_candidates(data, report):
@@ -123,4 +152,7 @@ def add_legacy_trifecta_candidates(data, report):
                 fonts.setdefault(font[3].split("+")[-1], set()).add(font[0])
             for side, spans in enumerate(columns):
                 row = report["races"][page_index * 2 + side]
-                row["trifectaTicketCandidate"] = _check_column(pdf, fonts, cache, spans, row)
+                candidate = _check_column(pdf, fonts, cache, spans, row)
+                row["trifectaTicketCandidate"] = candidate
+                if candidate is not None and row.get("deadHeatNoticeCount"):
+                    row["specialHandlingPossible"] = False

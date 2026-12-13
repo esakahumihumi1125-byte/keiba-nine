@@ -103,17 +103,18 @@ def parse_result_report_pages(pages, day, track):
             displayed = f"{hour:02d}:{minute:02d}"
             cutoff, timing = _comparison_cutoff(block, displayed)
             refunds = REFUND_VOTES.findall(block)
-            races.append({
+            # Exemption from a future eligibility rule is unrelated to payouts.
+            special = SPECIAL.findall(block.replace(TIME_OVER_RULE_EXEMPTION, ""))
+            row = {
                 "race": int(race), "displayedPostTime": displayed,
                 "prestartComparisonCutoff": cutoff, "postTimeNoticeStatus": timing,
                 "trifectaPayoutAmountsYen": _trifecta_amounts(block),
                 "trifectaRefundedVotes": int(refunds[0]) if len(refunds) == 1 else None,
-                # This exact stewards' note exempts a runner from a
-                # future eligibility restriction. It says nothing about
-                # whether the horse started or tickets were refunded.
-                "specialHandlingPossible": bool(SPECIAL.search(
-                    block.replace(TIME_OVER_RULE_EXEMPTION, ""))),
-            })
+                "specialHandlingPossible": bool(special),
+            }
+            if special and set(special) == {"同着"}:
+                row["deadHeatNoticeCount"] = len(special)
+            races.append(row)
     if len(races) != 12 and undecoded_pages:
         raise ResultReportContentsError("PDF race text could not be decoded")
     if len(races) != 12:

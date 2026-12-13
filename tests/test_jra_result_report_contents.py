@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from jra_result_report_contents import ResultReportContentsError, parse_result_report_pages
-from jra_result_report_combinations import _verified_candidate
+from jra_result_report_combinations import _dead_heats_below_podium, _verified_candidate
 
 DAY = "2026-11-08"
 
@@ -32,6 +32,14 @@ class ResultReportContentsTests(unittest.TestCase):
         self.assertIsNone(_verified_candidate({**row, "specialHandlingPossible": True},
                                               (2, 17, 18), (2, 17, 18), [42300]))
 
+    def test_dead_heat_marker_must_align_below_podium(self):
+        rows = [(y, number) for y, number in zip(range(100, 170, 10), range(1, 8))]
+        self.assertTrue(_dead_heats_below_podium(rows, [140.4, 150.4], 2))
+        for marks, count in (([130.4], 1), ([140.4], 2), ([143], 1),
+                             ([140, 140.4], 2)):
+            with self.subTest(marks=marks, count=count):
+                self.assertFalse(_dead_heats_below_podium(rows, marks, count))
+
     def test_unreadable_report_is_distinct_from_missing_races(self):
         with self.assertRaisesRegex(ResultReportContentsError, "could not be decoded"):
             parse_result_report_pages(["\ufffd" * 40], DAY, "京都")
@@ -48,6 +56,7 @@ class ResultReportContentsTests(unittest.TestCase):
             "prestartComparisonCutoff": "14:00", "trifectaRefundedVotes": None,
             "postTimeNoticeStatus": "no_adjustment_notice",
             "trifectaPayoutAmountsYen": [26050, 48920], "specialHandlingPossible": True,
+            "deadHeatNoticeCount": 1,
         })
         self.assertEqual(out["races"][10]["trifectaPayoutAmountsYen"], [42300])
         self.assertFalse(out["ticketCombinationsVerified"])
@@ -85,6 +94,7 @@ class ResultReportContentsTests(unittest.TestCase):
             ("", False),
             (" 〔競走除外〕 8番は疾病のため競走除外。", True),
             ("\n3連単票数 差引計 1234(返還計 55)", True),
+            ("\n同着\n3連単票数 差引計 1234(返還計 55)", True),
         ):
             with self.subTest(refund=refund):
                 out = parse_result_report_pages(
@@ -93,6 +103,7 @@ class ResultReportContentsTests(unittest.TestCase):
                 self.assertIs(row["specialHandlingPossible"], held)
                 self.assertEqual(row["trifectaPayoutAmountsYen"], [42300])
                 self.assertFalse(out["settlementReady"])
+                self.assertNotIn("deadHeatNoticeCount", row)
 
     def test_refund_votes_are_market_specific_and_do_not_settle_the_race(self):
         summary = ("馬単票数 差引計 1234(返還計 55) 的中\n"
