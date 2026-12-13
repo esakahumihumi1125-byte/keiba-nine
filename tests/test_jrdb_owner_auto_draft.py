@@ -998,6 +998,39 @@ class AutoDraftHTTPTests(unittest.TestCase):
         self.assertEqual(result["races"][0]["tickets"], [])
         self.assertEqual(result["researchReceipts"][0]["snapshot"]["race"], 2)
 
+    def test_archived_ticket_order_preserves_original_receipt(self):
+        from owner_prestart_receipt import _sign
+        from owner_receipt_archive import FLAG, SIGNING_KEY, DSN_KEY
+        secret = "synthetic-independent-signing-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        app = create_app({**self.config, FLAG: "1", SIGNING_KEY: secret,
+                          DSN_KEY: "postgresql://fake_owner:fake_password@db.invalid/keiba"})
+        original = []
+
+        def fake_save(settings, signing_key, day, received):
+            archived = copy.deepcopy(received[0])
+            snapshot = archived["snapshot"]
+            snapshot["trifectaTickets"].reverse()
+            archived["signature"] = _sign(snapshot, signing_key)
+            original.append(archived)
+            return original
+
+        with (patch("private_service.fetch_race_program", return_value=[]),
+              patch("private_service.normalize_program_rows", return_value=programme()),
+              patch("private_service.fetch_horse_entries", return_value=[]),
+              patch("private_service.fetch_training_analysis", return_value=[]),
+              patch("private_service.fetch_recent_runs", return_value=[]),
+              patch("private_service.owner_day_research", return_value=research()),
+              patch("private_service.save_first_and_read", side_effect=fake_save),
+              patch("private_service._now_in_jst", return_value="2099-01-01T09:00:00+09:00")):
+            response = call(app, "/api/jrdb/owner-auto-draft", QUERY_STRING="date="+DAY)
+        self.assertEqual(response["status"], "200 OK")
+        report = json.loads(response["body"])
+        self.assertEqual(report["archiveConflictCount"], 0)
+        self.assertEqual(report["draftCount"], 1)
+        self.assertEqual(report["researchReceipts"], original)
+        self.assertEqual(len(verify_preview_receipts(
+            report["researchReceipts"], secret, "2099-01-01")), 1)
+
     def test_archive_changed_provisional_off_time_is_also_a_conflict(self):
         from owner_receipt_archive import FLAG, SIGNING_KEY, DSN_KEY
         secret = "synthetic-independent-signing-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ"

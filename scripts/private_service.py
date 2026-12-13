@@ -46,7 +46,7 @@ from jrdb_owner_auto_draft import (
     compact_missing_reason_diagnostics,
 )
 from owner_last_prestart_gate import (expire_undelivered_drafts,
-                                      final_gate_failure_detail)
+                                      final_gate_failure_detail, same_archived_draft)
 from owner_uncertain_recent_preview import preview_missing_recent_holds
 from owner_held_tie_48_preview import preview_held_ties_48
 from owner_training_source_delivery import observe_training_source_delivery
@@ -2994,9 +2994,7 @@ def create_app(settings=None):
                             continue
                         # Tickets AND the off-time must match the FIRST
                         # server-stored receipt, never the latest analysis.
-                        if (snapshot['trifectaTickets'] == current['snapshot']['trifectaTickets']
-                                and snapshot['scheduledOffAt']
-                                == current['snapshot']['scheduledOffAt']):
+                        if same_archived_draft(snapshot, current['snapshot']):
                             matches.append(original)
                         else:
                             conflicting_races.add(coord)
