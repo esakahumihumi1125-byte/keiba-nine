@@ -205,6 +205,30 @@ class MultiWinnerSettlementReplayTests(unittest.TestCase):
         self.assertEqual(pending["attestedReplayRaces"], 0)
         self.assertIsNone(pending["races"][0]["returnedYen"])
 
+    def test_result_already_final_at_late_lock_does_not_abort_other_races(self):
+        saved = receipts()
+        late = saved[0]["snapshot"]
+        late["scheduledOffAt"] = "2099-04-12T10:45:00+09:00"
+        late["lockedAt"] = "2099-04-12T10:30:00+09:00"
+        saved[0]["signature"] = _sign(late, PASS)
+        early_result = payload()
+        early_result.update(finalizedAt="2099-04-12T10:25:00+09:00",
+                            sourceCollectedAt="2099-04-12T10:26:00+09:00")
+        other_result = payload(track="京都", race=2)
+        other_result["sourceUrl"] = (
+            "https://www.jra.go.jp/JRADB/accessS.html?"
+            "CNAME=pw01sde0108209901010220990412%2FAB")
+        result = replay_attested_settlements(
+            saved, PASS, DAY, [attest(early_result), attest(other_result)],
+            RESULT_SECRET, now=NOW)
+        pending = next(row for row in result["races"] if row["track"] == "東京")
+        self.assertIsNone(pending["returnedYen"])
+        self.assertEqual(pending["pendingStakeYen"], 800)
+        self.assertEqual(result["attestedReplayRaces"], 1)
+        self.assertEqual(result["grossStakeYen"], 800)
+        self.assertEqual(result["returnedYen"], 75070)
+        self.assertIsNone(result["officialRoiPercent"])
+
     def test_missing_pool_excludes_locked_race_from_roi_until_all_tickets_resolve(self):
         first = receipts()[0]
         snapshot = first["snapshot"]

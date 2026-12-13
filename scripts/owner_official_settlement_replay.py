@@ -247,7 +247,12 @@ def replay_attested_settlements(receipts, receipt_secret, day,
             # independent start is known, use it to check the result timeline.
             cancelled = payload["status"] == "cancelled"
             result_off = off if official_off is None else official_off
-            if (locked >= off or finalized <= locked or collected <= locked
+            late_lock = official_off is not None and locked >= official_off
+            # A start that moved earlier can leave a signed draft whose
+            # scheduled cutoff was valid, even after the result was posted.
+            # Hold that race without interrupting other valid comparisons.
+            if (locked >= off
+                    or (not late_lock and (finalized <= locked or collected <= locked))
                     or (not cancelled
                         and (finalized <= result_off or collected <= result_off))):
                 raise SettlementReplayError("Result chronology conflicts with locked forecast")
@@ -256,7 +261,7 @@ def replay_attested_settlements(receipts, receipt_secret, day,
             # A legacy signed result without the independently established
             # off time cannot prove the receipt predates an early start.
             complete = cancelled or (
-                official_off is not None and locked < official_off
+                official_off is not None and not late_lock
                 and (tr_payout or all(ticket in tr_ref for ticket in three))
                 and (tri_payout or all(ticket in tri_ref for ticket in trio)))
         if not complete:
