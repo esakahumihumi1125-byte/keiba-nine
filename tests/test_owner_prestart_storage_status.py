@@ -1,5 +1,6 @@
 """Free authenticated storage-proof checks for tomorrow's JRDB research receipts."""
 import json
+from datetime import datetime, timezone
 import shutil
 import subprocess
 import sys
@@ -65,7 +66,8 @@ class OwnerPrestartStorageStatusTests(unittest.TestCase):
             patch("private_service.verify_preview_receipts",
                   return_value=[{
                       "date": "2026-11-23", "track": "東京", "race": 1,
-                      "sourceKind": "prestart-locked", "actualPurchase": False
+                      "sourceKind": "prestart-locked", "actualPurchase": False,
+                      "lockedAt": "2026-11-22T08:00:00+09:00",
                   }]) as verify,
         ):
             response = call(self.app, self.url, **self.query)
@@ -91,6 +93,23 @@ class OwnerPrestartStorageStatusTests(unittest.TestCase):
                               "synthetic-archive-secret", "trifectaTickets",
                               SETTINGS["KEIBA_OWNER_PASSWORD"]):
                 self.assertNotIn(forbidden, raw)
+
+    def test_future_lock_never_counts_as_saved(self):
+        from owner_prestart_receipt import issue_preview_receipts
+        from test_owner_prestart_receipt import forecast, sample_race
+
+        secret = "synthetic-independent-key-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        day = "2099-04-12"
+        signed = issue_preview_receipts(
+            forecast(sample_race()), secret, day,
+            now=datetime(2099, 4, 11, 10, tzinfo=timezone.utc))["receipts"]
+        self.assertEqual(len(signed), 1)
+        with (patch("private_service.archive_enabled", return_value=True),
+              patch("private_service.archive_signing_secret", return_value=secret),
+              patch("private_service.read_archived_day", return_value=signed)):
+            result = call(self.app, self.url, QUERY_STRING="date=" + day)
+        self.assertEqual(result["status"], "503 Service Unavailable")
+        self.assertNotIn("serverSavedRaceCount", json.loads(result["body"]))
 
     def test_google_missing_signing_key_reports_setup_without_reading_archive(self):
         app = create_app({
