@@ -2,9 +2,14 @@
 import unittest
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from jra_result_report_contents import ResultReportContentsError, parse_result_report_pages
+from jra_result_report_contents import (
+    ResultReportContentsError, parse_result_report_pages, read_result_report_pdf,
+)
 from jra_result_report_combinations import (
     _dead_heat_rows, _expected_trifectas, _verified_candidates,
 )
@@ -20,6 +25,33 @@ def page(race, *, time="14時00分", payout="\x02\x03\x04 42,300円"):
 
 
 class ResultReportContentsTests(unittest.TestCase):
+    def test_binary_decode_failure_marks_only_the_report_unavailable(self):
+        class PdfiumError(RuntimeError):
+            pass
+
+        class FileDataError(RuntimeError):
+            pass
+
+        pdfium = SimpleNamespace(PdfDocument=Mock(side_effect=PdfiumError),
+                                  PdfiumError=PdfiumError)
+        fitz = SimpleNamespace(FileDataError=FileDataError)
+        with TemporaryDirectory() as directory, patch.dict(
+                sys.modules, pypdfium2=pdfium, fitz=fitz):
+            path = Path(directory) / "report.pdf"
+            path.write_bytes(b"%PDF-1.7\n%%EOF")
+            with self.assertRaisesRegex(ResultReportContentsError, "race text"):
+                read_result_report_pdf(path, DAY, "京都")
+            pdfium.PdfDocument.side_effect = None
+            pdfium.PdfDocument.return_value = MagicMock()
+            pdf = pdfium.PdfDocument.return_value.__enter__.return_value
+            pdf.__len__.return_value = 1
+            with patch("jra_result_report_contents.parse_result_report_pages",
+                       return_value={"races": []}), patch(
+                           "jra_result_report_combinations.add_legacy_trifecta_candidates",
+                           side_effect=FileDataError):
+                with self.assertRaisesRegex(ResultReportContentsError, "ticket combinations"):
+                    read_result_report_pdf(path, DAY, "京都", verify_combinations=True)
+
     def test_combination_requires_podium_and_independent_payout_agreement(self):
         expected = {(2, 17, 18)}
         self.assertEqual(_verified_candidates([(2, 17, 18)], expected, [42300], [42300]),

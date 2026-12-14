@@ -175,14 +175,22 @@ def read_result_report_pdf(path, day, track, *, verify_combinations=False):
         data = source.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES or not data.startswith(b"%PDF-"):
         raise ResultReportContentsError("Invalid PDF size or header")
-    with pypdfium2.PdfDocument(data) as pdf:
-        if not 1 <= len(pdf) <= 12:
-            raise ResultReportContentsError("Unexpected report page count")
-        report = parse_result_report_pages(
-            (page.get_textpage().get_text_bounded() for page in pdf), day, track)
+    try:
+        with pypdfium2.PdfDocument(data) as pdf:
+            if not 1 <= len(pdf) <= 12:
+                raise ResultReportContentsError("Unexpected report page count")
+            report = parse_result_report_pages(
+                (page.get_textpage().get_text_bounded() for page in pdf), day, track)
+    except pypdfium2.PdfiumError:
+        raise ResultReportContentsError("PDF race text could not be decoded") from None
     if verify_combinations:
+        import fitz
         from jra_result_report_combinations import add_legacy_trifecta_candidates
-        add_legacy_trifecta_candidates(data, report)
+
+        try:
+            add_legacy_trifecta_candidates(data, report)
+        except fitz.FileDataError:
+            raise ResultReportContentsError("PDF ticket combinations could not be decoded") from None
     return report
 
 
