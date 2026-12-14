@@ -260,6 +260,13 @@ assert.equal(replacement.getLastRow(),1);
 archiveBook.archiveMoveTab('退避','発走前固定');
 assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token})
  .receipts,[receipt,next],'restoring the original tab retains its first writes');
+const savedAt=prestart.getRange(2,4,1,1).getValues()[0][0];
+prestart.getRange(2,4,1,1).setValues([['2026-11-08T00:29:30.000Z']]);
+assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token}).ok,
+ false,'changing the storage timestamp within the allowed window is still a conflict');
+prestart.getRange(2,4,1,1).setValues([[savedAt]]);
+assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token})
+ .receipts,[receipt,next],'restoring the original storage timestamp restores the record');
 const legacy=JSON.parse(JSON.stringify(receipt));
 legacy.snapshot.capturedAt=legacy.snapshot.lockedAt;
 delete legacy.snapshot.lockedAt;
@@ -292,6 +299,9 @@ for(const change of [{version:'old'}, {sourceKind:'prestart-locked'}]){
   receipts:[wrong]}).ok,false,'research79 must use the matching signed format');
 }
 const research=books.get(db.get('ARC_RACE_ARCHIVE_SPREADSHEET_ID')).getSheetByName('79点研究固定');
+// Simulate a row created before the stored-time checksum was introduced.
+const oldResearchJson=research.getRange(2,7,1,1).getValues()[0][0];
+research.getRange(2,6,1,1).setValues([[ctx.arcArchiveDigest_(oldResearchJson)]]);
 for(const previousCell of [20261108,new TestDate('2026-11-07T15:00:00Z')]){
  research.getRange(2,1,1,1).setValues([[previousCell]]);
  assert.deepEqual(post({action:'archive_write',kind:'research79',date:'20261108',
