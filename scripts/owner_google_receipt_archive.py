@@ -31,6 +31,10 @@ class GoogleArchiveAuthorizationRequired(GoogleArchiveUnavailable):
     """The authenticated Apps Script needs access to Google Sheets."""
 
 
+class _GoogleArchiveTimeout(GoogleArchiveUnavailable):
+    """The request timed out, so a write may have already committed."""
+
+
 def google_archive_enabled(settings):
     return (settings.get(FLAG) == "1"
             and settings.get("KEIBA_RENDER_PRIVATE_ONLY") == "1"
@@ -74,8 +78,13 @@ def _call(settings, action, kind, day, receipts=None, *, opener=urlopen):
         if len(raw) > 250000:
             raise GoogleArchiveUnavailable("Google archive reply is too large")
         result = json.loads(raw.decode("utf-8"))
-    except (HTTPError, URLError, TimeoutError, OSError, UnicodeError,
-            json.JSONDecodeError):
+    except TimeoutError:
+        raise _GoogleArchiveTimeout("Google archive request timed out") from None
+    except URLError as exc:
+        if not isinstance(exc, HTTPError) and isinstance(exc.reason, TimeoutError):
+            raise _GoogleArchiveTimeout("Google archive request timed out") from None
+        raise GoogleArchiveUnavailable("Google archive unavailable") from None
+    except (OSError, UnicodeError, json.JSONDecodeError):
         raise GoogleArchiveUnavailable("Google archive unavailable") from None
     if (not isinstance(result, dict)
             or result.get("schema") != "arc-race-google-archive-v1"
@@ -97,7 +106,13 @@ def _call(settings, action, kind, day, receipts=None, *, opener=urlopen):
 def save_google_first(settings, kind, day, receipts, *, opener=urlopen):
     if not isinstance(receipts, list) or not 1 <= len(receipts) <= 36:
         raise GoogleArchiveUnavailable("Invalid receipt batch")
-    return _call(settings, "archive_write", kind, day, receipts, opener=opener)
+    try:
+        return _call(settings, "archive_write", kind, day, receipts, opener=opener)
+    except _GoogleArchiveTimeout:
+        # A response timeout does not tell us whether Apps Script wrote the
+        # batch. Read once without resubmitting it. Archive callers verify
+        # signatures and require every requested coordinate before success.
+        return read_google_day(settings, kind, day, opener=opener)
 
 
 def read_google_day(settings, kind, day, *, opener=urlopen):

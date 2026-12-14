@@ -159,6 +159,14 @@ class OwnerArchiveTests(unittest.TestCase):
             with self.assertRaises(ArchiveUnavailable):
                 read_day(config, self.password, DAY)
 
+    def test_google_followup_without_requested_record_stays_unconfirmed(self):
+        config = {**ARCHIVE_CONFIG, FLAG: "0", GOOGLE_FLAG: "1",
+                  GOOGLE_URL: "https://script.google.com/macros/s/" + "A"*40 + "/exec",
+                  GOOGLE_TOKEN: "token_" + "a"*48}
+        with patch("owner_receipt_archive.save_google_first", return_value=[]):
+            with self.assertRaises(ArchiveUnavailable):
+                save_first_and_read(config, self.password, DAY, self.receipts)
+
     def test_incomplete_google_setup_blocks_new_freeze_and_provider_reads(self):
         config = {**ARCHIVE_CONFIG, FLAG: "0", GOOGLE_FLAG: "1",
                   "JRDB_PRIVATE_ENABLED": "1",
