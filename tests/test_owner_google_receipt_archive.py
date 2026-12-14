@@ -2,6 +2,7 @@ import io
 import json
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 from owner_google_receipt_archive import (
     FLAG, URL_KEY, TOKEN_KEY, GoogleArchiveUnavailable, GoogleArchiveDeadlinePassed,
@@ -71,6 +72,34 @@ class GoogleReceiptArchiveTests(unittest.TestCase):
             save_google_first(SETTINGS, "prestart", DAY, [])
         with self.assertRaises(GoogleArchiveUnavailable):
             read_google_day(SETTINGS, "unknown", DAY)
+
+    def test_timed_out_write_checks_the_archive_once_without_resubmitting(self):
+        for error in (TimeoutError(), URLError(TimeoutError())):
+            with self.subTest(error=type(error)):
+                actions = []
+
+                def open_request(request, timeout):
+                    body = json.loads(request.data)
+                    actions.append(body["action"])
+                    if body["action"] == "archive_write":
+                        raise error
+                    self.assertNotIn("receipts", body)
+                    return opener_for([RECEIPT])(request, timeout)
+
+                self.assertEqual(save_google_first(
+                    SETTINGS, "prestart", DAY, [RECEIPT], opener=open_request), [RECEIPT])
+                self.assertEqual(actions, ["archive_write", "archive_read"])
+
+    def test_access_denied_does_not_trigger_followup(self):
+        actions = []
+
+        def open_request(request, timeout):
+            actions.append(json.loads(request.data)["action"])
+            raise HTTPError(URL, 403, "Forbidden", {}, None)
+
+        with self.assertRaises(GoogleArchiveUnavailable):
+            save_google_first(SETTINGS, "prestart", DAY, [RECEIPT], opener=open_request)
+        self.assertEqual(actions, ["archive_write"])
 
     def test_wrong_or_oversize_reply_fails_closed(self):
         def wrong(_request, timeout):
