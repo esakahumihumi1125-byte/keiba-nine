@@ -108,6 +108,31 @@ class HrResultTests(unittest.TestCase):
         self.assertFalse(result["changesOfficialRoi"])
         self.assertFalse(result["actualPurchase"])
 
+    def test_ordinary_refunds_and_cancellation_have_separate_totals(self):
+        programme, history = setup()
+        first, = issue_research6_draft_receipts(
+            history, programme, SECRET, DAY, now=NOW)["receipts"]
+        second = copy.deepcopy(first)
+        second["snapshot"]["race"] = 2
+        second["signature"] = _sign(second["snapshot"], SECRET)
+        tickets = first["snapshot"]["tickets"]
+        winner = tickets[0]
+        scratched = next(n for ticket in tickets for n in ticket if n not in winner)
+        expected_refund = 100 * sum(scratched in ticket for ticket in tickets)
+        result = compare_research79_with_hr(
+            [first, second], SECRET, DAY,
+            [hr(payouts=((*winner, 25000),), refunds=(scratched,)),
+             hr(race=2, division="9", payouts=())], now=AFTER_RACING)
+        ordinary, cancelled = result["races"]
+        self.assertEqual((ordinary["payoutYen"], ordinary["refundYen"]),
+                         (25000, expected_refund))
+        stake = second["snapshot"]["amountYen"]
+        self.assertEqual((cancelled["payoutYen"], cancelled["refundYen"]), (0, stake))
+        self.assertEqual(result["referencePayoutYen"], 25000)
+        self.assertEqual(result["referenceRefundYen"], expected_refund + stake)
+        self.assertEqual(result["referenceReturnedYen"], 25000 + expected_refund + stake)
+        self.assertFalse(result["settlementReady"])
+
     def test_conflicting_payout_and_refund_hold_only_the_affected_race(self):
         programme, history = setup()
         first, = issue_research6_draft_receipts(
