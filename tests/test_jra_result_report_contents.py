@@ -13,6 +13,7 @@ from jra_result_report_contents import (
 )
 from jra_result_report_combinations import (
     _dead_heat_rows, _expected_trifectas, _verified_candidates,
+    add_legacy_trifecta_candidates,
 )
 
 DAY = "2026-11-08"
@@ -86,6 +87,38 @@ class ResultReportContentsTests(unittest.TestCase):
             ([(2, 17, 17)], {(2, 17, 17)}, [42300]),
         ):
             self.assertIsNone(_verified_candidates(tickets, podium, amounts, [42300]))
+
+    def test_pdf_payout_columns_require_unique_matching_race_headings(self):
+        def heading(x, number, y=58):
+            return {
+                "bbox": (x, y, x + 28, y + 10),
+                "spans": [
+                    {"bbox": (x + offset, y, x + offset + 8, y + 10), "text": text}
+                    for offset, text in enumerate(("第", str(number), "競走"))
+                ],
+            }
+
+        page = Mock(rect=SimpleNamespace(width=842, height=595))
+        page.get_fonts.return_value = []
+        other_pages = [Mock(rect=SimpleNamespace(width=800, height=595))] * 5
+        payout = [{"ticket": [1, 2, 3], "payoutYen": 42300}]
+        pdf_open = MagicMock()
+        pdf_open.return_value.__enter__.return_value = [page, *other_pages]
+        fitz = SimpleNamespace(open=pdf_open, TEXTFLAGS_TEXT=0)
+        with patch.dict(sys.modules, fitz=fitz), patch(
+                "jra_result_report_combinations._check_column", return_value=payout):
+            for lines, expected in (
+                ([heading(208, 1, 108), heading(618, 2)], (payout[0], payout[0])),
+                ([heading(208, 2), heading(618, 1)], (None, None)),
+                ([heading(208, 1), heading(208, 1), heading(618, 2)], (None, payout[0])),
+                ([heading(618, 2)], (None, payout[0])),
+            ):
+                page.get_text.return_value = {"blocks": [{"lines": lines}]}
+                report = {"races": [{"race": race, "prestartComparisonCutoff": "14:00"}
+                                    for race in range(1, 13)]}
+                add_legacy_trifecta_candidates(b"%PDF-", report)
+                self.assertEqual(tuple(row["trifectaTicketCandidate"]
+                                       for row in report["races"][:2]), expected)
 
     def test_two_way_dead_heat_maps_to_two_distinct_payoffs(self):
         rows = list(zip(range(100, 170, 10), range(1, 8)))

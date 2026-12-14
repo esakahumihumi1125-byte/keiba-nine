@@ -200,9 +200,16 @@ def add_legacy_trifecta_candidates(data, report):
             if abs(page.rect.width - 842) > 2 or abs(page.rect.height - 595) > 2:
                 continue
             columns = ([], [])
+            headings = ([], [])
             for block in page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"]:
                 for line in block.get("lines", []):
-                    for span in line["spans"]:
+                    spans = line["spans"]
+                    if spans and line["bbox"][1] < 120:
+                        heading = re.fullmatch(r"第([1-9]|1[0-2])競走",
+                                               _compact("".join(s["text"] for s in spans)))
+                        if heading:
+                            headings[spans[0]["bbox"][0] >= 420].append(int(heading[1]))
+                    for span in spans:
                         columns[span["bbox"][0] >= 420].append(span)
             fonts = {}
             for font in page.get_fonts():
@@ -210,7 +217,9 @@ def add_legacy_trifecta_candidates(data, report):
             for side, spans in enumerate(columns):
                 row = report["races"][page_index * 2 + side]
                 row["trifectaTicketCandidate"] = None
-                if row["prestartComparisonCutoff"] is None:
+                # Page position alone cannot bind the second parser's
+                # payout and podium to the first parser's race.
+                if headings[side] != [row["race"]] or row["prestartComparisonCutoff"] is None:
                     continue
                 candidates = _check_column(pdf, fonts, cache, spans, row)
                 if candidates:
