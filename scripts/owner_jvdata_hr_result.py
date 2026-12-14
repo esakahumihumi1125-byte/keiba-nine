@@ -128,11 +128,11 @@ def parse_hr_record(raw, expected_day=None):
 
 
 def normalize_hr_day(records, day):
-    """Select the newest safe HR revision per race; conflicting peers HOLD."""
+    """Select the newest HR revision per race, rejecting conflicts at that rank."""
     day = _calendar(day)
     if not isinstance(records, (list, tuple)) or len(records) > 2000:
         raise HrResultError("Invalid HR collection")
-    chosen = {}
+    chosen, conflicting = {}, set()
     for raw in records:
         row = parse_hr_record(raw, day)
         key = row["track"], row["race"]
@@ -140,8 +140,11 @@ def normalize_hr_day(records, day):
         current = chosen.get(key)
         if current is None or rank > current[0]:
             chosen[key] = (rank, row)
+            conflicting.discard(key)
         elif rank == current[0] and row != current[1]:
-            raise HrResultError("Conflicting HR revisions")
+            conflicting.add(key)
+    if conflicting:
+        raise HrResultError("Conflicting HR revisions")
     if len(chosen) > MAX_RACES:
         raise HrResultError("Too many HR races")
     return [chosen[key][1] for key in sorted(chosen)]

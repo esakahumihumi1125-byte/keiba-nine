@@ -1,6 +1,7 @@
 """Synthetic 719-byte HR fixtures only; no JV-Link or JRA network access."""
 import copy
 from datetime import datetime, timedelta
+from itertools import permutations
 import json
 import sys
 import unittest
@@ -75,6 +76,18 @@ class HrResultTests(unittest.TestCase):
         self.assertEqual(by_race[("東京", 1)]["trifectaPayouts"][0]["payoutYen"], 1100)
         self.assertEqual(by_race[("中山", 2)]["status"], "cancelled")
         self.assertFalse(by_race[("中山", 2)]["exactTrifectaReferenceReady"])
+
+    def test_superseded_conflicting_revisions_do_not_depend_on_file_order(self):
+        first = hr(payouts=((1, 2, 3, 1000),))
+        conflicting = hr(payouts=((1, 2, 3, 1050),))
+        newest = hr(division="2", payouts=((1, 2, 3, 1100),))
+        for revisions in permutations((first, conflicting, newest)):
+            with self.subTest(order=[row[2:3] for row in revisions]):
+                self.assertEqual(normalize_hr_day(revisions, DAY),
+                                 [parse_hr_record(newest, DAY)])
+        newest_conflict = hr(division="2", payouts=((1, 2, 3, 1150),))
+        with self.assertRaisesRegex(HrResultError, "Conflicting HR revisions"):
+            normalize_hr_day([newest, first, newest_conflict, newest], DAY)
 
     def test_signed_research79_reference_roi_never_becomes_official(self):
         programme, history = setup()
