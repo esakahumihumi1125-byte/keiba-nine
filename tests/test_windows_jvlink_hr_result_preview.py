@@ -1,5 +1,6 @@
 """The local JV-Link reader is bounded, sanitized and create-only."""
 import json
+from datetime import timedelta
 import os
 from pathlib import Path
 import sys
@@ -11,7 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import windows_jvlink_hr_result_preview as preview
 from windows_jvlink_weekly_read import JvLocalCheckError
 from test_owner_jvdata_hr_result import hr
-from test_owner_research6_draft_receipts import DAY
+from test_owner_research6_draft_receipts import DAY, NOW, SECRET, setup
+from owner_jvdata_hr_result import compare_research79_with_sanitized_hr
+from owner_research6_draft_receipts import issue_research6_draft_receipts
 
 
 class FakeJv:
@@ -75,6 +78,29 @@ class HrLocalPreviewTests(unittest.TestCase):
             self.read(FakeJv([b"RA2" + b" " * 100]))
         with self.assertRaisesRegex(JvLocalCheckError, "CLOSE_FAILED"):
             self.read(FakeJv([hr()], close_code=-1))
+
+    def test_withdrawn_races_can_be_exported_without_replacing_the_first_file(self):
+        original = self.read(FakeJv([hr()]))
+        revised = self.read(FakeJv([hr(), hr(division="0")]))
+        self.assertEqual(revised["races"], [])
+        self.assertEqual(revised["raceCount"], 0)
+        programme, history = setup()
+        receipts = issue_research6_draft_receipts(history, programme, SECRET, DAY,
+                                                 now=NOW)["receipts"]
+        after = NOW + timedelta(hours=10)
+        result = compare_research79_with_sanitized_hr(
+            receipts, SECRET, DAY, {**revised, "capturedAt": after.isoformat()}, now=after)
+        self.assertEqual(result["pendingRaces"], 1)
+        self.assertIsNone(result["referenceRoiPercent"])
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"LOCALAPPDATA": directory}, clear=False):
+            first = preview.save_local(original)
+            updated = preview.save_local(revised, revision=True)
+            self.assertNotEqual(updated, first)
+            self.assertEqual(json.loads(first.read_text(encoding="utf-8")), original)
+            self.assertEqual(json.loads(updated.read_text(encoding="utf-8")), revised)
+            with self.assertRaisesRegex(JvLocalCheckError, "ALREADY_SAVED"):
+                preview.save_local(revised, revision=True)
 
     def test_save_is_create_only_and_rejects_path_or_authenticity_claim(self):
         report = self.read(FakeJv([hr()]))
