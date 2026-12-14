@@ -210,9 +210,16 @@ class Research79ArchiveHttpTests(unittest.TestCase):
             disabled = create_app({**settings, FLAG: "0"})
             self.assertEqual(call(disabled, route, QUERY_STRING=query)["status"], "503 Service Unavailable")
             review.assert_not_called()
-            result = call(app, route, QUERY_STRING=query+"&offset=4")
+            missing_revision = call(app, route, QUERY_STRING=query+"&offset=4")
+            self.assertEqual(missing_revision["status"], "400 Bad Request")
+            self.assertEqual(json.loads(missing_revision["body"])["code"],
+                             "archive_revision_required")
+            review.assert_not_called()
+            revision = "a" * 64
+            result = call(app, route, QUERY_STRING=query+"&offset=4&revision="+revision)
             self.assertEqual(json.loads(result["body"]), {"pendingRaces": 1})
             self.assertEqual(review.call_args.args[1:], (DAY, 4))
+            self.assertEqual(review.call_args.kwargs, {"expected_revision": revision})
             review.side_effect = ArchiveUnavailable()
             self.assertEqual(call(app, route, QUERY_STRING=query)["status"], "503 Service Unavailable")
 
