@@ -188,7 +188,7 @@ def _validate_normalized_report(report, day):
             or report.get("changesExistingReceipts") is not False
             or report.get("changesOfficialRoi") is not False
             or type(report.get("raceCount")) is not int
-            or not 1 <= report["raceCount"] <= MAX_RACES
+            or not 0 <= report["raceCount"] <= MAX_RACES
             or not isinstance(report.get("races"), list)
             or len(report["races"]) != report["raceCount"]):
         raise HrResultError("Invalid sanitized HR report")

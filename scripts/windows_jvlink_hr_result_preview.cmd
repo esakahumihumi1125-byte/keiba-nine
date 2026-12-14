@@ -21,9 +21,9 @@ if errorlevel 1 (
   exit /b 3
 )
 if "%TARGET_DAY%"=="" (
-  py -3-64 "%~dp0windows_jvlink_hr_result_preview.py"
+  py -3-64 "%~dp0windows_jvlink_hr_result_preview.py" --revision
 ) else (
-  py -3-64 "%~dp0windows_jvlink_hr_result_preview.py" --date "%TARGET_DAY%"
+  py -3-64 "%~dp0windows_jvlink_hr_result_preview.py" --revision --date "%TARGET_DAY%"
 )
 set "READ_EXIT=%ERRORLEVEL%"
 echo.

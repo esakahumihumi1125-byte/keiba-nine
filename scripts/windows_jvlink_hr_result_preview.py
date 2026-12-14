@@ -16,6 +16,7 @@ import tempfile
 import time
 
 from owner_jvdata_hr_result import normalize_hr_day, HrResultError, RECORD_LENGTH
+from owner_rebound_receipts import _timestamp
 from windows_jvlink_weekly_read import (
     JST, JvLocalCheckError, MAX_DOWNLOAD_WAIT_SECONDS, MAX_FILE_SWITCHES,
     MAX_READ_BYTES, default_race_day, validate_day,
@@ -117,7 +118,7 @@ def read_hr_day(day, *, jv_factory=None, sleep=None, monotonic=None,
         races = normalize_hr_day(records, day)
     except HrResultError:
         raise JvLocalCheckError("HR_RESULT_INCOMPLETE_OR_CONFLICTING") from None
-    if not races:
+    if not records:
         raise JvLocalCheckError("HR_RESULT_NO_MATCHING_HR")
     return {
         "version": VERSION, "date": day,
@@ -135,7 +136,7 @@ def read_hr_day(day, *, jv_factory=None, sleep=None, monotonic=None,
     }
 
 
-def save_local(report):
+def save_local(report, *, revision=False):
     if (not isinstance(report, dict) or report.get("version") != VERSION
             or report.get("privateOwnerOnly") is not True
             or report.get("localJvLinkRead") is not True
@@ -146,7 +147,7 @@ def save_local(report):
             or report.get("oddsUsed") is not False
             or report.get("popularityUsed") is not False
             or type(report.get("raceCount")) is not int
-            or not 1 <= report["raceCount"] <= 36
+            or not 0 <= report["raceCount"] <= 36
             or not isinstance(report.get("races"), list)
             or len(report["races"]) != report["raceCount"]):
         raise JvLocalCheckError("HR_RESULT_LOCAL_REPORT_INVALID")
@@ -158,7 +159,14 @@ def save_local(report):
     if not folder_text or not Path(folder_text).is_absolute():
         raise JvLocalCheckError("HR_RESULT_LOCALAPPDATA_UNAVAILABLE")
     folder = Path(folder_text) / "ARC-RACE-private"
-    target = folder / ("jvdata-hr-results-" + report["date"] + ".json")
+    suffix = ""
+    if revision:
+        try:
+            stamp = _timestamp(report.get("capturedAt"))
+        except ValueError:
+            raise JvLocalCheckError("HR_RESULT_LOCAL_REPORT_INVALID") from None
+        suffix = "-" + stamp.strftime("%Y%m%dT%H%M%SZ")
+    target = folder / ("jvdata-hr-results-" + report["date"] + suffix + ".json")
     if target.exists() or target.is_symlink():
         raise JvLocalCheckError("HR_RESULT_ALREADY_SAVED")
     stage = None
@@ -185,11 +193,13 @@ def save_local(report):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="ARC RACE private JV-Data HR result reference")
     parser.add_argument("--date", default=None, help="YYYYMMDD")
+    parser.add_argument("--revision", action="store_true",
+                        help="Save a timestamped export alongside earlier files")
     args = parser.parse_args(argv)
     day = args.date or default_race_day()
     try:
         report = read_hr_day(day)
-        target = save_local(report)
+        target = save_local(report, revision=args.revision)
         print("ARC_RACE_HR_RESULT=SUCCESS_REFERENCE_ONLY")
         print("RACE_COUNT=" + str(report["raceCount"]))
         print("OFFICIAL_JRA_WEBSITE_VERIFIED=NO")
