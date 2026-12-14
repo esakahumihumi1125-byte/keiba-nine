@@ -162,6 +162,20 @@ for(const [kind,date] of [['prestart','2026-11-08'],['research79','20261108']]){
  assert.deepEqual(post({action:'archive_read',kind,date,token}).receipts,[]);
  assert.equal(books.size,0,'reading an uninitialized archive never creates it');
 }
+const firstWrite={action:'archive_write',kind:'prestart',date:'2026-11-08',token};
+for (const invalid of [
+ [receipt,{...receipt,snapshot:{...receipt.snapshot,race:2,actualPurchase:true}}],
+ [receipt,receipt],
+ [{...receipt,padding:'日'.repeat(49000)}],
+]) {
+ assert.equal(post({...firstWrite,receipts:invalid}).ok,false);
+ assert.equal(books.size,0,'a rejected first write never creates a workbook');
+ assert.equal(db.has('ARC_RACE_ARCHIVE_SPREADSHEET_ID'),false);
+}
+now='2026-11-08T00:45:00Z';
+assert.equal(post({...firstWrite,receipts:[receipt]}).code,'archive_deadline_passed');
+assert.equal(books.size,0,'a first write at the scheduled start never creates a workbook');
+now='2026-11-08T00:30:00Z';
 const archived=post({action:'archive_write',kind:'prestart',date:'2026-11-08',
  token,receipts:[receipt]});
 assert.equal(archived.schema,'arc-race-google-archive-v1');
@@ -262,6 +276,11 @@ const researchReceipt={snapshot:{date:'20261108',track:'福島',race:1,
  sourceKind:'prestart-unverified-research6-79-draft',
  capturedAt:'2026-11-08T00:29:00.000Z',scheduledOffAt:'2026-11-08T00:45:00.000Z'},
  signature:'c'.repeat(64)};
+const invalidResearch={...researchReceipt,snapshot:{...researchReceipt.snapshot,version:'old'}};
+assert.equal(post({action:'archive_write',kind:'research79',date:'20261108',
+ token,receipts:[invalidResearch]}).ok,false);
+assert.equal(archiveBook.getSheetByName('79点研究固定'),null,'a failed write does not add a tab');
+assert.equal(db.has('ARC_RACE_ARCHIVE_TAB_research79'),false);
 assert.equal(post({action:'archive_write',kind:'research79',date:'20261108',
  token,receipts:[researchReceipt]}).receipts.length,1,
  'research79 compact day must use its separate archive sheet');
