@@ -8,7 +8,8 @@ from unittest.mock import MagicMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from jra_result_report_contents import (
-    ResultReportContentsError, parse_result_report_pages, read_result_report_pdf,
+    MAX_FILE_BYTES, ResultReportContentsError, parse_result_report_pages,
+    read_result_report_pdf,
 )
 from jra_result_report_combinations import (
     _dead_heat_rows, _expected_trifectas, _verified_candidates,
@@ -51,6 +52,28 @@ class ResultReportContentsTests(unittest.TestCase):
                            side_effect=FileDataError):
                 with self.assertRaisesRegex(ResultReportContentsError, "ticket combinations"):
                     read_result_report_pdf(path, DAY, "京都", verify_combinations=True)
+
+    def test_published_report_size_passes_but_oversize_stops_before_decoding(self):
+        class PdfiumError(RuntimeError):
+            pass
+
+        decoder = Mock(side_effect=PdfiumError)
+        pdfium = SimpleNamespace(PdfDocument=decoder, PdfiumError=PdfiumError)
+        with TemporaryDirectory() as directory, patch.dict(sys.modules, pypdfium2=pdfium):
+            path = Path(directory) / "report.pdf"
+            header = b"%PDF-1.7\n"
+            with path.open("wb") as stream:
+                stream.write(header)
+                stream.truncate(2_062_352)
+            with self.assertRaisesRegex(ResultReportContentsError, "race text"):
+                read_result_report_pdf(path, DAY, "京都")
+            self.assertEqual(len(decoder.call_args.args[0]), 2_062_352)
+            decoder.reset_mock()
+            with path.open("r+b") as stream:
+                stream.truncate(MAX_FILE_BYTES + 1)
+            with self.assertRaisesRegex(ResultReportContentsError, "size limit"):
+                read_result_report_pdf(path, DAY, "京都")
+            decoder.assert_not_called()
 
     def test_combination_requires_podium_and_independent_payout_agreement(self):
         expected = {(2, 17, 18)}
