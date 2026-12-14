@@ -300,6 +300,9 @@ function arcArchiveReceipts_(rows, kind, date) {
       return receipt;
     });
 }
+function arcArchiveReply_(kind, date, receipts) {
+  return {ok: true, schema: ARC_ARCHIVE_SCHEMA, kind, date, receipts};
+}
 function arcArchiveWrite_(kind, date, receipts) {
   if (!Array.isArray(receipts) || receipts.length < 1 || receipts.length > 36)
     throw new Error('Bad receipt batch');
@@ -307,10 +310,11 @@ function arcArchiveWrite_(kind, date, receipts) {
   if (!lock.tryLock(5000)) throw new Error('Archive busy');
   try {
     const sheet = arcArchiveSheet_(kind, true), existing = arcArchiveRows_(sheet, date);
-    arcArchiveReceipts_(existing, kind, date);
+    const verified = arcArchiveReceipts_(existing, kind, date);
     const storedKeys = new Set(existing.map(row => row[1] + ':' + row[2]));
     const requestKeys = new Set();
     const additions = [];
+    const pendingReceipts = [];
     for (const receipt of receipts) {
       const identity = arcArchiveIdentity_(receipt, kind, date);
       const key = identity.track + ':' + identity.race;
@@ -320,9 +324,15 @@ function arcArchiveWrite_(kind, date, receipts) {
       const text = JSON.stringify(receipt), digest = arcArchiveDigest_(text);
       if (text.length > 49000) throw new Error('Receipt too large');
       additions.push([date, identity.track, identity.race, null, identity.off, digest, text]);
+      pendingReceipts.push(receipt);
     }
     if (storedKeys.size + additions.length > 36) throw new Error('Too many archive rows');
     if (additions.length) {
+      // Render caps the entire response at 250,000 UTF-8 bytes. Even if
+      // a request fits, appending it must not make earlier rows unreadable.
+      const reply = JSON.stringify(arcArchiveReply_(kind, date, verified.concat(pendingReceipts)));
+      if (Utilities.newBlob(reply).getBytes().length > 250000)
+        throw new Error('Archive day reply too large');
       const start = sheet.getLastRow() + 1;
       sheet.getRange(start, 1, additions.length, 1).setNumberFormat('@');
       sheet.getRange(start, 4, additions.length, 2).setNumberFormat('@');
@@ -372,10 +382,10 @@ function doPost(e) {
       const receipts = body.action === 'archive_write'
         ? arcArchiveWrite_(body.kind, body.date, body.receipts)
         : arcArchiveRead_(body.kind, body.date);
-      outgoing = {ok: receipts !== null, schema: ARC_ARCHIVE_SCHEMA,
-                  kind: body.kind, date: body.date};
-      if (receipts === null) outgoing.code = 'archive_deadline_passed';
-      else outgoing.receipts = receipts;
+      outgoing = receipts === null
+        ? {ok: false, schema: ARC_ARCHIVE_SCHEMA, kind: body.kind, date: body.date,
+           code: 'archive_deadline_passed'}
+        : arcArchiveReply_(body.kind, body.date, receipts);
       return ContentService.createTextOutput(JSON.stringify(outgoing))
         .setMimeType(ContentService.MimeType.JSON);
     }
