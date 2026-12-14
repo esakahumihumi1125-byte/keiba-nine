@@ -54,13 +54,13 @@ def parse_hr_record(raw, expected_day=None):
 
     Popularity bytes are deliberately ignored. Data division 1 is the finalized
    速報 record and 2 is the Monday result record. A cancelled race (9) is kept
-    as a separate status. Deletion records and non-HR rows fail closed.
+    as a separate status. A withdrawal (0) carries only identity and date.
     """
     if (type(raw) is not bytes or len(raw) != RECORD_LENGTH
             or raw[:2] != b"HR" or raw[-2:] != b"\r\n"):
         raise HrResultError("Unsupported HR record")
     division = _ascii(raw, 2, 3)
-    if division not in ("1", "2", "9"):
+    if division not in ("0", "1", "2", "9"):
         raise HrResultError("Unusable HR data division")
     created = _calendar(_ascii(raw, 3, 11))
     day = _calendar(_ascii(raw, 11, 19))
@@ -73,6 +73,9 @@ def parse_hr_record(raw, expected_day=None):
     if track is None:
         raise HrResultError("Unknown central racecourse")
     race = _number(_ascii(raw, 25, 27), 1, 12, "race")
+    if division == "0":
+        return {"date": day, "track": track, "race": race,
+                "recordCreatedDate": created, "dataDivision": division}
     registered = _number(_ascii(raw, 27, 29), 1, 28, "registered count")
     starters = _number(_ascii(raw, 29, 31), 0, registered, "starter count")
     flags = (_ascii(raw, 39, 40), _ascii(raw, 48, 49),
@@ -128,7 +131,11 @@ def parse_hr_record(raw, expected_day=None):
 
 
 def normalize_hr_day(records, day):
-    """Select the newest HR revision per race, rejecting conflicts at that rank."""
+    """Select the newest HR revision per race, omitting withdrawn results.
+
+    HR records carry dates without times. A withdrawal takes priority over
+    same-date payouts because their relative order is unknown.
+    """
     day = _calendar(day)
     if not isinstance(records, (list, tuple)) or len(records) > 2000:
         raise HrResultError("Invalid HR collection")
@@ -136,7 +143,7 @@ def normalize_hr_day(records, day):
     for raw in records:
         row = parse_hr_record(raw, day)
         key = row["track"], row["race"]
-        rank = (row["recordCreatedDate"], {"9": 0, "1": 1, "2": 2}[row["dataDivision"]])
+        rank = (row["recordCreatedDate"], {"9": 0, "1": 1, "2": 2, "0": 3}[row["dataDivision"]])
         current = chosen.get(key)
         if current is None or rank > current[0]:
             chosen[key] = (rank, row)
@@ -147,7 +154,8 @@ def normalize_hr_day(records, day):
         raise HrResultError("Conflicting HR revisions")
     if len(chosen) > MAX_RACES:
         raise HrResultError("Too many HR races")
-    return [chosen[key][1] for key in sorted(chosen)]
+    return [row for _, row in (chosen[key] for key in sorted(chosen))
+            if row["dataDivision"] != "0"]
 
 
 def compare_research79_with_hr(receipts, secret, day, hr_records, *, now=None):
