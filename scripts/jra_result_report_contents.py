@@ -132,11 +132,13 @@ def parse_result_report_pages(pages, day, track):
             end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
             block = text[header.end():end]
             times = POST.findall(block)
-            if len(times) != 1:
-                raise ResultReportContentsError("Missing or ambiguous PDF post time")
-            hour, minute = map(int, times[0])
-            displayed = f"{hour:02d}:{minute:02d}"
-            cutoff, not_before, timing = _comparison_timing(block, displayed)
+            if len(times) == 1:
+                hour, minute = map(int, times[0])
+                displayed = f"{hour:02d}:{minute:02d}"
+                cutoff, not_before, timing = _comparison_timing(block, displayed)
+            else:
+                displayed = cutoff = not_before = None
+                timing = "unresolved_displayed_post"
             refunds = REFUND_VOTES.findall(block)
             # Exemption from a future eligibility rule is unrelated to payouts.
             special_text = block.replace(TIME_OVER_RULE_EXEMPTION, "")
