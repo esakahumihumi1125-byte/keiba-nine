@@ -1951,6 +1951,10 @@ def create_app(settings=None):
                     if len(raw) != 1 or not re.fullmatch(r'[0-9a-f]{64}', raw[0]):
                         raise ValueError()
                     revision = raw[0]
+                if offset and revision is None:
+                    return response('400 Bad Request', {
+                        'code': 'archive_revision_required',
+                        'error': '最初の照合で取得した保存記録の版を指定してください。'})
                 if set(query) != {'date'} or len(query['date']) != 1:
                     raise ValueError()
                 day = query['date'][0]
