@@ -209,8 +209,10 @@ def add_legacy_trifecta_candidates(data, report):
                 fonts.setdefault(font[3].split("+")[-1], set()).add(font[0])
             for side, spans in enumerate(columns):
                 row = report["races"][page_index * 2 + side]
-                candidates = _check_column(pdf, fonts, cache, spans, row)
                 row["trifectaTicketCandidate"] = None
+                if row["prestartComparisonCutoff"] is None:
+                    continue
+                candidates = _check_column(pdf, fonts, cache, spans, row)
                 if candidates:
                     if len(candidates) == 1:
                         row["trifectaTicketCandidate"] = candidates[0]

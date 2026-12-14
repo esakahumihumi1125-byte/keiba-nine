@@ -193,11 +193,24 @@ class ResultReportContentsTests(unittest.TestCase):
                 self.assertTrue(report["races"][0]["specialHandlingPossible"])
                 self.assertFalse(report["refundsVerified"])
 
+    def test_missing_or_ambiguous_start_time_only_holds_the_affected_race(self):
+        for first in (page(1, time="24時00分"), page(1) + "発走14時10分 (芝)\n"):
+            with self.subTest(first=first):
+                report = parse_result_report_pages(
+                    [first, *(page(race) for race in range(2, 13))], DAY, "京都")
+                rows = report["races"]
+                self.assertEqual(len(rows), 12)
+                self.assertIsNone(rows[0]["displayedPostTime"])
+                self.assertIsNone(rows[0]["prestartComparisonCutoff"])
+                self.assertIsNone(rows[0]["comparisonNotBefore"])
+                self.assertEqual(rows[1]["prestartComparisonCutoff"], "14:00")
+                self.assertEqual(rows[1]["trifectaPayoutAmountsYen"], [42300])
+                self.assertFalse(report["settlementReady"])
+
     def test_missing_reordered_and_wrong_day_or_venue(self):
         pages = [page(r) for r in range(1, 13)]
         for value in (pages[:-1], [pages[1], pages[0], *pages[2:]],
                       [pages[0].replace("11月 8日", "11月 7日"), *pages[1:]],
-                      [pages[0].replace("京都", "東京"), *pages[1:]],
-                      [page(1, time="24時00分"), *pages[1:]]):
+                      [pages[0].replace("京都", "東京"), *pages[1:]]):
             with self.assertRaises(ResultReportContentsError):
                 parse_result_report_pages(value, DAY, "京都")
