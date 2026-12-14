@@ -159,6 +159,26 @@ class OwnerArchiveTests(unittest.TestCase):
             with self.assertRaises(ArchiveUnavailable):
                 read_day(config, self.password, DAY)
 
+    def test_incomplete_google_setup_blocks_new_freeze_and_provider_reads(self):
+        config = {**ARCHIVE_CONFIG, FLAG: "0", GOOGLE_FLAG: "1",
+                  "JRDB_PRIVATE_ENABLED": "1",
+                  "JRDB_API_KEY": "fixture", "JRDB_AUTH_KEY": "fixture"}
+        app = create_app(config)
+        with (patch("private_service.issue_preview_receipts") as issue,
+              patch("private_service.fetch_race_program") as programme,
+              patch("private_service.save_first_and_read") as save):
+            for result in (
+                post(app, "/api/owner-freeze-preday", {"date": DAY}),
+                call(app, "/api/jrdb/owner-auto-draft", QUERY_STRING="date=" + DAY.replace("-", "")),
+            ):
+                self.assertEqual(result["status"], "503 Service Unavailable")
+                body = json.loads(result["body"])
+                self.assertEqual(body["code"], "archive_sheets_configuration_required")
+                self.assertNotIn("receipts", body)
+            issue.assert_not_called()
+            programme.assert_not_called()
+            save.assert_not_called()
+
     def test_google_scope_denial_survives_freeze_and_empty_retry(self):
         config = {**ARCHIVE_CONFIG, FLAG: "0", GOOGLE_FLAG: "1",
                   GOOGLE_URL: "https://script.google.com/macros/s/" + "A"*40 + "/exec",

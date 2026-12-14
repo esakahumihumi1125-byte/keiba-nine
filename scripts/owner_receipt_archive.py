@@ -12,7 +12,7 @@ from owner_prestart_receipt import (
     _selected_day, verify_preview_receipts, ReceiptError,
 )
 from owner_google_receipt_archive import (
-    google_archive_enabled, google_archive_missing_keys,
+    FLAG as GOOGLE_FLAG, google_archive_enabled, google_archive_missing_keys,
     save_google_first, read_google_day,
     GoogleArchiveUnavailable, GoogleArchiveDeadlinePassed,
     GoogleArchiveAuthorizationRequired,
@@ -69,7 +69,7 @@ def archive_setup_status(settings):
             # Never disclose which component of a private DSN is invalid.
             missing = [DSN_KEY] + ([SIGNING_KEY]
                                   if SIGNING_KEY in google_missing else [])
-    elif google_archive_enabled(settings):
+    elif settings.get(GOOGLE_FLAG) == "1":
         backend, missing = "google_sheets", google_missing
     else:
         backend, missing = "none", google_missing

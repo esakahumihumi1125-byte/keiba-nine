@@ -1752,6 +1752,11 @@ def create_app(settings=None):
             except (ValueError, TypeError, KeyError, UnicodeDecodeError):
                 return response('400 Bad Request', {'error': '日付または記録形式が不正です。'})
             if path == '/api/owner-freeze-preday':
+                setup = archive_setup_status(settings)
+                if setup['storageBackend'] == 'google_sheets' and setup['requiresOwnerSetup']:
+                    return response('503 Service Unavailable', {
+                        'code': 'archive_sheets_configuration_required',
+                        'error': 'Google Sheetsの発走前保存に必要な設定が不足しています。'})
                 stored_plain = settings.get('KEIBA_OWNER_FORECAST_JSON', '')
                 stored_forecast = settings.get(OWNER_FORECAST_ENV_KEY, '')
                 if not stored_plain and not stored_forecast:
@@ -2918,6 +2923,11 @@ def create_app(settings=None):
                 return response('400 Bad Request', {
                     'error': '開催日を正しく選択してください。'})
             day = query['date'][0]
+            setup = archive_setup_status(settings)
+            if setup['storageBackend'] == 'google_sheets' and setup['requiresOwnerSetup']:
+                return response('503 Service Unavailable', {
+                    'code': 'archive_sheets_configuration_required',
+                    'error': 'Google Sheetsの発走前保存に必要な設定が不足しています。'})
             # Fixed stage labels only. Never log exception text, HTTP URLs,
             # paid fields, credentials, race keys or horse identifiers.
             stage = 'programme'
