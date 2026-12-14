@@ -54,7 +54,7 @@ class HrResultTests(unittest.TestCase):
         self.assertFalse(row["popularityUsed"])
         self.assertNotIn("popularityRank", repr(row))
 
-    def test_malformed_wrong_day_special_and_conflicts_fail_or_hold(self):
+    def test_malformed_wrong_day_and_special_records(self):
         for raw in (b"", hr()[:-1], hr(track="99"), hr(day="20990230"),
                     hr(payouts=((1, 1, 2, 100),))):
             with self.subTest(length=len(raw)), self.assertRaises(HrResultError):
@@ -62,9 +62,6 @@ class HrResultTests(unittest.TestCase):
         self.assertFalse(parse_hr_record(hr(special="1"), DAY)["exactTrifectaReferenceReady"])
         with self.assertRaises(HrResultError):
             parse_hr_record(hr(refunds=(8,))[:57] + b"0" + hr(refunds=(8,))[58:], DAY)
-        changed = bytearray(hr()); changed[609:618] = b"000009999"
-        with self.assertRaises(HrResultError):
-            normalize_hr_day([hr(), bytes(changed)], DAY)
 
     def test_monday_revision_wins_and_cancelled_race_is_separate(self):
         rows = normalize_hr_day([
@@ -85,9 +82,15 @@ class HrResultTests(unittest.TestCase):
             with self.subTest(order=[row[2:3] for row in revisions]):
                 self.assertEqual(normalize_hr_day(revisions, DAY),
                                  [parse_hr_record(newest, DAY)])
-        newest_conflict = hr(division="2", payouts=((1, 2, 3, 1150),))
-        with self.assertRaisesRegex(HrResultError, "Conflicting HR revisions"):
-            normalize_hr_day([newest, first, newest_conflict, newest], DAY)
+
+    def test_conflicting_latest_revisions_leave_only_that_race_pending(self):
+        latest = hr(division="2", payouts=((1, 2, 3, 1100),))
+        conflict = hr(division="2", payouts=((1, 2, 3, 1150),))
+        other = hr(race=2)
+        self.assertEqual(normalize_hr_day([latest, conflict], DAY), [])
+        for rows in permutations((latest, conflict, other)):
+            self.assertEqual(normalize_hr_day([*rows, latest], DAY),
+                             [parse_hr_record(other, DAY)])
 
     def test_same_date_cancellation_and_payout_leave_only_that_race_pending(self):
         paid = hr(division="2")

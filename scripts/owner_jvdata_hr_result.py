@@ -131,11 +131,12 @@ def parse_hr_record(raw, expected_day=None):
 
 
 def normalize_hr_day(records, day):
-    """Select the newest HR revision per race, omitting withdrawn results.
+    """Select the newest HR revision per race, omitting withdrawn or disputed results.
 
     HR records carry dates without times. A withdrawal takes priority over
     same-date payouts because their relative order is unknown. A payout
-    and cancellation dated the same day also leave the race unresolved.
+    and cancellation dated the same day also leave the race unresolved,
+    as do differing records at the highest revision rank.
     """
     day = _calendar(day)
     if not isinstance(records, (list, tuple)) or len(records) > 2000:
@@ -156,8 +157,7 @@ def normalize_hr_day(records, day):
             conflicting.add(key)
     held = {key for key, (rank, _) in chosen.items()
             if len(statuses.get((key, rank[0]), ())) > 1}
-    if conflicting - held:
-        raise HrResultError("Conflicting HR revisions")
+    held.update(conflicting)
     if len(chosen) > MAX_RACES:
         raise HrResultError("Too many HR races")
     return [chosen[key][1] for key in sorted(chosen)
