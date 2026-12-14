@@ -21,7 +21,7 @@ const hot=msg('jrdb-hotg3','mail-hot','[Jrdb-hotg3 8422] 3回福島2日1R',
  '2026年11月08日 3回福島2日 09:45発走\n１Ｒ\n天候:曇　馬場:稍重');
 const mini=msg('jrdb-minig2','mail-mini','[Jrdb-minig2 8401] 福島2日1R',
  '福島 1R\n09:45発走\n総合 パドック点\n◎ 3　◎ 3(3.3)\n○ 4　○ 4(2.3)\n▲ 5　▲ 5(2.2)\nパドック☆\n15');
-let lockHeld=false,sheetsAuthorized=true,scopeRequests=0;
+let lockHeld=false,sheetsAuthorized=true,scopeRequests=0,afterFlush=null;
 const sheetsScopes=['https://www.googleapis.com/auth/spreadsheets'];
 const ctx={
  Date:TestDate,JSON,Number,Array,String,Set,Map,Object,Error,
@@ -59,7 +59,7 @@ const ctx={
   releaseLock:()=>{assert.equal(lockHeld,true);lockHeld=false},
  })},
  SpreadsheetApp:{
-  flush:()=>{},
+  flush:()=>{if(afterFlush){const hook=afterFlush;afterFlush=null;hook();}},
   create:name=>{assert.equal(lockHeld,true);const id='sheet-'+(books.size+1),sheets=new Map();let nextSheetId=0;const book={
    getId:()=>id,getSheetByName:n=>sheets.get(n)||null,
    getSpreadsheetTimeZone:()=> 'Asia/Tokyo',
@@ -360,6 +360,25 @@ assert.equal(post({action:'archive_write',kind:'research79',date:'20261110',
 assert.equal(research.getLastRow(),savedRows,'an oversized reply must fail before adding rows');
 assert.deepEqual(post({action:'archive_read',kind:'research79',date:'20261110',token})
  .receipts,largeReceipts.slice(0,2));
+now='2026-11-11T00:44:59Z';
+const delayedBatch=[1,2].map(race=>({
+ snapshot:{...receipt.snapshot,date:'2026-11-11',race,lockedAt:'2026-11-11T00:40:00Z',
+  scheduledOffAt:race===1?'2026-11-11T00:45:00Z':'2026-11-11T00:50:00Z'},
+ signature:'d'.repeat(64)
+}));
+const delayedWrite={...firstWrite,date:'2026-11-11'};
+afterFlush=()=>{now='2026-11-11T00:45:00Z';};
+assert.equal(post({...delayedWrite,receipts:delayedBatch}).code,'archive_deadline_passed');
+const delayedRead={...delayedWrite,action:'archive_read'};
+assert.deepEqual(post(delayedRead).receipts,[delayedBatch[1]],
+ 'a first flush crossing one cutoff keeps that race unconfirmed and retains later races');
+const delayedRows=prestart.getLastRow();
+assert.equal(post({...delayedWrite,receipts:[delayedBatch[0]]}).code,'archive_deadline_passed');
+assert.equal(prestart.getLastRow(),delayedRows,'the unconfirmed coordinate still prevents duplicates');
+assert.equal(prestart.getRange(delayedRows,4,1,1).getValues()[0][0],
+ '2026-11-11T00:45:00.000Z','confirmed time must follow the first flush');
+assert.deepEqual(post({...delayedWrite,receipts:[delayedBatch[1]]}).receipts,[delayedBatch[1]]);
+
 db.delete('KEIBA_MAIL_DAY_20261108');
 now='2026-11-08T00:44:00Z';
 ctx.syncKeibaMail();
