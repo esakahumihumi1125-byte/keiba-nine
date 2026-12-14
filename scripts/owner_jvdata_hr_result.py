@@ -9,7 +9,7 @@ pre-start receipts.  Official JRA website verification remains separate.
 from datetime import datetime, timedelta, timezone
 
 from jrdb_program_preview import TRACKS
-from owner_rebound_receipts import _timestamp
+from owner_rebound_receipts import WatchReceiptError, _timestamp
 from owner_research6_draft_receipts import (
     verify_research6_draft_receipts, DraftReceiptError,
 )
@@ -242,8 +242,16 @@ def _validate_normalized_report(report, day):
 
 def compare_research79_with_sanitized_hr(receipts, secret, day, report, *, now=None):
     """Compare a local sanitized export; uploaded values remain non-official."""
-    return _compare_research79(receipts, secret, day,
-                               _validate_normalized_report(report, day), now=now)
+    rows = _validate_normalized_report(report, day)
+    captured = report.get("capturedAt")
+    if type(captured) is not str:
+        raise HrResultError("Missing HR export time")
+    try:
+        exported_at = _timestamp(captured)
+    except WatchReceiptError:
+        raise HrResultError("Invalid HR export time") from None
+    return _compare_research79(receipts, secret, day, rows, now=now,
+                               exported_at=exported_at)
 
 
 def _reference_result_usable(result):
@@ -256,9 +264,15 @@ def _reference_result_usable(result):
     return all(refunds.isdisjoint(payout["ticket"]) for payout in payouts)
 
 
-def _compare_research79(receipts, secret, day, normalized_results, *, now):
+def _compare_research79(receipts, secret, day, normalized_results, *, now,
+                       exported_at=None):
     stamp = _timestamp(datetime.now(timezone.utc) if now is None else now)
-    current_day = stamp.astimezone(JST).strftime("%Y%m%d")
+    if exported_at is not None and exported_at > stamp:
+        raise HrResultError("HR export time is ahead of the server clock")
+    # An export time can only narrow the reference window. It does not
+    # authenticate the uploaded source or prove the actual race start.
+    cutoff = stamp if exported_at is None else exported_at
+    last_possible_revision = cutoff.astimezone(JST).strftime("%Y%m%d")
     try:
         predictions = verify_research6_draft_receipts(receipts, secret, day)
     except DraftReceiptError:
@@ -271,8 +285,8 @@ def _compare_research79(receipts, secret, day, normalized_results, *, now):
         stake = len(tickets) * 100
         gross += stake
         result = results.get(key)
-        if (result is None or _timestamp(prediction["scheduledOffAt"]) >= stamp
-                or result["recordCreatedDate"] > current_day
+        if (result is None or _timestamp(prediction["scheduledOffAt"]) >= cutoff
+                or result["recordCreatedDate"] > last_possible_revision
                 or not _reference_result_usable(result)):
             pending_stake += stake
             rows.append({"track": key[0], "race": key[1], "status": "pending",

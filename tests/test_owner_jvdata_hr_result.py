@@ -172,7 +172,7 @@ class HrResultTests(unittest.TestCase):
         rows = normalize_hr_day([hr(payouts=((winner[0], winner[1], winner[2], 9000),))], DAY)
         report = {
             "version": "owner-jvlink-local-hr-day-reference-1", "date": DAY,
-            "capturedAt": "2099-04-12T18:00:00+09:00", "raceCount": 1,
+            "capturedAt": AFTER_RACING.isoformat(), "raceCount": 1,
             "races": rows, "privateOwnerOnly": True, "localJvLinkRead": True,
             "recordStructureVerified": True,
             "jvDataSourceAuthenticityVerified": False,
@@ -185,14 +185,26 @@ class HrResultTests(unittest.TestCase):
             receipts, SECRET, DAY, report, now=AFTER_RACING)
         self.assertEqual(result["referenceReturnedYen"], 9000)
         self.assertFalse(result["officialJraWebsiteVerified"])
+        scheduled = datetime.fromisoformat(receipts[0]["snapshot"]["scheduledOffAt"])
+        for stale in (
+            {**report, "capturedAt": scheduled.isoformat()},
+            {**report, "capturedAt": (NOW - timedelta(days=1)).isoformat()},
+        ):
+            result = compare_research79_with_sanitized_hr(
+                receipts, SECRET, DAY, stale, now=AFTER_RACING)
+            self.assertEqual(result["reviewedRaces"], 0)
+            self.assertIsNone(result["referenceRoiPercent"])
         for changed in (
+                {**report, "capturedAt": (AFTER_RACING + timedelta(seconds=1)).isoformat()},
+                {**report, "capturedAt": AFTER_RACING.replace(tzinfo=None).isoformat()},
                 {**report, "jvDataSourceAuthenticityVerified": True},
                 {**report, "date": "../../bad"},
                 {**report, "races": [{**rows[0], "popularityRank": 1}]},
                 {**report, "races": [{**rows[0], "exactTrifectaReferenceReady": False}]},
         ):
             with self.subTest(keys=changed.keys()), self.assertRaises(HrResultError):
-                compare_research79_with_sanitized_hr(receipts, SECRET, DAY, changed)
+                compare_research79_with_sanitized_hr(
+                    receipts, SECRET, DAY, changed, now=AFTER_RACING)
 
 
 class HrReferenceRouteTests(unittest.TestCase):
@@ -205,7 +217,7 @@ class HrReferenceRouteTests(unittest.TestCase):
         rows = normalize_hr_day([hr()], DAY)
         report = {
             "version": "owner-jvlink-local-hr-day-reference-1", "date": DAY,
-            "capturedAt": "2099-04-12T18:00:00+09:00", "raceCount": 1,
+            "capturedAt": AFTER_RACING.isoformat(), "raceCount": 1,
             "races": rows, "privateOwnerOnly": True, "localJvLinkRead": True,
             "recordStructureVerified": True,
             "jvDataSourceAuthenticityVerified": False,
