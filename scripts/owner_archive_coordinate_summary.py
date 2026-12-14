@@ -5,8 +5,10 @@ paid requests. This only labels known server-saved, immutable research R coords;
 it cannot certify that a full JRA day was forecast.
 """
 from collections import Counter
+from datetime import datetime, timezone
 
 from jrdb_program_preview import TRACKS
+from keiba_100yen_review import _time, ReviewInputError
 from owner_prestart_receipt import _selected_day, ReceiptError
 
 VERSION = "owner-prestart-saved-coordinate-summary-1"
@@ -18,6 +20,7 @@ def summarize_saved_races(verified, selected_day):
     _selected_day(selected_day)
     if not isinstance(verified, list) or len(verified) > 36:
         raise ReceiptError("Verified archive summary is invalid")
+    checked_at = datetime.now(timezone.utc)
     coords = set()
     for snapshot in verified:
         if (not isinstance(snapshot, dict)
@@ -28,6 +31,12 @@ def summarize_saved_races(verified, selected_day):
                 or type(snapshot.get("race")) is not int
                 or not 1 <= snapshot["race"] <= 12):
             raise ReceiptError("Verified archive summary identity invalid")
+        try:
+            locked_at = _time(snapshot.get("lockedAt"))
+        except (ReviewInputError, OverflowError):
+            raise ReceiptError("Archive lock time invalid") from None
+        if locked_at > checked_at:
+            raise ReceiptError("Archive lock is ahead of the server clock")
         key = snapshot["track"], snapshot["race"]
         if key in coords:
             raise ReceiptError("Repeated verified archive coordinate")
