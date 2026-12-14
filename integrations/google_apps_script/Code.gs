@@ -317,7 +317,8 @@ function arcArchiveWrite_(kind, date, receipts) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) throw new Error('Archive busy');
   try {
-    const sheet = arcArchiveSheet_(kind, true), existing = arcArchiveRows_(sheet, date);
+    const currentSheet = arcArchiveSheet_(kind, false);
+    const existing = currentSheet ? arcArchiveRows_(currentSheet, date) : [];
     const verified = arcArchiveReceipts_(existing, kind, date);
     const storedKeys = new Set(existing.map(row => row[1] + ':' + row[2]));
     const requestKeys = new Set();
@@ -341,6 +342,13 @@ function arcArchiveWrite_(kind, date, receipts) {
       const reply = JSON.stringify(arcArchiveReply_(kind, date, verified.concat(pendingReceipts)));
       if (Utilities.newBlob(reply).getBytes().length > 250000)
         throw new Error('Archive day reply too large');
+      // A rejected first save must not create the workbook or bind a tab.
+      const checkedAt = new Date();
+      if (additions.some(row => checkedAt >= new Date(row[4]))) return null;
+    }
+    // Preserve binding for legacy tabs when a valid retry adds no new rows.
+    const sheet = arcArchiveSheet_(kind, true);
+    if (additions.length) {
       const start = sheet.getLastRow() + 1;
       sheet.getRange(start, 1, additions.length, 1).setNumberFormat('@');
       sheet.getRange(start, 4, additions.length, 2).setNumberFormat('@');
@@ -352,8 +360,9 @@ function arcArchiveWrite_(kind, date, receipts) {
       sheet.getRange(start, 1, additions.length,
         ARC_ARCHIVE_HEADERS.length).setValues(additions);
       SpreadsheetApp.flush();
+      return arcArchiveReceipts_(arcArchiveRows_(sheet, date), kind, date);
     }
-    return arcArchiveReceipts_(arcArchiveRows_(sheet, date), kind, date);
+    return verified;
   } finally { lock.releaseLock(); }
 }
 /** Private POST reader for the authenticated Render backend. */
