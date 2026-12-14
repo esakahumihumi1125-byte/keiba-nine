@@ -33,7 +33,8 @@ NONSTARTER_ROW = re.compile(
 NONSTARTER_NOTICE = re.compile(
     rf"(?m)^〔(?P<status>{NONSTARTER_STATUS})〕[ \t]+"
     r"(?P<name>[^ \t\n]+?)号は、[^\n]+?(?P=status)。[ \t]*$")
-MAX_FILE_BYTES = 2_000_000
+# JRA meeting reports can exceed 2 MB. Keep the offline read bounded.
+MAX_FILE_BYTES = 4 * 1024 * 1024
 
 
 class ResultReportContentsError(ValueError):
@@ -175,8 +176,10 @@ def read_result_report_pdf(path, day, track, *, verify_combinations=False):
 
     with Path(path).open("rb") as source:
         data = source.read(MAX_FILE_BYTES + 1)
-    if len(data) > MAX_FILE_BYTES or not data.startswith(b"%PDF-"):
-        raise ResultReportContentsError("Invalid PDF size or header")
+    if len(data) > MAX_FILE_BYTES:
+        raise ResultReportContentsError("PDF report exceeds the 4 MiB size limit")
+    if not data.startswith(b"%PDF-"):
+        raise ResultReportContentsError("Invalid PDF header")
     try:
         with pypdfium2.PdfDocument(data) as pdf:
             if not 1 <= len(pdf) <= 12:
