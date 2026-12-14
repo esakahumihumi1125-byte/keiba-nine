@@ -229,6 +229,32 @@ class MultiWinnerSettlementReplayTests(unittest.TestCase):
         self.assertEqual(result["returnedYen"], 75070)
         self.assertIsNone(result["officialRoiPercent"])
 
+    def test_legacy_result_without_off_keeps_other_races_reviewable(self):
+        saved = receipts()
+        first = saved[0]["snapshot"]
+        first["scheduledOffAt"] = "2099-04-12T10:45:00+09:00"
+        first["lockedAt"] = "2099-04-12T10:30:00+09:00"
+        saved[0]["signature"] = _sign(first, PASS)
+        legacy = payload()
+        del legacy["officialOffAt"]
+        legacy.update(finalizedAt="2099-04-12T10:25:00+09:00",
+                      sourceCollectedAt="2099-04-12T10:26:00+09:00")
+        other = payload(track="京都", race=2)
+        other["sourceUrl"] = (
+            "https://www.jra.go.jp/JRADB/accessS.html?"
+            "CNAME=pw01sde0108209901010220990412%2FAB")
+
+        result = replay_attested_settlements(
+            saved, PASS, DAY, [attest(legacy), attest(other)],
+            RESULT_SECRET, now=NOW)
+
+        self.assertEqual(result["attestedReplayRaces"], 1)
+        self.assertEqual(result["pendingRaces"], 1)
+        self.assertEqual(result["pendingStakeYen"], 800)
+        self.assertEqual(result["grossStakeYen"], 800)
+        self.assertEqual(result["returnedYen"], 75070)
+        self.assertIsNone(result["officialRoiPercent"])
+
     def test_missing_pool_excludes_locked_race_from_roi_until_all_tickets_resolve(self):
         first = receipts()[0]
         snapshot = first["snapshot"]

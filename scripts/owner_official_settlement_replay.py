@@ -221,7 +221,7 @@ def replay_attested_settlements(receipts, receipt_secret, day,
         race = _identity(payload)
         if race[0] != day or race in signed or collected > now or finalized > now:
             raise SettlementReplayError("Result day, replay time or identity mismatch")
-        signed[race] = (payload, collected, finalized, official_off,
+        signed[race] = (payload, finalized, official_off,
                         trip, trio, refunds_trip, refunds_trio, refund_horses)
 
     out, done, pending, gross, received, refunded = [], 0, 0, 0, 0, 0
@@ -239,29 +239,22 @@ def replay_attested_settlements(receipts, receipt_secret, day,
         verified = signed.get(race)
         complete = False
         if verified is not None:
-            (payload, collected, finalized, official_off, tr_payout, tri_payout,
+            (payload, finalized, official_off, tr_payout, tri_payout,
              explicit_tr_ref, explicit_tri_ref, refund_horses) = verified
             tr_ref = {t for t in three if t in explicit_tr_ref or not refund_horses.isdisjoint(t)}
             tri_ref = {t for t in trio if t in explicit_tri_ref or not refund_horses.isdisjoint(t)}
-            # The listed start still limits receipt issuance. Once the
-            # independent start is known, use it to check the result timeline.
             cancelled = payload["status"] == "cancelled"
-            result_off = off if official_off is None else official_off
-            late_lock = official_off is not None and locked >= official_off
-            # A start that moved earlier can leave a signed draft whose
-            # scheduled cutoff was valid, even after the result was posted.
-            # Hold that race without interrupting other valid comparisons.
-            if (locked >= off
-                    or (not late_lock and (finalized <= locked or collected <= locked))
-                    or (not cancelled
-                        and (finalized <= result_off or collected <= result_off))):
+            if locked >= off or (cancelled and finalized <= locked):
                 raise SettlementReplayError("Result chronology conflicts with locked forecast")
+            # Payload validation already requires the confirmed start to precede
+            # finalization. With no confirmed start, an early result can only
+            # leave this race pending, regardless of the listed start.
             # A signed result can cover one pool while the other is missing.
             # Without payouts, only an explicit refund can resolve each ticket.
             # A legacy signed result without the independently established
             # off time cannot prove the receipt predates an early start.
             complete = cancelled or (
-                official_off is not None and not late_lock
+                official_off is not None and locked < official_off
                 and (tr_payout or all(ticket in tr_ref for ticket in three))
                 and (tri_payout or all(ticket in tri_ref for ticket in trio)))
         if not complete:
