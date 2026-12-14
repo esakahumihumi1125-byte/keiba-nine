@@ -79,32 +79,37 @@ button.addEventListener('click',async()=>{
      report.races.length!==signed.length)throw Error('report');
   const expected=new Map(signed.map(x=>[x.snapshot.track+'|'+x.snapshot.race,
                                         x.snapshot.amountYen]));
-  const seen=new Set(),cards=[];let reviewed=0,pending=0,returned=0,invested=0;
+  const seen=new Set(),cards=[];let reviewed=0,pending=0,payout=0,refund=0,invested=0;
   for(const row of report.races){
    const key=row.track+'|'+row.race,amount=expected.get(key);
    if(seen.has(key)||!Number.isInteger(amount)||
       !['reference_result','pending'].includes(row.status))throw Error('race');
    seen.add(key);
    if(row.status==='reference_result'){
-    if(row.investedYen!==amount||!Number.isSafeInteger(row.returnedYen)||
-       row.returnedYen<0||row.pendingStakeYen!==0)throw Error('amount');
-    reviewed++;invested+=row.investedYen;returned+=row.returnedYen;
+    if(row.investedYen!==amount||!Number.isSafeInteger(row.payoutYen)||row.payoutYen<0||
+       !Number.isSafeInteger(row.refundYen)||row.refundYen<0||row.refundYen>amount||
+       row.refundYen%100!==0||row.returnedYen!==row.payoutYen+row.refundYen||
+       row.pendingStakeYen!==0)throw Error('amount');
+    reviewed++;invested+=row.investedYen;payout+=row.payoutYen;refund+=row.refundYen;
     cards.push(line(row.track+' '+row.race+'R｜参考投資 '+yen(row.investedYen)+
-      '／HR参考払戻 '+yen(row.returnedYen)));
+      '／参考払戻 '+yen(row.payoutYen)+'／参考返還 '+yen(row.refundYen)));
    }else{
-    if(row.investedYen!==null||row.returnedYen!==null||row.pendingStakeYen!==amount)
+    if(row.investedYen!==null||row.returnedYen!==null||row.payoutYen!==null||
+       row.refundYen!==null||row.pendingStakeYen!==amount)
      throw Error('pending');
     pending+=amount;cards.push(line(row.track+' '+row.race+'R｜結果保留 '+yen(amount)));
    }
   }
   const total=[...expected.values()].reduce((a,b)=>a+b,0);
+  const returned=payout+refund;
   if(report.reviewedRaces!==reviewed||report.pendingRaces!==signed.length-reviewed||
-     report.referenceReturnedYen!==returned||report.pendingStakeYen!==pending||
+     report.referenceReturnedYen!==returned||report.referencePayoutYen!==payout||
+     report.referenceRefundYen!==refund||report.pendingStakeYen!==pending||
      report.grossStakeYen!==total||(pending?report.referenceRoiPercent!==null:
       !Number.isFinite(report.referenceRoiPercent)||
       Math.abs(report.referenceRoiPercent-returned*100/total)>.011))throw Error('summary');
   rows.replaceChildren(line('HR参考照合 '+reviewed+'R／保留 '+
-    (signed.length-reviewed)+'R｜参考投資 '+yen(invested)+'／参考払戻 '+yen(returned)+
+    (signed.length-reviewed)+'R｜参考投資 '+yen(invested)+'／参考払戻 '+yen(payout)+'／参考返還 '+yen(refund)+
     '／参考回収率 '+(pending?'未確定':report.referenceRoiPercent.toFixed(1)+'%')),...cards);
   status.textContent='参考照合完了。既存記録と正式収支は変更していません。';
  }catch(_){if(seq===sequence){rows.replaceChildren();

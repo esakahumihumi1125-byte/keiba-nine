@@ -278,7 +278,7 @@ def _compare_research79(receipts, secret, day, normalized_results, *, now,
     except DraftReceiptError:
         raise HrResultError("Invalid signed prestart receipts") from None
     results = {(row["track"], row["race"]): row for row in normalized_results}
-    rows, gross, returned, pending_stake = [], 0, 0, 0
+    rows, gross, payout_total, refund_total, pending_stake = [], 0, 0, 0, 0
     for prediction in predictions:
         key = prediction["track"], prediction["race"]
         tickets = [tuple(ticket) for ticket in prediction["tickets"]]
@@ -291,22 +291,26 @@ def _compare_research79(receipts, secret, day, normalized_results, *, now,
             pending_stake += stake
             rows.append({"track": key[0], "race": key[1], "status": "pending",
                          "investedYen": None, "returnedYen": None,
+                         "payoutYen": None, "refundYen": None,
                          "pendingStakeYen": stake})
             continue
         if result["status"] == "cancelled":
-            candidate_return = stake
+            payout, refund = 0, stake
         else:
             payouts = {tuple(row["ticket"]): row["payoutYen"]
                        for row in result["trifectaPayouts"]}
             refunds = set(result["trifectaRefundHorseNumbers"])
             winning = set(tickets) & set(payouts)
             refunded = {ticket for ticket in tickets if set(ticket) & refunds}
-            candidate_return = (sum(payouts[ticket] for ticket in winning)
-                                + 100 * len(refunded))
-        returned += candidate_return
+            payout = sum(payouts[ticket] for ticket in winning)
+            refund = 100 * len(refunded)
+        payout_total += payout
+        refund_total += refund
         rows.append({"track": key[0], "race": key[1], "status": "reference_result",
-                     "investedYen": stake, "returnedYen": candidate_return,
+                     "investedYen": stake, "returnedYen": payout + refund,
+                     "payoutYen": payout, "refundYen": refund,
                      "pendingStakeYen": 0})
+    returned = payout_total + refund_total
     complete = pending_stake == 0 and bool(rows)
     roi = round(returned * 100 / gross, 2) if complete and gross else None
     return {
@@ -314,6 +318,7 @@ def _compare_research79(receipts, secret, day, normalized_results, *, now,
         "raceCount": len(rows), "reviewedRaces": sum(r["status"] != "pending" for r in rows),
         "pendingRaces": sum(r["status"] == "pending" for r in rows),
         "grossStakeYen": gross, "referenceReturnedYen": returned,
+        "referencePayoutYen": payout_total, "referenceRefundYen": refund_total,
         "pendingStakeYen": pending_stake, "referenceRoiPercent": roi,
         "races": rows, "recordStructureVerified": True,
         "jvDataSourceAuthenticityVerified": False,
