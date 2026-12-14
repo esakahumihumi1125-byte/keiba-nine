@@ -35,6 +35,7 @@ const ctx={
    return pattern==='HH:mm'?hh+':'+mm:y+'-'+m+'-'+day;
   },
   getUuid:()=> 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+  newBlob:text=>({getBytes:()=>Buffer.from(text,'utf8')}),
   DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},
   computeDigest:(_algorithm,text)=>Array.from(require('node:crypto').createHash('sha256').update(text).digest())
  },
@@ -297,6 +298,22 @@ assert.equal(post({action:'archive_read',kind:'prestart',date:'20261108',token})
  false,'prestart must not accept the research date representation');
 assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-02-30',token}).ok,
  false,'invalid calendar days must fail closed');
+now='2026-11-10T00:30:00Z';
+const largeReceipts=[1,2,3].map(race=>({
+ snapshot:{date:'20261110',track:'福島',race,capturedAt:'2026-11-10T00:29:00Z',
+  scheduledOffAt:'2026-11-10T00:45:00Z',padding:'日'.repeat(40000)},
+ signature:'c'.repeat(64)
+}));
+for(const entry of largeReceipts.slice(0,2)){
+ assert.equal(post({action:'archive_write',kind:'research79',date:'20261110',
+  token,receipts:[entry]}).ok,true);
+}
+const savedRows=research.getLastRow();
+assert.equal(post({action:'archive_write',kind:'research79',date:'20261110',
+ token,receipts:[largeReceipts[2]]}).ok,false,'an append must keep the day readable by Render');
+assert.equal(research.getLastRow(),savedRows,'an oversized reply must fail before adding rows');
+assert.deepEqual(post({action:'archive_read',kind:'research79',date:'20261110',token})
+ .receipts,largeReceipts.slice(0,2));
 db.delete('KEIBA_MAIL_DAY_20261108');
 now='2026-11-08T00:44:00Z';
 ctx.syncKeibaMail();
