@@ -89,6 +89,16 @@ class HrResultTests(unittest.TestCase):
         with self.assertRaisesRegex(HrResultError, "Conflicting HR revisions"):
             normalize_hr_day([newest, first, newest_conflict, newest], DAY)
 
+    def test_same_date_cancellation_and_payout_leave_only_that_race_pending(self):
+        paid = hr(division="2")
+        cancelled = hr(division="9", payouts=())
+        other = hr(race=2)
+        for rows in permutations((paid, cancelled, other)):
+            self.assertEqual(normalize_hr_day(rows, DAY), [parse_hr_record(other, DAY)])
+        later = paid[:3] + b"20990102" + paid[11:]
+        self.assertEqual(normalize_hr_day([later, cancelled, paid], DAY),
+                         [parse_hr_record(later, DAY)])
+
     def test_withdrawal_suppresses_only_its_race_until_a_later_revision(self):
         original = hr(division="2")
         deleted = hr(division="0")[:27] + b" " * (719 - 27 - 2) + b"\r\n"

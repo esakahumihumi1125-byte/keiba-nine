@@ -134,28 +134,34 @@ def normalize_hr_day(records, day):
     """Select the newest HR revision per race, omitting withdrawn results.
 
     HR records carry dates without times. A withdrawal takes priority over
-    same-date payouts because their relative order is unknown.
+    same-date payouts because their relative order is unknown. A payout
+    and cancellation dated the same day also leave the race unresolved.
     """
     day = _calendar(day)
     if not isinstance(records, (list, tuple)) or len(records) > 2000:
         raise HrResultError("Invalid HR collection")
     chosen, conflicting = {}, set()
+    statuses = {}
     for raw in records:
         row = parse_hr_record(raw, day)
         key = row["track"], row["race"]
         rank = (row["recordCreatedDate"], {"9": 0, "1": 1, "2": 2, "0": 3}[row["dataDivision"]])
+        if row["dataDivision"] != "0":
+            statuses.setdefault((key, rank[0]), set()).add(row["status"])
         current = chosen.get(key)
         if current is None or rank > current[0]:
             chosen[key] = (rank, row)
             conflicting.discard(key)
         elif rank == current[0] and row != current[1]:
             conflicting.add(key)
-    if conflicting:
+    held = {key for key, (rank, _) in chosen.items()
+            if len(statuses.get((key, rank[0]), ())) > 1}
+    if conflicting - held:
         raise HrResultError("Conflicting HR revisions")
     if len(chosen) > MAX_RACES:
         raise HrResultError("Too many HR races")
-    return [row for _, row in (chosen[key] for key in sorted(chosen))
-            if row["dataDivision"] != "0"]
+    return [chosen[key][1] for key in sorted(chosen)
+            if key not in held and chosen[key][1]["dataDivision"] != "0"]
 
 
 def compare_research79_with_hr(receipts, secret, day, hr_records, *, now=None):
