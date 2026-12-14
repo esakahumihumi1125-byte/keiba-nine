@@ -221,8 +221,20 @@ def live_formal_gate_shadow(report, day, *, now):
     statuses.update({key: "roster_or_schedule_unavailable" for key in unavailable})
     if set(statuses) != set(original) or not set(statuses.values()) <= RACE_STATES:
         raise CoverageError("Formal shadow lost a day race")
+    observed_by_venue = {}
+    for track, race in original:
+        observed_by_venue.setdefault(track, set()).add(race)
+    race_numbers = set(range(1, 13))
     return {
         "version": VERSION, "date": day, "raceCount": len(original),
+        "programmeCoverage": {
+            "officialScheduleVerified": False,
+            "venues": [
+                {"track": track, "observedRaceNumbers": sorted(numbers),
+                 "unobservedRaceNumbers": sorted(race_numbers - numbers)}
+                for track, numbers in sorted(observed_by_venue.items())
+            ],
+        },
         "prestartFormalGateRuns": len(candidates),
         "blockedMissingEvidenceRaces": len(candidates),
         "pastOffRaces": len(outside),

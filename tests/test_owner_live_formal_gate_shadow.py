@@ -75,6 +75,28 @@ class LiveFormalShadowTests(unittest.TestCase):
         for secret in ("racekey", "idm", "jockey_index", "weightedResearchPoints"):
             self.assertNotIn(secret, repr(out))
 
+    def test_programme_coverage_lists_gaps_for_each_observed_venue(self):
+        report = production_shaped()
+        first, = report["races"]
+        report["races"].extend([
+            {**copy.deepcopy(first), "race": 3},
+            {**copy.deepcopy(first), "track": "京都", "race": 12},
+        ])
+        report["raceCount"] = 3
+        report["tenFactorPreview"] = ten_factor_contract(report)
+        out = live_formal_gate_shadow(report, DAY, now=NOW)
+        self.assertEqual(out["programmeCoverage"], {
+            "officialScheduleVerified": False,
+            "venues": [
+                {"track": "京都", "observedRaceNumbers": [12],
+                 "unobservedRaceNumbers": list(range(1, 12))},
+                {"track": "東京", "observedRaceNumbers": [1, 3],
+                 "unobservedRaceNumbers": [2, *range(4, 13)]},
+            ],
+        })
+        self.assertEqual(len(out["races"]), 3)
+        self.assertFalse(out["overallPredictionReady"])
+
     def test_held_partial_history_is_not_imputed_or_ticketed(self):
         report = production_shaped(
             pairs=[("S", "未評価")] * 6 + [("S", "A")])
