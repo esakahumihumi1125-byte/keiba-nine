@@ -174,6 +174,16 @@ assert.deepEqual(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
  token,receipts:[changed]}).receipts,[receipt],'regeneration returns the original');
 assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token})
  .receipts.length,1);
+for(const change of [
+ {date:'20261108'}, {actualPurchase:true},
+ {sourceKind:'prestart-unverified-research6-79-draft'},
+]){
+ const wrong={...receipt,snapshot:{...receipt.snapshot,race:3,...change}};
+ assert.equal(post({action:'archive_write',kind:'prestart',date:'2026-11-08',token,
+  receipts:[wrong]}).ok,false,'a different receipt kind or date shape cannot be appended');
+}
+assert.deepEqual(post({action:'archive_read',kind:'prestart',date:'2026-11-08',token})
+ .receipts,[receipt]);
 const next={snapshot:{...receipt.snapshot,race:2,
  scheduledOffAt:'2026-11-08T01:15:00.000Z'},signature:'d'.repeat(64)};
 const lateNew={...receipt,snapshot:{...receipt.snapshot,race:3}};
@@ -248,6 +258,8 @@ assert.deepEqual(post({action:'archive_write',kind:'prestart',date:'2026-11-08',
  'an older stored row still prevents overwriting the first receipt');
 now='2026-11-08T00:30:00Z';
 const researchReceipt={snapshot:{date:'20261108',track:'福島',race:1,
+ version:'owner-research6-draft-receipt-1',actualPurchase:false,
+ sourceKind:'prestart-unverified-research6-79-draft',
  capturedAt:'2026-11-08T00:29:00.000Z',scheduledOffAt:'2026-11-08T00:45:00.000Z'},
  signature:'c'.repeat(64)};
 assert.equal(post({action:'archive_write',kind:'research79',date:'20261108',
@@ -255,6 +267,11 @@ assert.equal(post({action:'archive_write',kind:'research79',date:'20261108',
  'research79 compact day must use its separate archive sheet');
 assert.equal(post({action:'archive_read',kind:'research79',date:'20261108',token})
  .receipts.length,1);
+for(const change of [{version:'old'}, {sourceKind:'prestart-locked'}]){
+ const wrong={...researchReceipt,snapshot:{...researchReceipt.snapshot,race:3,...change}};
+ assert.equal(post({action:'archive_write',kind:'research79',date:'20261108',token,
+  receipts:[wrong]}).ok,false,'research79 must use the matching signed format');
+}
 const research=books.get(db.get('ARC_RACE_ARCHIVE_SPREADSHEET_ID')).getSheetByName('79点研究固定');
 for(const previousCell of [20261108,new TestDate('2026-11-07T15:00:00Z')]){
  research.getRange(2,1,1,1).setValues([[previousCell]]);
@@ -300,7 +317,7 @@ assert.equal(post({action:'archive_read',kind:'prestart',date:'2026-02-30',token
  false,'invalid calendar days must fail closed');
 now='2026-11-10T00:30:00Z';
 const largeReceipts=[1,2,3].map(race=>({
- snapshot:{date:'20261110',track:'福島',race,capturedAt:'2026-11-10T00:29:00Z',
+ snapshot:{...researchReceipt.snapshot,date:'20261110',race,capturedAt:'2026-11-10T00:29:00Z',
   scheduledOffAt:'2026-11-10T00:45:00Z',padding:'日'.repeat(40000)},
  signature:'c'.repeat(64)
 }));

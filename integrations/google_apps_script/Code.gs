@@ -226,6 +226,14 @@ function arcArchiveIdentity_(receipt, kind, date, stored = false) {
       Array.isArray(receipt.snapshot)) throw new Error('Bad receipt');
   const s = receipt.snapshot;
   const compact = date.replace(/-/g, '');
+  if (!stored) {
+    const correctKind = kind === 'prestart'
+      ? s.sourceKind === 'prestart-locked'
+      : s.sourceKind === 'prestart-unverified-research6-79-draft' &&
+        s.version === 'owner-research6-draft-receipt-1';
+    if (!correctKind || s.date !== date || s.actualPurchase !== false)
+      throw new Error('Archive receipt kind or date mismatch');
+  }
   // Older rows accepted capturedAt for both kinds. Keep them visible to
   // deduplication, but new prestart receipts must use Render's lockedAt.
   const issuedAt = kind === 'research79' || (stored && s.lockedAt === undefined)
