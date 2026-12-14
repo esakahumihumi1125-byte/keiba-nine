@@ -209,6 +209,9 @@ function arcArchiveDigest_(text) {
     Utilities.Charset.UTF_8).map(b => (b + 256) % 256)
     .map(b => b.toString(16).padStart(2, '0')).join('');
 }
+function arcArchiveStoredDigest_(storedAt, payloadDigest) {
+  return 'v2:' + arcArchiveDigest_(JSON.stringify([storedAt, payloadDigest]));
+}
 function arcArchiveDateValid_(value, compact) {
   if (typeof value !== 'string') return false;
   if (compact ? !/^\d{8}$/.test(value) : !/^\d{4}-\d{2}-\d{2}$/.test(value))
@@ -294,8 +297,12 @@ function arcArchiveReceipts_(rows, kind, date) {
   return rows.sort((a, b) => String(a[1]).localeCompare(String(b[1])) || a[2] - b[2])
     .map(row => {
       const key = row[1] + ':' + row[2];
-      if (seen.has(key) || typeof row[6] !== 'string' ||
-          arcArchiveDigest_(row[6]) !== row[5]) throw new Error('Archive conflict');
+      if (seen.has(key) || typeof row[6] !== 'string' || typeof row[5] !== 'string')
+        throw new Error('Archive conflict');
+      const payloadDigest = arcArchiveDigest_(row[6]);
+      const expectedDigest = row[5].startsWith('v2:')
+        ? arcArchiveStoredDigest_(row[3], payloadDigest) : payloadDigest;
+      if (row[5] !== expectedDigest) throw new Error('Archive conflict');
       const receipt = JSON.parse(row[6]);
       const identity = arcArchiveIdentity_(receipt, kind, date, true);
       const storedAt = new Date(row[3]).valueOf();
@@ -356,7 +363,10 @@ function arcArchiveWrite_(kind, date, receipts) {
       for (const row of additions) {
         if (now >= new Date(row[4])) return null;
         row[3] = now.toISOString();
+        row[5] = arcArchiveStoredDigest_(row[3], row[5]);
       }
+      const beforeAppend = Date.now();
+      if (additions.some(row => beforeAppend >= new Date(row[4]).valueOf())) return null;
       sheet.getRange(start, 1, additions.length,
         ARC_ARCHIVE_HEADERS.length).setValues(additions);
       SpreadsheetApp.flush();
