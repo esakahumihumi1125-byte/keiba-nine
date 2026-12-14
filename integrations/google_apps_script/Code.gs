@@ -300,9 +300,11 @@ function arcArchiveReceipts_(rows, kind, date) {
       if (seen.has(key) || typeof row[6] !== 'string' || typeof row[5] !== 'string')
         throw new Error('Archive conflict');
       const payloadDigest = arcArchiveDigest_(row[6]);
-      const expectedDigest = row[5].startsWith('v2:')
+      const pending = row[5].startsWith('pending:');
+      const digest = pending ? row[5].slice('pending:'.length) : row[5];
+      const expectedDigest = pending || digest.startsWith('v2:')
         ? arcArchiveStoredDigest_(row[3], payloadDigest) : payloadDigest;
-      if (row[5] !== expectedDigest) throw new Error('Archive conflict');
+      if (digest !== expectedDigest) throw new Error('Archive conflict');
       const receipt = JSON.parse(row[6]);
       const identity = arcArchiveIdentity_(receipt, kind, date, true);
       const storedAt = new Date(row[3]).valueOf();
@@ -312,8 +314,8 @@ function arcArchiveReceipts_(rows, kind, date) {
           storedAt < identity.captured || storedAt > checkedAt || storedAt >= off)
         throw new Error('Archive metadata conflict');
       seen.add(key);
-      return receipt;
-    });
+      return pending ? null : receipt;
+    }).filter(receipt => receipt !== null);
 }
 function arcArchiveReply_(kind, date, receipts) {
   return {ok: true, schema: ARC_ARCHIVE_SCHEMA, kind, date, receipts};
@@ -328,6 +330,8 @@ function arcArchiveWrite_(kind, date, receipts) {
     const existing = currentSheet ? arcArchiveRows_(currentSheet, date) : [];
     const verified = arcArchiveReceipts_(existing, kind, date);
     const storedKeys = new Set(existing.map(row => row[1] + ':' + row[2]));
+    const unconfirmedKeys = new Set(existing.filter(row => row[5].startsWith('pending:'))
+      .map(row => row[1] + ':' + row[2]));
     const requestKeys = new Set();
     const additions = [];
     const pendingReceipts = [];
@@ -363,16 +367,30 @@ function arcArchiveWrite_(kind, date, receipts) {
       for (const row of additions) {
         if (now >= new Date(row[4])) return null;
         row[3] = now.toISOString();
-        row[5] = arcArchiveStoredDigest_(row[3], row[5]);
+        row[5] = 'pending:' + arcArchiveStoredDigest_(row[3], row[5]);
       }
       const beforeAppend = Date.now();
       if (additions.some(row => beforeAppend >= new Date(row[4]).valueOf())) return null;
       sheet.getRange(start, 1, additions.length,
         ARC_ARCHIVE_HEADERS.length).setValues(additions);
       SpreadsheetApp.flush();
-      return arcArchiveReceipts_(arcArchiveRows_(sheet, date), kind, date);
+      // A row can be committed after its cutoff even when setValues began
+      // before it. Publish only rows whose first flush returned in time.
+      const confirmedAt = new Date();
+      const metadata = additions.map(row => {
+        if (confirmedAt >= new Date(row[4])) {
+          unconfirmedKeys.add(row[1] + ':' + row[2]);
+          return row.slice(3, 6);
+        }
+        const storedAt = confirmedAt.toISOString();
+        return [storedAt, row[4], arcArchiveStoredDigest_(storedAt, arcArchiveDigest_(row[6]))];
+      });
+      sheet.getRange(start, 4, additions.length, 3).setValues(metadata);
+      SpreadsheetApp.flush();
     }
-    return verified;
+    if ([...requestKeys].some(key => unconfirmedKeys.has(key))) return null;
+    return additions.length
+      ? arcArchiveReceipts_(arcArchiveRows_(sheet, date), kind, date) : verified;
   } finally { lock.releaseLock(); }
 }
 /** Private POST reader for the authenticated Render backend. */
