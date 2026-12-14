@@ -295,6 +295,8 @@ def parse_public_result_candidate(html, url, date, track, race):
         r"(?m)^[^\S\n]*(?:(?:[・*][^\S\n]*)?勝馬投票に(?:的中|関)"
         r"|勝馬の紹介|競走中の出来事)", section, maxsplit=1
     )[0]
+    if payout_heading.search(payout_section):
+        raise JraPublicProbeError("Ambiguous official payout heading")
     # Refund notices can also appear in the finishing table, before payouts.
     # A bare cancellation/exclusion cell is sufficient to defer the race;
     # a normal race with a horse that started but did not finish is distinct.

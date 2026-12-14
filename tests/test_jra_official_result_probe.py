@@ -188,6 +188,15 @@ class PublicResultProbeTests(unittest.TestCase):
             with self.subTest(notice=notice), self.assertRaises(JraRefundReviewRequired):
                 parse_public_result_candidate(special, URL, DAY, "京都", 8)
 
+    def test_split_payout_sections_cannot_be_combined_for_a_single_race(self):
+        html = source().replace(
+            '<tr><th>3連単</th><td>7-8-2',
+            '</table><h2>払戻金</h2><table><tr><th>3連単</th><td>7-8-2',
+            1,
+        )
+        with self.assertRaisesRegex(JraPublicProbeError, "Ambiguous official payout heading"):
+            parse_public_result_candidate(html, URL, DAY, "京都", 8)
+
     def test_discrepancy_changed_page_and_refunds_fail_closed(self):
         cases = [
             source().replace("8レース", "9レース"),
