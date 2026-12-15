@@ -116,6 +116,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(se('fpAutoLink').href,'/owner-auto-forecast?date=2026-11-07');
  assert.equal(se('fpReviewDecision').href,'/owner-decision-audit?date=2026-11-07');
  assert.equal(se('fpReviewYen').href,'/owner-100yen-review?date=2026-11-07');
+ assert.equal(se('arcForecastDate').textContent,'2026-11-07 開催');
  const firstCard=se('fpRaces').children[0];
  const ranking=firstCard.children.find(x=>x.className==='arc-rank-table');
  assert.ok(ranking,'reference-style ranking table appears');

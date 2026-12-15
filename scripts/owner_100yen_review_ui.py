@@ -8,14 +8,14 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="theme-color" content="#09172b">
 <title>ARC RACE｜100円仮想収支</title>
 <link rel="stylesheet" href="/owner-100yen-review.css"></head><body><main>
-<header class="arc-owner-brand"><div><strong>ARC RACE</strong><small>OWNER</small></div><span>結果</span></header>
+<header class="arc-owner-brand"><div><strong>ARC RACE</strong><small>OWNER</small></div><svg class="arc-horse-mark" viewBox="0 0 144 100" aria-hidden="true" focusable="false"><path d="M9 83C26 25 69 7 113 18M17 88C40 46 72 28 116 32" fill="none" stroke="#59baff" stroke-width="4" stroke-linecap="round"/><path d="M75 54Q90 49 100 37L108 23L114 34L124 27L127 47L139 58Q143 64 136 72L123 76Q117 76 111 70L100 68Q94 77 93 90M100 37Q83 37 65 49Q78 48 90 44M94 43Q77 46 57 61Q78 59 88 53" fill="none" stroke="#a8dfff" stroke-width="3.8" stroke-linejoin="round" stroke-linecap="round"/><circle cx="126" cy="57" r="2" fill="#fff"/></svg><span>結果</span></header>
 <h1>本人用・100円仮想収支</h1>
 <nav><a href="/owner-jrdb-day-research">全R研究へ</a></nav>
 <p class="notice"><strong>実購入・実際の払戻ではありません。</strong>
 発走前に保存・固定された買い目のみ1点100円で仮購入した計算です。
 公式結果を独立確認できないレースは「結果待ち」のまま保留し、
 投資額・回収率の確定値に混ぜません。過去の買い目を後から作ったり変更したりしません。</p>
-<section><label for="day">開催日</label><input id="day" type="date">
+<section><div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"></div>
 <div class="weekend-actions">
 <button id="recentSaturday" type="button">直近の土曜を確認</button>
 <button id="recentSunday" type="button">直近の日曜を確認</button>
@@ -108,6 +108,7 @@ td:first-child,th:first-child{text-align:left}th{font-size:12px;color:#eace91}
 
 CSS += "body{background:#081321;color:#eff6ff;font-variant-numeric:tabular-nums}main{padding:16px 12px 104px}a{color:#9bcfff}h1{color:#eaf4ff;font-size:19px;margin:12px 0}section,details{background:linear-gradient(155deg,#12283e,#0c1c30);border-color:#385675}button{background:#1261b7;color:#fff;border:1px solid #4c9de5}details summary,th{color:#b6d9ff}.stat{background:#0c2035;border-color:#385675}.stat strong{color:#eff6ff;overflow-wrap:anywhere}.arc-total{border-color:#468bbf}.arc-total .stat:first-child{grid-column:1/-1;background:#102e39;border-color:#367c8a}.arc-total .stat:first-child strong{font-size:clamp(25px,8vw,36px)}.arc-profit-positive strong{color:#73dfad}.arc-profit-negative strong{color:#ff9e9e}.arc-owner-brand{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 12px;border-bottom:1px solid #365473;background:linear-gradient(140deg,#102c49,#081321);border-radius:12px}.arc-owner-brand strong{font-size:clamp(25px,7vw,34px);font-style:italic;font-weight:900;letter-spacing:.025em;color:#d8efff;text-shadow:0 0 16px #2577c5}.arc-owner-brand small{display:block;color:#a8cbe8;letter-spacing:.28em;font-weight:700}.arc-owner-brand span{border:1px solid #58b4ff;border-radius:8px;padding:6px 12px;color:#c6e8ff;font-weight:800}.arc-owner-bottom{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,760px);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:#0a192b;border-top:1px solid #365473;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));z-index:40}.arc-owner-bottom a{display:flex;align-items:center;justify-content:center;text-align:center;min-height:48px;border-radius:8px;color:#c6d8ea;text-decoration:none;font-size:13px;font-weight:750}.arc-owner-bottom a[aria-current=page]{background:#173d65;color:#91d0ff}.arc-owner-bottom a:focus-visible{outline:2px solid #91d0ff}"
 CSS += ".arc-result-tracks{display:flex;gap:5px;flex-wrap:wrap}.arc-result-tracks button{width:auto;flex:1 1 22%;min-width:64px;margin:0 0 7px;padding:6px 5px;background:#142c46;border:1px solid #456789;color:#e6f3ff}.arc-result-tracks button[aria-pressed=true]{background:linear-gradient(#1687ed,#0756ae);border-color:#8ed5ff}.arc-paddock-effect h2{border-left:4px solid #4cb8ff;padding-left:8px}.arc-total .stat:first-child strong{font-size:clamp(28px,9vw,43px)}.arc-total .stat:first-child{background:linear-gradient(120deg,#0c2636,#12453e);border-color:#438f80}.arc-total .stat strong{font-weight:800}.arc-total .stat small{font-size:12px}.arc-total .summary{gap:7px}"
+CSS += ".arc-owner-brand{gap:4px;padding:9px 8px}.arc-owner-brand>div{flex:0 1 auto;min-width:0}.arc-owner-brand strong{font-size:clamp(23px,6.7vw,33px);white-space:nowrap}.arc-horse-mark{flex:0 1 65px;min-width:32px;width:65px;height:47px;filter:drop-shadow(0 0 5px #287bc6)}.arc-owner-brand>span{white-space:nowrap;margin-left:auto}.arc-owner-bottom a{flex-direction:column;gap:2px;line-height:1.2}.arc-owner-bottom a::before{font-size:19px;line-height:1.15}.arc-owner-bottom a:nth-child(1)::before{content:'⌂'}.arc-owner-bottom a:nth-child(2)::before{content:'☷'}.arc-owner-bottom a:nth-child(3)::before{content:'▥'}.arc-owner-bottom a:nth-child(4)::before{content:'⚙'}.arc-date-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #385675;background:#0c1c30;border-radius:9px;padding:9px 10px;margin:8px 0;font-weight:800;font-size:15px}.arc-date-strip a{font-size:12px;font-weight:650}.arc-date-strip input{width:auto;min-width:0;margin:0;padding:5px;min-height:40px}.arc-owner-brand>span{color:#91e4c1;border-color:#52b990}"
 JS = r"""(()=>{'use strict';
 const $=id=>document.getElementById(id);
 const el=(tag,text,klass)=>{const v=document.createElement(tag);
@@ -225,7 +226,8 @@ function draw(input,day,signed){
   stat('仮想投資（結果確認済みのみ）',v.reviewedRaces?yen(v.totalInvestedYen):'未集計'),
   stat('仮想払戻（確認済みのみ）',v.reviewedRaces?yen(v.totalReturnedYen):'未集計'),
   stat('仮想回収率',pct(v.roiPercent)),
-  stat('1着候補の的中',eligible?v.firstCandidateHits+'/'+eligible+'R':'未集計'));
+  stat('1着候補の的中',eligible?v.firstCandidateHits+'/'+eligible+'R':'未集計'),
+  stat('3連単的中率（確認済みのみ）',eligible?pct(v.trifectaHits/eligible*100)+'（'+v.trifectaHits+'/'+eligible+'R）':'未集計'));
  $('coverage').textContent='結果待ち '+yen(v.pendingStakeYen)+'分の買い目は確定集計の対象外。'+v.note;
  if(v.venueBreakdown.length){
   for(const x of v.venueBreakdown){
