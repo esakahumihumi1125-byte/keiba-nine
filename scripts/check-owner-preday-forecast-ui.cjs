@@ -117,6 +117,14 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(se('fpReviewDecision').href,'/owner-decision-audit?date=2026-11-07');
  assert.equal(se('fpReviewYen').href,'/owner-100yen-review?date=2026-11-07');
  const firstCard=se('fpRaces').children[0];
+ const ranking=firstCard.children.find(x=>x.className==='arc-rank-table');
+ assert.ok(ranking,'reference-style ranking table appears');
+ assert.equal(ranking.children[1].children.length,7);
+ const firstRank=ranking.children[1].children[0].children;
+ assert.equal(firstRank[0].textContent,'1');
+ assert.equal(firstRank[1].children[0].textContent,'1');
+ assert.equal(firstRank[2].textContent,'未評価');
+ assert.equal(firstRank[3].textContent,'—');
  const alternative=firstCard.children.find(x=>x.className==='selective');
  assert.ok(alternative,'an alternative selective individual-ticket view appears');
  assert.match(alternative.children[0].textContent,/10点/);
