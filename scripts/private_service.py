@@ -179,6 +179,7 @@ from owner_decision_receipt import (issue_decision_captures, verify_decision_cap
 from owner_decision_audit_ui import HTML as DECISION_HTML, JS as DECISION_JS, CSS as DECISION_CSS
 from owner_jvlink_compare_ui import HTML as VAN_COMPARE_HTML, JS as VAN_COMPARE_JS, CSS as VAN_COMPARE_CSS
 from owner_gmail_setup_ui import HTML as GMAIL_SETUP_HTML, JS as GMAIL_SETUP_JS, CSS as GMAIL_SETUP_CSS
+from owner_win5_ui import HTML as WIN5_HTML, CSS as WIN5_CSS
 from owner_forecast_delivery import decode_forecast, decode_plain_owner_snapshot, OwnerForecastError, ENV_KEY as OWNER_FORECAST_ENV_KEY
 from owner_live_notes import parse_live_notes, LiveNoteError, ENV_KEY as OWNER_LIVE_ENV_KEY
 from owner_mail_bridge import load_owner_live_notes, BridgeUnavailable
@@ -1238,7 +1239,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 
 # Owner-only shared visual shell; never used for API, login or preview responses.
 _OWNER_NAV_PAGES = {
-    '/': 'forecast', '/owner-auto-forecast': 'forecast',
+    '/': 'forecast', '/owner-auto-forecast': 'forecast', '/owner-win5': 'win5',
     '/owner-gmail-setup': 'settings', '/owner-jvlink-compare': 'settings',
     '/owner-backup': 'settings', '/owner-races': 'forecast',
     '/my-scorecard': 'forecast', '/my-tickets': 'records',
@@ -1246,7 +1247,7 @@ _OWNER_NAV_PAGES = {
     '/day-pipeline': 'settings', '/jrdb-mail-local': 'settings',
 }
 _OWNER_NAV_STYLES = frozenset((
-    '/app.css', '/owner-auto-forecast.css', '/owner-gmail-setup.css',
+    '/app.css', '/owner-auto-forecast.css', '/owner-gmail-setup.css', '/owner-win5.css',
     '/owner-jvlink-compare.css', '/owner-backup.css', '/owner-race-workbench.css',
     '/owner-scorecard.css', '/my-tickets.css', '/owner-decision-audit.css',
     '/owner-jrdb-day-research.css', '/day-pipeline.css', '/jrdb-mail-local.css',
@@ -1274,14 +1275,13 @@ body main .arc-owner-unified-nav a:nth-child(4)::before{content:'⚙'}
 def _owner_visual_shell(path, html):
     active = _OWNER_NAV_PAGES[path]
     links = (('forecast', '/owner-preday-forecast', '予想'),
-             ('win5', 'https://esakahumihumi1125-byte.github.io/keiba-nine/keiba-nine-beta51-feed-record.html#win5', 'WIN5'),
+             ('win5', '/owner-win5', 'WIN5'),
              ('results', '/owner-100yen-review', '結果'),
              ('settings', '/owner-gmail-setup', '設定'))
     nav = '<nav class="arc-owner-unified-nav" aria-label="本人用共通メニュー">'
     for key, href, label in links:
         current = ' aria-current="page"' if key == active else ''
-        external = ' rel="noopener noreferrer"' if key == 'win5' else ''
-        nav += '<a href="' + href + '"' + current + external + '>' + label + '</a>'
+        nav += '<a href="' + href + '"' + current + '>' + label + '</a>'
     nav += '</nav>'
     return html.replace('</main>', nav + '</main>', 1)
 
@@ -1437,7 +1437,7 @@ def create_app(settings=None):
                             extra=[('Location', '/login?session=check'),
                                    ('Set-Cookie', session_cookie(expected))])
         if not valid:
-            if method == 'GET' and path in ('/', '/preview-v2', '/my-tickets', '/owner-backup', '/my-scorecard', '/owner-races', '/owner-preday-forecast', '/owner-jvlink-compare', '/owner-decision-audit', '/owner-jrdb-day-research', '/owner-auto-forecast', '/owner-gmail-setup', '/owner-review', '/owner-daily-review', '/owner-100yen-review', '/owner-auto-trial', '/research-batch-demo', '/research-validation-demo', '/day-pipeline', '/jrdb-mail-local'):
+            if method == 'GET' and path in ('/', '/preview-v2', '/my-tickets', '/owner-backup', '/my-scorecard', '/owner-races', '/owner-preday-forecast', '/owner-win5', '/owner-jvlink-compare', '/owner-decision-audit', '/owner-jrdb-day-research', '/owner-auto-forecast', '/owner-gmail-setup', '/owner-review', '/owner-daily-review', '/owner-100yen-review', '/owner-auto-trial', '/research-batch-demo', '/research-validation-demo', '/day-pipeline', '/jrdb-mail-local'):
                 return response('303 See Other', '', 'text/plain; charset=utf-8',
                                 extra=[('Location', '/login')])
             # Do not summon an iPhone native Basic-password popup when an
@@ -1447,7 +1447,7 @@ def create_app(settings=None):
                 '/app.js', '/app.css', '/my-tickets.js',
                 '/my-tickets.css', '/my-purchases.js', '/research-batch-demo.css',
                 '/day-pipeline.css', '/day-pipeline.js',
-                '/jrdb-mail-local.js', '/jrdb-mail-local.css', '/jrdb-manual-numbers.js', '/owner-backup.js', '/owner-backup.css', '/owner-scorecard.js', '/owner-scorecard.css', '/owner-race-workbench.js', '/owner-race-workbench.css', '/owner-preday-forecast.js', '/owner-preday-forecast.css', '/owner-jvlink-compare.js', '/owner-jvlink-compare.css', '/owner-decision-audit.js', '/owner-decision-audit.css', '/owner-gmail-setup.js', '/owner-gmail-setup.css', '/owner-jrdb-day-research.js', '/owner-jrdb-day-research.css', '/owner-auto-forecast.js', '/owner-auto-forecast.css', '/owner-review.js', '/owner-review.css', '/owner-daily-review.js', '/owner-daily-review.css', '/owner-100yen-review.js', '/owner-100yen-review.css', '/owner-auto-trial.js', '/owner-auto-trial.css', '/jra-official-pdf.js', '/jra-web-card.js', '/owner-update.js', '/ui-version'
+                '/jrdb-mail-local.js', '/jrdb-mail-local.css', '/jrdb-manual-numbers.js', '/owner-backup.js', '/owner-backup.css', '/owner-scorecard.js', '/owner-scorecard.css', '/owner-race-workbench.js', '/owner-race-workbench.css', '/owner-preday-forecast.js', '/owner-preday-forecast.css', '/owner-win5.css', '/owner-jvlink-compare.js', '/owner-jvlink-compare.css', '/owner-decision-audit.js', '/owner-decision-audit.css', '/owner-gmail-setup.js', '/owner-gmail-setup.css', '/owner-jrdb-day-research.js', '/owner-jrdb-day-research.css', '/owner-auto-forecast.js', '/owner-auto-forecast.css', '/owner-review.js', '/owner-review.css', '/owner-daily-review.js', '/owner-daily-review.css', '/owner-100yen-review.js', '/owner-100yen-review.css', '/owner-auto-trial.js', '/owner-auto-trial.css', '/jra-official-pdf.js', '/jra-web-card.js', '/owner-update.js', '/ui-version'
             ):
                 return response('401 Unauthorized', {'error': 'ログインが必要です。'})
             return response('401 Unauthorized', {'error': '本人認証が必要です。'},
@@ -1628,6 +1628,12 @@ def create_app(settings=None):
                 '/owner-jvlink-compare.css': (VAN_COMPARE_CSS, 'text/css; charset=utf-8'),
             }[path]
             return response('200 OK', page, mime)
+        if method == 'GET' and path in ('/owner-win5', '/owner-win5.css'):
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'):
+                return response('404 Not Found', {'error': '本人専用サービスでのみ利用できます。'})
+            return response('200 OK', WIN5_HTML if path == '/owner-win5' else WIN5_CSS,
+                            'text/html; charset=utf-8' if path == '/owner-win5' else 'text/css; charset=utf-8')
         if method == 'GET' and path in ('/owner-preday-forecast', '/owner-preday-forecast.js', '/owner-preday-forecast.css'):
             page, mime = {
                 '/owner-preday-forecast': (FORECAST_HTML, 'text/html; charset=utf-8'),
