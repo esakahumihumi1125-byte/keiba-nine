@@ -1588,6 +1588,23 @@ def create_app(settings=None):
                 '/owner-gmail-setup.js': (GMAIL_SETUP_JS, 'text/javascript; charset=utf-8'),
                 '/owner-gmail-setup.css': (GMAIL_SETUP_CSS, 'text/css; charset=utf-8'),
             }[path]
+            if (path == '/owner-gmail-setup'
+                    and settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
+                    and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'):
+                # The old preview service is not the live owner service.
+                # Show the correct destination without reading or exposing secrets.
+                page = page.replace(
+                    'https://dashboard.render.com/web/srv-dbl61lijnfac73emrshg',
+                    'https://dashboard.render.com/web/srv-dbo1m515efls73cl39s0', 1)
+                page = page.replace(
+                    '<h2>① Gmailから読み込むコードをコピー</h2>',
+                    '<h2>既に連携を設定した方</h2>'
+                    '<p>旧プレビューで登録済みなら、新規作成の前に'
+                    '<a href="https://dashboard.render.com/web/srv-dbl61lijnfac73emrshg" '
+                    'target="_blank" rel="noopener noreferrer">旧Renderの設定</a>を確認。'
+                    '既存のWebアプリURLとトークンを、④の現行本人用Renderへ直接設定してください。'
+                    '値はチャットに送らないでください。</p></section><section>'
+                    '<h2>① Gmailから読み込むコードをコピー</h2>', 1)
             return response('200 OK', page, mime)
         if method == 'GET' and path == '/api/owner-gmail-script-code':
             # Fixed public source file; no account credential or private mail.
