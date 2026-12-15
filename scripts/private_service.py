@@ -179,7 +179,8 @@ from owner_decision_receipt import (issue_decision_captures, verify_decision_cap
 from owner_decision_audit_ui import HTML as DECISION_HTML, JS as DECISION_JS, CSS as DECISION_CSS
 from owner_jvlink_compare_ui import HTML as VAN_COMPARE_HTML, JS as VAN_COMPARE_JS, CSS as VAN_COMPARE_CSS
 from owner_gmail_setup_ui import HTML as GMAIL_SETUP_HTML, JS as GMAIL_SETUP_JS, CSS as GMAIL_SETUP_CSS
-from owner_win5_ui import HTML as WIN5_HTML, CSS as WIN5_CSS
+from owner_win5_ui import HTML as WIN5_HTML, CSS as WIN5_CSS, with_announced_schedule
+from owner_win5_schedule import next_schedule as next_win5_schedule
 from owner_forecast_delivery import decode_forecast, decode_plain_owner_snapshot, OwnerForecastError, ENV_KEY as OWNER_FORECAST_ENV_KEY
 from owner_live_notes import parse_live_notes, LiveNoteError, ENV_KEY as OWNER_LIVE_ENV_KEY
 from owner_mail_bridge import load_owner_live_notes, BridgeUnavailable, bridge_enabled
@@ -1685,7 +1686,10 @@ def create_app(settings=None):
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
                     or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'):
                 return response('404 Not Found', {'error': '本人専用サービスでのみ利用できます。'})
-            return response('200 OK', WIN5_HTML if path == '/owner-win5' else WIN5_CSS,
+            page = WIN5_HTML if path == '/owner-win5' else WIN5_CSS
+            if path == '/owner-win5' and settings.get('GITHUB_ACTIONS') != 'true':
+                page = with_announced_schedule(page, next_win5_schedule())
+            return response('200 OK', page,
                             'text/html; charset=utf-8' if path == '/owner-win5' else 'text/css; charset=utf-8')
         if method == 'GET' and path in ('/owner-preday-forecast', '/owner-preday-forecast.js', '/owner-preday-forecast.css'):
             page, mime = {
