@@ -67,7 +67,7 @@ class OwnerPrimaryNavigationTests(unittest.TestCase):
                 self.assertEqual(page.count('class="arc-owner-unified-nav"'), 1)
                 nav = page.split('class="arc-owner-unified-nav"', 1)[1].split("</nav>", 1)[0]
                 self.assertEqual(re.findall(r'href="([^"]+)"', nav), [
-                    "/", "/owner-preday-forecast", "/owner-100yen-review", "/owner-gmail-setup"
+                    "/owner-preday-forecast", WIN5_URL, "/owner-100yen-review", "/owner-gmail-setup"
                 ])
                 self.assertEqual(call(app, path, auth="")["status"], "303 See Other")
         for path in ("/app.css", "/owner-auto-forecast.css", "/owner-gmail-setup.css",
@@ -75,6 +75,20 @@ class OwnerPrimaryNavigationTests(unittest.TestCase):
             self.assertIn(b".arc-owner-unified-nav", call(app, path)["body"])
             self.assertEqual(call(app, path, auth="")["status"], "401 Unauthorized")
         self.assertNotIn("arc-owner-unified-nav", self.page(False))
+
+    def test_forecast_and_results_have_four_matching_tabs(self):
+        app = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1"})
+        for path in ("/owner-preday-forecast", "/owner-100yen-review"):
+            page = call(app, path)["body"].decode()
+            nav = page.split('class="arc-owner-bottom"', 1)[1].split("</nav>", 1)[0]
+            self.assertEqual(re.findall(r'href="([^"]+)"', nav), [
+                "/owner-preday-forecast", WIN5_URL, "/owner-100yen-review", "/owner-gmail-setup"
+            ])
+            self.assertIn('href="' + path + '" aria-current="page"', nav)
+            self.assertIn('rel="noopener noreferrer"', nav)
+            self.assertNotIn("ホーム", nav)
+        settings = call(app, "/owner-gmail-setup")["body"].decode()
+        self.assertIn("旧ホーム・詳細設定", settings)
 
     def test_home_keeps_release_check_and_other_tools_collapsed(self):
         for private in (True, False):
