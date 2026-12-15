@@ -1,5 +1,7 @@
 """Private iPhone Gmail setup is read-only and never exports credentials."""
 import sys
+import json
+from unittest.mock import patch
 import unittest
 from pathlib import Path
 
@@ -44,6 +46,49 @@ class SetupTests(unittest.TestCase):
         preview = create_app({**SETTINGS, "KEIBA_RENDER_PREVIEW_ONLY": "1"})
         preview_page = call(preview, "/owner-gmail-setup")["body"].decode()
         self.assertNotIn("srv-dbo1m515efls73cl39s0", preview_page)
+
+    def test_automation_readiness_is_private_and_config_only(self):
+        path = "/api/owner-automation-readiness"
+        config = {**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                  "KEIBA_RENDER_PREVIEW_ONLY": "0"}
+        app = create_app(config)
+        with patch("private_service.load_owner_live_notes",
+                   side_effect=AssertionError("No mail request")), \
+             patch("private_service.read_archived_day",
+                   side_effect=AssertionError("No archive request")):
+            reply = call(app, path)
+        self.assertEqual(reply["status"], "200 OK")
+        data = json.loads(reply["body"])
+        self.assertEqual(data["version"], "owner-automation-readiness-1")
+        self.assertFalse(data["mailConfigured"])
+        self.assertFalse(data["archiveConfigurationReady"])
+        self.assertIn("KEIBA_OWNER_RECEIPT_SIGNING_SECRET", data["missingEnvironmentKeys"])
+        self.assertEqual(data["externalRequests"], 0)
+        self.assertEqual(data["writes"], 0)
+        self.assertFalse(data["liveConnectionVerified"])
+        self.assertNotIn(SETTINGS["KEIBA_OWNER_PASSWORD"], reply["body"].decode())
+        self.assertEqual(call(app, path, auth="")["status"], "401 Unauthorized")
+        self.assertEqual(call(app, path, HTTP_X_KEIBA_REQUEST="")["status"], "403 Forbidden")
+        self.assertEqual(call(app, path, method="POST")["status"], "404 Not Found")
+        preview = create_app({**config, "KEIBA_RENDER_PREVIEW_ONLY": "1"})
+        self.assertEqual(call(preview, path)["status"], "404 Not Found")
+
+        secret = "synthetic-signing-key-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        url = "https://script.google.com/macros/s/" + "x" * 32 + "/exec"
+        configured = create_app({**config,
+            "KEIBA_MAIL_BRIDGE_URL": url, "KEIBA_MAIL_BRIDGE_TOKEN": "a" * 40,
+            "KEIBA_OWNER_GOOGLE_ARCHIVE_ENABLED": "1",
+            "KEIBA_OWNER_GOOGLE_ARCHIVE_URL": url,
+            "KEIBA_OWNER_GOOGLE_ARCHIVE_TOKEN": "b" * 40,
+            "KEIBA_OWNER_RECEIPT_SIGNING_SECRET": secret})
+        reply = call(configured, path)
+        data = json.loads(reply["body"])
+        self.assertTrue(data["mailConfigured"])
+        self.assertTrue(data["archiveConfigurationReady"])
+        self.assertEqual(data["missingEnvironmentKeys"], [])
+        self.assertFalse(data["liveConnectionVerified"])
+        for sensitive in (url, secret, "a" * 40, "b" * 40):
+            self.assertNotIn(sensitive, reply["body"].decode())
 
     def test_script_copy_is_private_read_only(self):
         app = create_app(SETTINGS)
