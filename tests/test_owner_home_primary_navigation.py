@@ -59,7 +59,7 @@ class OwnerPrimaryNavigationTests(unittest.TestCase):
         for path in ("/", "/owner-auto-forecast", "/owner-gmail-setup",
                      "/owner-jvlink-compare", "/owner-backup", "/owner-races",
                      "/my-scorecard", "/my-tickets", "/owner-decision-audit",
-                     "/owner-jrdb-day-research", "/day-pipeline", "/jrdb-mail-local"):
+                     "/owner-jrdb-day-research", "/day-pipeline", "/jrdb-mail-local", "/owner-win5"):
             with self.subTest(path=path):
                 response = call(app, path)
                 self.assertEqual(response["status"], "200 OK")
@@ -67,7 +67,7 @@ class OwnerPrimaryNavigationTests(unittest.TestCase):
                 self.assertEqual(page.count('class="arc-owner-unified-nav"'), 1)
                 nav = page.split('class="arc-owner-unified-nav"', 1)[1].split("</nav>", 1)[0]
                 self.assertEqual(re.findall(r'href="([^"]+)"', nav), [
-                    "/owner-preday-forecast", WIN5_URL, "/owner-100yen-review", "/owner-gmail-setup"
+                    "/owner-preday-forecast", "/owner-win5", "/owner-100yen-review", "/owner-gmail-setup"
                 ])
                 self.assertEqual(call(app, path, auth="")["status"], "303 See Other")
         for path in ("/app.css", "/owner-auto-forecast.css", "/owner-gmail-setup.css",
@@ -82,13 +82,29 @@ class OwnerPrimaryNavigationTests(unittest.TestCase):
             page = call(app, path)["body"].decode()
             nav = page.split('class="arc-owner-bottom"', 1)[1].split("</nav>", 1)[0]
             self.assertEqual(re.findall(r'href="([^"]+)"', nav), [
-                "/owner-preday-forecast", WIN5_URL, "/owner-100yen-review", "/owner-gmail-setup"
+                "/owner-preday-forecast", "/owner-win5", "/owner-100yen-review", "/owner-gmail-setup"
             ])
             self.assertIn('href="' + path + '" aria-current="page"', nav)
-            self.assertIn('rel="noopener noreferrer"', nav)
+            self.assertNotIn("github.io", nav)
             self.assertNotIn("ホーム", nav)
         settings = call(app, "/owner-gmail-setup")["body"].decode()
         self.assertIn("旧ホーム・詳細設定", settings)
+
+    def test_native_win5_has_active_tab_and_no_fabricated_prediction(self):
+        app = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                          "KEIBA_RENDER_PREVIEW_ONLY": "0"})
+        response = call(app, "/owner-win5")
+        self.assertEqual(response["status"], "200 OK")
+        page = response["body"].decode()
+        self.assertIn('href="/owner-win5" aria-current="page">WIN5', page)
+        self.assertIn("自動予想は未配信", page)
+        self.assertEqual(page.count('<th scope="row">WIN '), 5)
+        self.assertIn("旧WIN5記録を開く", page)
+        self.assertIn(b".arc-owner-unified-nav", call(app, "/owner-win5.css")["body"])
+        self.assertEqual(call(app, "/owner-win5", auth="")["status"], "303 See Other")
+        self.assertEqual(call(app, "/owner-win5.css", auth="")["status"], "401 Unauthorized")
+        preview = create_app({**SETTINGS, "KEIBA_RENDER_PREVIEW_ONLY": "1"})
+        self.assertEqual(call(preview, "/owner-win5")["status"], "404 Not Found")
 
     def test_home_keeps_release_check_and_other_tools_collapsed(self):
         for private in (True, False):
