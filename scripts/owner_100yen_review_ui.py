@@ -9,7 +9,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <title>ARC RACE｜100円仮想収支</title>
 <link rel="stylesheet" href="/owner-100yen-review.css"></head><body><main>
 <header class="arc-owner-brand"><div><strong>ARC RACE</strong><small>OWNER</small></div><svg class="arc-horse-mark" viewBox="0 0 144 100" aria-hidden="true" focusable="false"><path d="M9 83C26 25 69 7 113 18M17 88C40 46 72 28 116 32" fill="none" stroke="#59baff" stroke-width="4" stroke-linecap="round"/><path d="M75 54Q90 49 100 37L108 23L114 34L124 27L127 47L139 58Q143 64 136 72L123 76Q117 76 111 70L100 68Q94 77 93 90M100 37Q83 37 65 49Q78 48 90 44M94 43Q77 46 57 61Q78 59 88 53" fill="none" stroke="#a8dfff" stroke-width="3.8" stroke-linejoin="round" stroke-linecap="round"/><circle cx="126" cy="57" r="2" fill="#fff"/></svg><span>結果</span></header>
-<div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"></div>
+<div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"><button id="load" type="button">表示</button></div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
 <p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><section class="arc-total"><h2>本日の仮想収支</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
 <section><h2>各レース</h2><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="races"></div></section><section class="arc-paddock-effect"><h2>パドック補正の効果</h2><p class="muted">補正前・補正後の発走前固定記録と公式結果の対応が未確認のため、的中率の比較は未集計です。</p></section>
@@ -17,9 +17,9 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <button id="recentSaturday" type="button">直近の土曜を確認</button>
 <button id="recentSunday" type="button">直近の日曜を確認</button>
 </div>
-<button id="load" type="button">この日の100円仮想収支を確認</button>
+
 <p class="muted">直近の土日ボタンは日付選択と保存済み記録の再表示だけ。変則開催は日付を選んでください。新しいJRDBの有料照会や予想・購入はしません。</p>
-<p id="status" class="muted" role="status">開催日を選んで確認してください。</p><p class="muted">端末内だけの固定記録は、別端末・ブラウザでは見られない場合があります。<a href="/owner-backup">発走前記録のバックアップ・復元</a></p>
+<p class="muted">端末内だけの固定記録は、別端末・ブラウザでは見られない場合があります。<a href="/owner-backup">発走前記録のバックアップ・復元</a></p>
 <nav><a href="/owner-jrdb-day-research">全R研究へ</a></nav>
 <p class="notice"><strong>実購入・実際の払戻ではありません。</strong>
 発走前に保存・固定された買い目のみ1点100円で仮購入した計算です。
@@ -109,6 +109,7 @@ CSS += "body{background:#081321;color:#eff6ff;font-variant-numeric:tabular-nums}
 CSS += ".arc-result-tracks{display:flex;gap:5px;flex-wrap:wrap}.arc-result-tracks button{width:auto;flex:1 1 22%;min-width:64px;margin:0 0 7px;padding:6px 5px;background:#142c46;border:1px solid #456789;color:#e6f3ff}.arc-result-tracks button[aria-pressed=true]{background:linear-gradient(#1687ed,#0756ae);border-color:#8ed5ff}.arc-paddock-effect h2{border-left:4px solid #4cb8ff;padding-left:8px}.arc-total .stat:first-child strong{font-size:clamp(28px,9vw,43px)}.arc-total .stat:first-child{background:linear-gradient(120deg,#0c2636,#12453e);border-color:#438f80}.arc-total .stat strong{font-weight:800}.arc-total .stat small{font-size:12px}.arc-total .summary{gap:7px}"
 CSS += ".arc-owner-brand{gap:4px;padding:9px 8px}.arc-owner-brand>div{flex:0 1 auto;min-width:0}.arc-owner-brand strong{font-size:clamp(23px,6.7vw,33px);white-space:nowrap}.arc-horse-mark{flex:0 1 65px;min-width:32px;width:65px;height:47px;filter:drop-shadow(0 0 5px #287bc6)}.arc-owner-brand>span{white-space:nowrap;margin-left:auto}.arc-owner-bottom a{flex-direction:column;gap:2px;line-height:1.2}.arc-owner-bottom a::before{font-size:19px;line-height:1.15}.arc-owner-bottom a:nth-child(1)::before{content:'⌂'}.arc-owner-bottom a:nth-child(2)::before{content:'☷'}.arc-owner-bottom a:nth-child(3)::before{content:'▥'}.arc-owner-bottom a:nth-child(4)::before{content:'⚙'}.arc-date-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #385675;background:#0c1c30;border-radius:9px;padding:9px 10px;margin:8px 0;font-weight:800;font-size:15px}.arc-date-strip a{font-size:12px;font-weight:650}.arc-date-strip input{width:auto;min-width:0;margin:0;padding:5px;min-height:40px}.arc-owner-brand>span{color:#91e4c1;border-color:#52b990}"
 CSS += ".arc-review-state{font-size:12px;color:#b7ccdf;margin:4px 0}.arc-total{margin:7px 0;padding:10px}.arc-total h2{margin:0 0 5px}.arc-total .stat{padding:8px}.arc-total .stat:first-child{padding:10px}.arc-review-admin{border:1px solid #385675;margin:10px 0;background:#101f31}.arc-review-admin>summary{color:#9bcfff}.arc-date-strip input{font-size:16px}"
+CSS += ".arc-date-strip #load{width:auto;flex:0 0 auto;min-height:40px;margin:0;padding:6px 10px}.arc-date-strip label{white-space:nowrap}.arc-date-strip input{flex:1 1 auto;max-width:100%}#status{font-size:12px;margin:3px 0}"
 JS = r"""(()=>{'use strict';
 const $=id=>document.getElementById(id);
 const el=(tag,text,klass)=>{const v=document.createElement(tag);
