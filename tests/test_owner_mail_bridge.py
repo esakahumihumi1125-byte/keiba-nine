@@ -113,6 +113,43 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(sync["issue"], "calendar")
         self.assertNotIn(TOKEN, str(sync))
 
+    def test_same_day_signed_archive_supplies_missing_calendar(self):
+        from owner_receipt_archive import FLAG, SIGNING_KEY
+        from owner_prestart_receipt import _sign
+        secret = "synthetic-independent-signing-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        settings = {**SETTINGS, BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN,
+                    FLAG: "1", SIGNING_KEY: secret,
+                    "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                    "KEIBA_RENDER_PREVIEW_ONLY": "0", "GITHUB_ACTIONS": "false"}
+        snapshot = {"date": DATE, "track": "福島", "race": 1,
+                    "sourceKind": "prestart-locked", "actualPurchase": False,
+                    "lockedAt": DATE + "T08:00:00+09:00",
+                    "scheduledOffAt": DATE + "T00:45:00+00:00",
+                    "trifectaTickets": [[1, 2, 3]], "trioTickets": [],
+                    "scheduleVerified": False, "predictionVerified": False}
+        receipt = {"snapshot": snapshot, "signature": _sign(snapshot, secret)}
+        with patch("owner_receipt_archive.read_day", return_value=[receipt]) as read:
+            notes, sync = load_owner_live_notes(
+                settings, today=DATE, opener=lambda *_a, **_k: FakeResponse(feed()))
+            read.assert_called_once_with(settings, secret, DATE)
+            self.assertEqual(sync["status"], "接続済み")
+            self.assertFalse(sync["autoChangesToPicks"])
+            self.assertEqual(notes["races"][0]["paddock"], [3, 4, 5])
+        invalid = copy.deepcopy(receipt)
+        invalid["snapshot"]["scheduledOffAt"] = DATE + "T00:50:00+00:00"
+        with patch("owner_receipt_archive.read_day", return_value=[invalid]):
+            notes, sync = load_owner_live_notes(settings, today=DATE)
+            self.assertIsNone(notes)
+            self.assertEqual(sync["issue"], "calendar")
+        for flag in ("KEIBA_RENDER_PREVIEW_ONLY", "GITHUB_ACTIONS"):
+            value = "1" if flag == "KEIBA_RENDER_PREVIEW_ONLY" else "true"
+            with patch("owner_receipt_archive.read_day") as read:
+                notes, sync = load_owner_live_notes(
+                    {**settings, flag: value}, today=DATE)
+                read.assert_not_called()
+                self.assertIsNone(notes)
+                self.assertEqual(sync["issue"], "calendar")
+
     def test_stale_late_wrong_calendar_rejected(self):
         changes = [
             lambda d: d.update(date="2026-11-07"),
