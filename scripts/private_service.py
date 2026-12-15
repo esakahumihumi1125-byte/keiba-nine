@@ -1238,7 +1238,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 
 # Owner-only shared visual shell; never used for API, login or preview responses.
 _OWNER_NAV_PAGES = {
-    '/': 'home', '/owner-auto-forecast': 'forecast',
+    '/': 'forecast', '/owner-auto-forecast': 'forecast',
     '/owner-gmail-setup': 'settings', '/owner-jvlink-compare': 'settings',
     '/owner-backup': 'settings', '/owner-races': 'forecast',
     '/my-scorecard': 'forecast', '/my-tickets': 'records',
@@ -1264,17 +1264,24 @@ body main .arc-owner-unified-nav{position:fixed;bottom:0;left:50%;transform:tran
 body main .arc-owner-unified-nav a{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:8px;color:#c6d8ea;text-decoration:none;text-align:center;font-size:13px;font-weight:750;padding:0}
 body main .arc-owner-unified-nav a[aria-current=page]{background:#173d65;color:#91d0ff}
 body main .arc-owner-unified-nav a:focus-visible{outline:2px solid #91d0ff}
+body main .arc-owner-unified-nav a{flex-direction:column;gap:2px;line-height:1.2}
+body main .arc-owner-unified-nav a::before{font-size:19px;line-height:1.15}
+body main .arc-owner-unified-nav a:nth-child(1)::before{content:'☷'}
+body main .arc-owner-unified-nav a:nth-child(2)::before{content:'🏆'}
+body main .arc-owner-unified-nav a:nth-child(3)::before{content:'▥'}
+body main .arc-owner-unified-nav a:nth-child(4)::before{content:'⚙'}
 """
 def _owner_visual_shell(path, html):
     active = _OWNER_NAV_PAGES[path]
-    links = (('home', '/', 'ホーム'),
-             ('forecast', '/owner-preday-forecast', '予想'),
+    links = (('forecast', '/owner-preday-forecast', '予想'),
+             ('win5', 'https://esakahumihumi1125-byte.github.io/keiba-nine/keiba-nine-beta51-feed-record.html#win5', 'WIN5'),
              ('results', '/owner-100yen-review', '結果'),
-             ('settings', '/owner-gmail-setup', '連携設定'))
+             ('settings', '/owner-gmail-setup', '設定'))
     nav = '<nav class="arc-owner-unified-nav" aria-label="本人用共通メニュー">'
     for key, href, label in links:
         current = ' aria-current="page"' if key == active else ''
-        nav += '<a href="' + href + '"' + current + '>' + label + '</a>'
+        external = ' rel="noopener noreferrer"' if key == 'win5' else ''
+        nav += '<a href="' + href + '"' + current + external + '>' + label + '</a>'
     nav += '</nav>'
     return html.replace('</main>', nav + '</main>', 1)
 
@@ -1371,7 +1378,9 @@ def create_app(settings=None):
         if method == 'GET' and path == '/login':
             if valid:
                 return response('303 See Other', '', 'text/plain; charset=utf-8',
-                                extra=[('Location', '/')])
+                                extra=[('Location', '/owner-preday-forecast' if
+                                        settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1' and
+                                        settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1' else '/')])
             # If the password was accepted but this navigation lost its signed
             # cookie, explain the loop instead of silently showing a blank form.
             session_error = (
