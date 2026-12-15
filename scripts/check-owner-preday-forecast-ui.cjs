@@ -11,7 +11,7 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data()){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[];
  let clock=TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
@@ -25,6 +25,7 @@ function boot(serverReady=false,cache=null,serverData=data()){
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
    calls.push({url,options});
+   if(url.startsWith('/api/owner-archive-read?'))return {ok:true,json:async()=>archive||{archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],actualPurchase:false,officialScheduleVerified:false,captureAuditVerified:false,officialFeedConnected:false}};
    const signed=(track,race,decision,signature)=>({
     snapshot:{date:'2026-11-07',track,race,decision,
      lockedAt:'2026-11-07T09:00:00+09:00',
@@ -103,10 +104,31 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(auto.$('fpRaces').children.length,0);
  stale.date='2026-11-07';auto.poll();await tick();
  assert.equal(auto.$('fpRaces').children.length,1,'new delivery appears without button');
- assert.equal(auto.calls.length,6);
+ assert.equal(auto.calls.length,7);
  auto.doc.visibilityState='hidden';auto.poll();await tick();
- assert.equal(auto.calls.length,6,'hidden page does not fetch');
+ assert.equal(auto.calls.length,7,'hidden page does not fetch');
+ assert.equal(auto.$('arcArchiveFallback').hidden,true);
  assert.equal(auto.writes.length,0);
+ const archive={archiveEnabled:true,persistentStorageReady:true,available:true,raceCount:1,
+  actualPurchase:false,officialScheduleVerified:false,captureAuditVerified:false,officialFeedConnected:false,
+  receipts:[{signature:'a'.repeat(64),snapshot:{date:'2026-11-07',track:'東京',race:1,
+   sourceKind:'prestart-locked',actualPurchase:false,scheduleVerified:false,predictionVerified:false,
+   lockedAt:'2026-11-07T09:00:00+09:00',scheduledOffAt:'2026-11-07T12:00:00+09:00',
+   trifectaTickets:[[1,2,3]],trioTickets:[]}}]};
+ const archived=boot(false,null,data(),archive);await tick();
+ assert.equal(archived.$('arcArchiveFallback').hidden,false);
+ assert.match(archived.$('arcArchiveStatus').textContent,/固定済み1R/);
+ assert.equal(archived.$('arcArchiveRaces').children.length,1);
+ assert.equal(archived.$('fpRaces').children.length,0);
+ assert.equal(archived.$('arcSaveArea').hidden,true);
+ archived.poll();await tick();
+ assert.equal(archived.calls.filter(x=>x.url.startsWith('/api/owner-archive-read?')).length,1);
+ assert.equal(archived.writes.length,0);
+ const badArchive=JSON.parse(JSON.stringify(archive));
+ badArchive.receipts[0].snapshot.trifectaTickets=[[1,1,3]];
+ const rejectedArchive=boot(false,null,data(),badArchive);await tick();
+ assert.equal(rejectedArchive.$('arcArchiveRaces').children.length,0);
+ assert.match(rejectedArchive.$('arcArchiveStatus').textContent,/未確認/);
  const partial=data();partial.races=partial.races.filter(r=>r.track==='東京');
  const protectedView=boot(true,JSON.stringify(data()),partial),pv=protectedView.$;
  await tick();
