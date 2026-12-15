@@ -203,6 +203,15 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.equal(monday.get('day').value,'2026-11-15');
  assert.equal(monday.requests.length,mondayReads+4);
  assert.equal(monday.storage.size,0);
+ monday.get('day').value='2026-11-07';
+ await monday.get('day').onchange({type:'change'});
+ assert.equal(monday.requests.length,mondayReads+6,'calendar selection loads once');
+ assert.ok(monday.requests.slice(-2).every(x=>x.url.endsWith('date=2026-11-07')));
+ assert.match(monday.get('status').textContent,/未登録/);
+ monday.get('day').value='';
+ await monday.get('day').onchange({type:'change'});
+ assert.equal(monday.requests.length,mondayReads+6,'invalid date does not fetch');
+ assert.equal(monday.storage.size,0);
  // Saturday JST defaults to Saturday, never a future Sunday.
  const saturday=boot('',null,null,null,null,null,null,'2026-11-20T23:10:00Z');
  await new Promise(r=>setImmediate(r));
