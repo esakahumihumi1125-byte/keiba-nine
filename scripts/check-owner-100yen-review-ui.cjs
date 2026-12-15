@@ -834,6 +834,8 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.equal(statByLabel(d,'固定済み100円仮想投資（結果待ち含む）'),'7,000円');
  assert.equal(statByLabel(d,'仮想投資（結果確認済みのみ）'),'4,000円');
  assert.equal(statByLabel(d,'仮想回収率'),'0.0%');
+ assert.equal(statByLabel(pendingSigned,'3連単的中率（確認済みのみ）'),'未集計');
+ assert.equal(statByLabel(d,'3連単的中率（確認済みのみ）'),'0.0%（0/1R）');
  // Results awaiting verification must not count as realized loss or ROI.
  const badStake=boot('?date=2099-01-02',{...fake,pendingStakeYen:-100});
  await new Promise(r=>setImmediate(r));
