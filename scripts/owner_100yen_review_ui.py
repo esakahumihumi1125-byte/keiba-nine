@@ -8,8 +8,9 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="theme-color" content="#09172b">
 <title>ARC RACE｜100円仮想収支</title>
 <link rel="stylesheet" href="/owner-100yen-review.css"></head><body><main>
-<nav><a href="/">← 本人用ホーム</a><a href="/owner-jrdb-day-research">全R研究へ</a></nav>
-<h1>ARC RACE <small>本人用・100円仮想収支</small></h1>
+<header class="arc-owner-brand"><div><strong>ARC RACE</strong><small>OWNER</small></div><span>結果</span></header>
+<h1>本人用・100円仮想収支</h1>
+<nav><a href="/owner-jrdb-day-research">全R研究へ</a></nav>
 <p class="notice"><strong>実購入・実際の払戻ではありません。</strong>
 発走前に保存・固定された買い目のみ1点100円で仮購入した計算です。
 公式結果を独立確認できないレースは「結果待ち」のまま保留し、
@@ -24,15 +25,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p id="status" class="muted" role="status">開催日を選んで確認してください。</p><p class="muted">端末内だけの固定記録は、別端末・ブラウザでは見られない場合があります。<a href="/owner-backup">発走前記録のバックアップ・復元</a></p></section>
 <section><h2>発走前予想の検証状況</h2>
 <p id="accuracyCoverage" class="muted" role="status"></p></section>
-<section><h2>全体の集計</h2>
-<div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
-<section><h2>サーバーに発走前保存した79点予想</h2>
-<button type="button" id="archive79Review">この日のJRA結果と参考照合</button>
-<button type="button" id="archiveConnectionCheck">2項目・79点の発走前保存を確認</button>
-<p class="muted" id="archiveConnectionResult" role="status"></p>
-<p class="muted" id="archive79Status" role="status"></p></section>
-<div id="research79Index"></div>
-<section><h2>全体の集計</h2>
+<section class="arc-total"><h2>本日の仮想収支</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
 <section><h2>競馬場別</h2><div id="venue"></div></section>
 <section><h2>各レース</h2><div id="races"></div></section>
@@ -81,6 +74,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 </details>
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
+<nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/">ホーム</a><a href="/owner-preday-forecast">予想</a><a href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">連携設定</a></nav>
 </main><script src="/owner-100yen-review.js?v=20261213-review-evidence" defer></script></body></html>"""
 
 CSS = """*{box-sizing:border-box}html{color-scheme:dark}
@@ -112,6 +106,7 @@ td:first-child,th:first-child{text-align:left}th{font-size:12px;color:#eace91}
 @media(max-width:370px){.summary{grid-template-columns:1fr}td,th{font-size:12px}}
 """
 
+CSS += "body{background:#081321;color:#eff6ff;font-variant-numeric:tabular-nums}main{padding:16px 12px 104px}a{color:#9bcfff}h1{color:#eaf4ff;font-size:19px;margin:12px 0}section,details{background:linear-gradient(155deg,#12283e,#0c1c30);border-color:#385675}button{background:#1261b7;color:#fff;border:1px solid #4c9de5}details summary,th{color:#b6d9ff}.stat{background:#0c2035;border-color:#385675}.stat strong{color:#eff6ff;overflow-wrap:anywhere}.arc-total{border-color:#468bbf}.arc-total .stat:first-child{grid-column:1/-1;background:#102e39;border-color:#367c8a}.arc-total .stat:first-child strong{font-size:clamp(25px,8vw,36px)}.arc-profit-positive strong{color:#73dfad}.arc-profit-negative strong{color:#ff9e9e}.arc-owner-brand{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 12px;border-bottom:1px solid #365473;background:linear-gradient(140deg,#102c49,#081321);border-radius:12px}.arc-owner-brand strong{font-size:clamp(25px,7vw,34px);font-style:italic;font-weight:900;letter-spacing:.025em;color:#d8efff;text-shadow:0 0 16px #2577c5}.arc-owner-brand small{display:block;color:#a8cbe8;letter-spacing:.28em;font-weight:700}.arc-owner-brand span{border:1px solid #58b4ff;border-radius:8px;padding:6px 12px;color:#c6e8ff;font-weight:800}.arc-owner-bottom{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,760px);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:#0a192b;border-top:1px solid #365473;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));z-index:40}.arc-owner-bottom a{display:flex;align-items:center;justify-content:center;text-align:center;min-height:48px;border-radius:8px;color:#c6d8ea;text-decoration:none;font-size:13px;font-weight:750}.arc-owner-bottom a[aria-current=page]{background:#173d65;color:#91d0ff}.arc-owner-bottom a:focus-visible{outline:2px solid #91d0ff}"
 JS = r"""(()=>{'use strict';
 const $=id=>document.getElementById(id);
 const el=(tag,text,klass)=>{const v=document.createElement(tag);
@@ -220,13 +215,14 @@ function draw(input,day,signed){
  }else{
   accuracy.textContent='署名付き研究記録 '+v.races.length+'R。JRAの発走時刻と確定結果の独立確認が未接続のため、精度検証は未集計です。';
  }
- total.append(stat('結果確認済み',v.reviewedRaces+'R'),
+ const profit=stat('仮想収支',v.reviewedRaces?yen(v.totalProfitYen):'未確定');
+ if(v.reviewedRaces&&v.totalProfitYen!==0)profit.className+=' '+(v.totalProfitYen>0?'arc-profit-positive':'arc-profit-negative');
+ total.append(profit,stat('結果確認済み',v.reviewedRaces+'R'),
   stat('結果待ち',v.pendingRaces+'R'),
   stat('固定済み100円仮想投資（結果待ち含む）',
    yen(v.totalInvestedYen+v.pendingStakeYen)),
   stat('仮想投資（結果確認済みのみ）',v.reviewedRaces?yen(v.totalInvestedYen):'未集計'),
   stat('仮想払戻（確認済みのみ）',v.reviewedRaces?yen(v.totalReturnedYen):'未集計'),
-  stat('仮想収支',v.reviewedRaces?yen(v.totalProfitYen):'未確定'),
   stat('仮想回収率',pct(v.roiPercent)),
   stat('1着候補の的中',eligible?v.firstCandidateHits+'/'+eligible+'R':'未集計'));
  $('coverage').textContent='結果待ち '+yen(v.pendingStakeYen)+'分の買い目は確定集計の対象外。'+v.note;
