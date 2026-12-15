@@ -1236,6 +1236,49 @@ window.addEventListener('pageshow',inspectRelease);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')inspectRelease()});
 })();"""
 
+# Owner-only shared visual shell; never used for API, login or preview responses.
+_OWNER_NAV_PAGES = {
+    '/': 'home', '/owner-auto-forecast': 'forecast',
+    '/owner-gmail-setup': 'settings', '/owner-jvlink-compare': 'settings',
+    '/owner-backup': 'settings', '/owner-races': 'forecast',
+    '/my-scorecard': 'forecast', '/my-tickets': 'records',
+    '/owner-decision-audit': 'results', '/owner-jrdb-day-research': 'forecast',
+    '/day-pipeline': 'settings', '/jrdb-mail-local': 'settings',
+}
+_OWNER_NAV_STYLES = frozenset((
+    '/app.css', '/owner-auto-forecast.css', '/owner-gmail-setup.css',
+    '/owner-jvlink-compare.css', '/owner-backup.css', '/owner-race-workbench.css',
+    '/owner-scorecard.css', '/my-tickets.css', '/owner-decision-audit.css',
+    '/owner-jrdb-day-research.css', '/day-pipeline.css', '/jrdb-mail-local.css',
+))
+_OWNER_NAV_CSS = """
+body{background:#081321;color:#eff6ff}
+body main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
+body main a{color:#9bcfff}
+body main h1{color:#eaf4ff}
+body main button:not(:disabled){background-color:#1261b7;color:#fff;border-color:#4c9de5}
+body main .owner-main-action{background:#1261b7;color:#fff;border-color:#4c9de5}
+body main .owner-home-four a{background:#123653;color:#eff6ff;border-color:#4c9de5}
+body main .arc-brand{border-color:#385675}
+body main .arc-owner-unified-nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,740px);box-sizing:border-box;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:#0a192b;border-top:1px solid #365473;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));z-index:40}
+body main .arc-owner-unified-nav a{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:8px;color:#c6d8ea;text-decoration:none;text-align:center;font-size:13px;font-weight:750;padding:0}
+body main .arc-owner-unified-nav a[aria-current=page]{background:#173d65;color:#91d0ff}
+body main .arc-owner-unified-nav a:focus-visible{outline:2px solid #91d0ff}
+"""
+def _owner_visual_shell(path, html):
+    active = _OWNER_NAV_PAGES[path]
+    links = (('home', '/', 'ホーム'),
+             ('forecast', '/owner-preday-forecast', '予想'),
+             ('results', '/owner-100yen-review', '結果'),
+             ('settings', '/owner-gmail-setup', '連携設定'))
+    nav = '<nav class="arc-owner-unified-nav" aria-label="本人用共通メニュー">'
+    for key, href, label in links:
+        current = ' aria-current="page"' if key == active else ''
+        nav += '<a href="' + href + '"' + current + '>' + label + '</a>'
+    nav += '</nav>'
+    return html.replace('</main>', nav + '</main>', 1)
+
+
 def create_app(settings=None):
     settings = dict(os.environ if settings is None else settings)
     password = settings.get('KEIBA_OWNER_PASSWORD', '')
@@ -1261,6 +1304,15 @@ def create_app(settings=None):
 
     def app(environ, start_response):
         def response(code, data, content_type='application/json; charset=utf-8', extra=()):
+            if (code == '200 OK' and isinstance(data, str)
+                    and settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
+                    and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'
+                    and environ.get('REQUEST_METHOD', 'GET') == 'GET'):
+                visual_path = environ.get('PATH_INFO', '/')
+                if content_type.startswith('text/html') and visual_path in _OWNER_NAV_PAGES:
+                    data = _owner_visual_shell(visual_path, data)
+                elif content_type.startswith('text/css') and visual_path in _OWNER_NAV_STYLES:
+                    data += _OWNER_NAV_CSS
             raw = json.dumps(data, ensure_ascii=False).encode() if content_type.startswith('application/json') else data.encode()
             headers = [('Content-Type', content_type), ('Content-Length', str(len(raw))),
                        ('Cache-Control', 'no-store, private'), ('Pragma', 'no-cache'),
