@@ -11,7 +11,7 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data()){
+function boot(serverReady=false,cache=null,serverData=data(),clock='2026-11-07T01:00:00Z',livePaddock=[5,6],observed='11:45'){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[];
  if(cache!==null)store.set(KEY,cache);
  const node=()=>({textContent:'',value:'',files:[],children:[],checked:false,
@@ -19,7 +19,7 @@ function boot(serverReady=false,cache=null,serverData=data()){
   replaceChildren(...a){this.children=[...a]}});
  const $=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)};
  vm.runInNewContext(js,{document:{getElementById:$,createElement:node},
-  Date:TestDate,JSON,Set,Map,Number,String,Error,URLSearchParams,console,
+  Date:class extends TestDate {constructor(...args){super(...(args.length?args:[clock]));}static now(){return Date.parse(clock);}},JSON,Set,Map,Number,String,Error,URLSearchParams,console,
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
    calls.push({url,options});
@@ -81,7 +81,7 @@ function boot(serverReady=false,cache=null,serverData=data()){
    }:{available:false,evidence:null}):url==='/api/owner-live-notes'?(serverReady?{
     available:true,notes:{date:'2026-11-07',sourceKind:'owner-edited-live-brief',
      officialJraVerified:false,predictionReady:false,races:[{track:'東京',race:1,
-      time:'12:00',observedAt:'11:45',ground:'稍重',paddock:[5,6],note:'試験用の短い観察メモ'}]}
+      time:'12:00',observedAt:observed,ground:'稍重',paddock:livePaddock,note:'試験用の短い観察メモ'}]}
    }:{available:false,notes:null}):(serverReady?{
     available:true,forecast:{...serverData,sourceKind:'owner-private-authored-preday',
       predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length}
@@ -109,6 +109,28 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  await tick();
  assert.equal(partialOnly.$('fpVenueTabs').children.length,1,'partial server is still visible without a fuller cache');
  assert.match(partialOnly.$('fpSummary').textContent,/全12R/);
+ const getPaddockBox=view=>view.$('fpRaces').children[0].children.find(x=>x.className==='live-brief');
+ const getComparison=view=>getPaddockBox(view).children.find(x=>x.className==='paddock-research');
+ const valid=boot(true,null,data(),'2026-11-07T02:50:00Z',[5,6,9]);
+ await tick();
+ const comparison=getComparison(valid);
+ assert.ok(comparison,'valid prestart observation produces research comparison');
+ assert.match(comparison.children[1].textContent,/1 > 2 > 3 > 4 > 5 > 6 > 7/);
+ assert.match(comparison.children[2].textContent,/1 > 2 > 3 > 5 > 4 > 6 > 7/);
+ assert.match(comparison.children[3].textContent,/順位上昇：5／順位変動で下降：4/);
+ assert.match(comparison.children[4].textContent,/候補外.*9/);
+ assert.equal(valid.writes.length,0,'paddock research does not persist or modify original records');
+ for(const [clock,picks,observed] of [
+  ['2026-11-07T01:00:00Z',[5,6],'11:45'],
+  ['2026-11-07T03:00:00Z',[5,6],'11:45'],
+  ['2026-11-07T02:50:00Z',[5,6],'11:00'],
+  ['2026-11-07T02:50:00Z',[5,5],'11:45'],
+  ['2026-11-07T02:50:00Z',[10],'11:45']]){
+  const bad=boot(true,null,data(),clock,picks,observed);
+  await tick();
+  assert.equal(getComparison(bad),undefined,'invalid/future/late/stale observation is not scored');
+  assert.equal(bad.writes.length,0);
+ }
  const server=boot(true),se=server.$;
  await tick();
  assert.equal(se('fpRaces').children.length,12,'open with all 12R for the selected venue');
