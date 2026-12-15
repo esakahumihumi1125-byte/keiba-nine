@@ -127,6 +127,28 @@ def fetch_mail_brief(settings, expected_date, race_times, opener=urlopen):
         raise BridgeUnavailable("Remote source unavailable") from exc
 
 
+def _archived_race_times(settings, today):
+    """Use only today's independently signature-checked stored race coordinates."""
+    from owner_receipt_archive import (archive_enabled, archive_signing_secret,
+                                       read_day, ArchiveUnavailable)
+    from owner_prestart_receipt import verify_preview_receipts, ReceiptError
+    if (settings.get("KEIBA_RENDER_PRIVATE_ONLY") != "1"
+            or settings.get("KEIBA_RENDER_PREVIEW_ONLY") == "1"
+            or settings.get("GITHUB_ACTIONS") == "true"
+            or not archive_enabled(settings)):
+        return {}
+    try:
+        secret = archive_signing_secret(settings)
+        records = read_day(settings, secret, today)
+        verify_preview_receipts(records, secret, today)
+        return {(r["snapshot"]["track"], r["snapshot"]["race"]):
+                datetime.fromisoformat(r["snapshot"]["scheduledOffAt"])
+                .astimezone(ZoneInfo("Asia/Tokyo")).strftime("%H:%M")
+                for r in records}
+    except (ArchiveUnavailable, ReceiptError, ValueError, TypeError, KeyError):
+        return {}
+
+
 def load_owner_live_notes(settings, *, today=None, opener=urlopen):
     """Merge today-only manual and remote briefs, latest prestart mail wins."""
     today = today or datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
@@ -150,9 +172,12 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
             raw_packed = settings.get(ENV_KEY, "")
             forecast = (decode_plain_owner_snapshot(raw_plain) if raw_plain
                         else decode_forecast(raw_packed) if raw_packed else None)
-            if not forecast or forecast["date"] != today:
+            if forecast and forecast["date"] == today:
+                times = {(r["track"], r["race"]): r["time"] for r in forecast["races"]}
+            else:
+                times = _archived_race_times(settings, today)
+            if not times:
                 raise BridgeUnavailable("No matching race calendar")
-            times = {(r["track"], r["race"]): r["time"] for r in forecast["races"]}
             remote = fetch_mail_brief(settings, today, times, opener=opener)
             if remote:
                 merged = {(r["track"], r["race"]): r for r in (
