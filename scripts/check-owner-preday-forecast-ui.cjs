@@ -110,6 +110,20 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(auto.calls.length,7,'hidden page does not fetch');
  assert.equal(auto.$('arcArchiveFallback').hidden,true);
  assert.equal(auto.writes.length,0);
+ const older=data();older.date='2026-11-04';
+ const newerCache=data();newerCache.date='2026-11-06';
+ const preservePast=boot(true,JSON.stringify(newerCache),older);await tick();
+ assert.match(preservePast.$('fpCloudStatus').textContent,/端末内の2026-11-06/);
+ assert.match(preservePast.$('fpSummary').textContent,/2026-11-06/);
+ assert.equal(preservePast.$('fpRaces').children.length,0);
+ assert.equal(preservePast.store.get(KEY),JSON.stringify(newerCache));
+ assert.equal(preservePast.writes.length,0);
+ const sameDatePartial=data();sameDatePartial.date='2026-11-06';
+ sameDatePartial.races=sameDatePartial.races.filter(r=>r.track==='東京');
+ const preservePastPartial=boot(true,JSON.stringify(newerCache),sameDatePartial);await tick();
+ assert.match(preservePastPartial.$('fpCloudStatus').textContent,/未配信のR/);
+ assert.equal(preservePastPartial.store.get(KEY),JSON.stringify(newerCache));
+ assert.equal(preservePastPartial.writes.length,0);
  const archive={archiveEnabled:true,persistentStorageReady:true,available:true,raceCount:1,
   actualPurchase:false,officialScheduleVerified:false,captureAuditVerified:false,officialFeedConnected:false,
   receipts:[{signature:'a'.repeat(64),snapshot:{date:'2026-11-07',track:'東京',race:1,
