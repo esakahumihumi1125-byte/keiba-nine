@@ -33,6 +33,18 @@ class SetupTests(unittest.TestCase):
         self.assertNotIn("KEIBA_MAIL_BRIDGE_TOKEN", js)
         self.assertIn("X-Keiba-Request", js)
 
+    def test_live_owner_setup_targets_current_service(self):
+        live = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                           "KEIBA_RENDER_PREVIEW_ONLY": "0"})
+        page = call(live, "/owner-gmail-setup")["body"].decode()
+        self.assertIn('href="https://dashboard.render.com/web/srv-dbo1m515efls73cl39s0" target="_blank" rel="noopener noreferrer">本人用Renderの設定を開く', page)
+        self.assertIn("既に連携を設定した方", page)
+        self.assertIn("旧Renderの設定", page)
+        self.assertNotIn(SETTINGS["KEIBA_OWNER_PASSWORD"], page)
+        preview = create_app({**SETTINGS, "KEIBA_RENDER_PREVIEW_ONLY": "1"})
+        preview_page = call(preview, "/owner-gmail-setup")["body"].decode()
+        self.assertNotIn("srv-dbo1m515efls73cl39s0", preview_page)
+
     def test_script_copy_is_private_read_only(self):
         app = create_app(SETTINGS)
         path = "/api/owner-gmail-script-code"
