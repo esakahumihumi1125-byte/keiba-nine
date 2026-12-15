@@ -53,6 +53,29 @@ class OwnerPrimaryNavigationTests(unittest.TestCase):
         self.assertIn("補助機能・過去の研究画面を開く", page)
         self.assertIn('href="/owner-backup"', page)
 
+    def test_private_shared_navigation_and_theme(self):
+        app = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                          "JRDB_PRIVATE_ENABLED": "1"})
+        for path in ("/", "/owner-auto-forecast", "/owner-gmail-setup",
+                     "/owner-jvlink-compare", "/owner-backup", "/owner-races",
+                     "/my-scorecard", "/my-tickets", "/owner-decision-audit",
+                     "/owner-jrdb-day-research", "/day-pipeline", "/jrdb-mail-local"):
+            with self.subTest(path=path):
+                response = call(app, path)
+                self.assertEqual(response["status"], "200 OK")
+                page = response["body"].decode()
+                self.assertEqual(page.count('class="arc-owner-unified-nav"'), 1)
+                nav = page.split('class="arc-owner-unified-nav"', 1)[1].split("</nav>", 1)[0]
+                self.assertEqual(re.findall(r'href="([^"]+)"', nav), [
+                    "/", "/owner-preday-forecast", "/owner-100yen-review", "/owner-gmail-setup"
+                ])
+                self.assertEqual(call(app, path, auth="")["status"], "303 See Other")
+        for path in ("/app.css", "/owner-auto-forecast.css", "/owner-gmail-setup.css",
+                     "/my-tickets.css", "/owner-backup.css"):
+            self.assertIn(b".arc-owner-unified-nav", call(app, path)["body"])
+            self.assertEqual(call(app, path, auth="")["status"], "401 Unauthorized")
+        self.assertNotIn("arc-owner-unified-nav", self.page(False))
+
     def test_home_keeps_release_check_and_other_tools_collapsed(self):
         for private in (True, False):
             page = self.page(private)
