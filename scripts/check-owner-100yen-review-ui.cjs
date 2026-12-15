@@ -821,12 +821,18 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  ]));
  await pendingSigned.get('load').onclick();
  assert.match(pendingSigned.get('accuracyCoverage').textContent,/署名付き研究記録 1R。.*精度検証は未集計/);
- assert.deepEqual(pendingSigned.get('summary').children.slice(3,5).map(cell=>cell.children[1].textContent),
-  ['未集計','未集計']);
- const dashboard=d.get('summary').children;
- assert.equal(dashboard[2].children[1].textContent,'7,000円');
- assert.equal(dashboard[3].children[1].textContent,'4,000円');
- assert.equal(dashboard[6].children[1].textContent,'0.0%');
+ const statByLabel=(view,label)=>{
+  const cell=view.get('summary').children.find(x=>x.children[0].textContent===label);
+  assert.ok(cell,'missing summary metric: '+label);
+  return cell.children[1].textContent;
+ };
+ assert.equal(statByLabel(pendingSigned,'仮想投資（結果確認済みのみ）'),'未集計');
+ assert.equal(statByLabel(pendingSigned,'仮想払戻（確認済みのみ）'),'未集計');
+ assert.equal(statByLabel(pendingSigned,'仮想収支'),'未確定');
+ assert.equal(d.get('summary').children[0].children[0].textContent,'仮想収支');
+ assert.equal(statByLabel(d,'固定済み100円仮想投資（結果待ち含む）'),'7,000円');
+ assert.equal(statByLabel(d,'仮想投資（結果確認済みのみ）'),'4,000円');
+ assert.equal(statByLabel(d,'仮想回収率'),'0.0%');
  // Results awaiting verification must not count as realized loss or ROI.
  const badStake=boot('?date=2099-01-02',{...fake,pendingStakeYen:-100});
  await new Promise(r=>setImmediate(r));
