@@ -11,7 +11,7 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[];
  let clock=TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
@@ -25,6 +25,7 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null){
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
    calls.push({url,options});
+   if(url==='/api/owner-live-notes'&&archiveLive)return {ok:true,json:async()=>archiveLive};
    if(url.startsWith('/api/owner-archive-read?'))return {ok:true,json:async()=>archive||{archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],actualPurchase:false,officialScheduleVerified:false,captureAuditVerified:false,officialFeedConnected:false}};
    const signed=(track,race,decision,signature)=>({
     snapshot:{date:'2026-11-07',track,race,decision,
@@ -124,6 +125,23 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  archived.poll();await tick();
  assert.equal(archived.calls.filter(x=>x.url.startsWith('/api/owner-archive-read?')).length,1);
  assert.equal(archived.writes.length,0);
+ const archiveLive={available:true,notes:{date:'2026-11-07',
+  sourceKind:'owner-edited-live-brief',officialJraVerified:false,predictionReady:false,
+  races:[{track:'東京',race:1,time:'12:00',observedAt:'09:45',
+   ground:'良',paddock:[5,6],note:'合成テスト'}]}};
+ const liveArchive=boot(false,null,data(),archive,archiveLive);await tick();
+ const archiveCard=liveArchive.$('arcArchiveRaces').children[0];
+ assert.match(archiveCard.children[2].textContent,/パドック参考：5・6/);
+ assert.match(archiveCard.children[1].textContent,/1 → 2 → 3/);
+ archiveLive.notes.races[0].time='12:05';
+ liveArchive.poll();await tick();
+ assert.match(archiveCard.children[2].textContent,/未確認/);
+ assert.equal(liveArchive.writes.length,0);
+ archiveLive.notes.races[0].time='12:00';
+ archiveLive.notes.races[0].observedAt='12:00';
+ liveArchive.poll();await tick();
+ assert.match(archiveCard.children[2].textContent,/未確認/);
+ assert.equal(liveArchive.writes.length,0);
  const badArchive=JSON.parse(JSON.stringify(archive));
  badArchive.receipts[0].snapshot.trifectaTickets=[[1,1,3]];
  const rejectedArchive=boot(false,null,data(),badArchive);await tick();
