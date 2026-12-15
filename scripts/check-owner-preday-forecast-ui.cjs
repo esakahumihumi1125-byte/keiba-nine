@@ -217,6 +217,30 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(firstRank[1].children[0].textContent,'1');
  assert.equal(firstRank[2].textContent,'未評価');
  assert.equal(firstRank[3].textContent,'—');
+ assert.equal(firstRank[5].textContent,'—','future observation cannot affect comparison');
+ const upcoming=data();
+ upcoming.races[0].time='10:15';
+ const live={available:true,notes:{date:'2026-11-07',
+  sourceKind:'owner-edited-live-brief',officialJraVerified:false,predictionReady:false,
+  races:[{track:'東京',race:1,time:'10:15',observedAt:'09:55',
+   ground:'良',paddock:[2,4,9],note:'合成テスト'}]}};
+ const comp=boot(true,null,upcoming,null,live);await tick();
+ const getTable=()=>comp.$('fpRaces').children[0].children.find(x=>x.className==='arc-rank-table');
+ const moves=()=>getTable().children[1].children.map(row=>row.children[5].textContent);
+ assert.equal(JSON.stringify(moves()),JSON.stringify(['↓1','↑1','↓1','↑1','±0','±0','±0']));
+ assert.equal(getTable().children[1].children[0].children[1].children[0].textContent,'1','original rank unchanged');
+ assert.equal(comp.writes.length,0);
+ live.notes.races[0].observedAt='09:40';
+ comp.poll();await tick();
+ assert.ok(moves().every(n=>n==='—'),'stale observation ignored');
+ live.notes.races[0].observedAt='10:05';
+ comp.poll();await tick();
+ assert.ok(moves().every(n=>n==='—'),'future observation ignored');
+ live.notes.races[0].observedAt='09:55';
+ live.notes.races[0].paddock=[2,2];
+ comp.poll();await tick();
+ assert.ok(moves().every(n=>n==='—'),'duplicate numbers rejected');
+ assert.equal(comp.writes.length,0);
  const alternative=firstCard.children.find(x=>x.className==='selective');
  assert.ok(alternative,'an alternative selective individual-ticket view appears');
  assert.match(alternative.children[0].textContent,/10点/);
