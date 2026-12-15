@@ -13,13 +13,15 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
  })))}); 
 function boot(serverReady=false,cache=null,serverData=data()){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[];
+ let clock=TestDate.now(),interval=null;
+ const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
  if(cache!==null)store.set(KEY,cache);
  const node=()=>({textContent:'',value:'',files:[],children:[],checked:false,
   onclick:null,onchange:null,setAttribute(k,v){this[k]=v},append(...a){this.children.push(...a)},
   replaceChildren(...a){this.children=[...a]}});
  const $=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)};
- vm.runInNewContext(js,{document:{getElementById:$,createElement:node},
-  Date:TestDate,JSON,Set,Map,Number,String,Error,URLSearchParams,console,
+ vm.runInNewContext(js,{document:doc,setInterval:(fn,ms)=>{assert.equal(ms,60000);interval=fn;},
+  Date:class extends TestDate{static now(){return clock;}},JSON,Set,Map,Number,String,Error,URLSearchParams,console,
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
    calls.push({url,options});
@@ -91,10 +93,20 @@ function boot(serverReady=false,cache=null,serverData=data()){
    setItem(k,v){writes.push(k);store.set(k,v)},
    removeItem(k){writes.push('remove:'+k);store.delete(k)}},
   confirm:()=>true});
- return {$,store,writes,calls};
+ return {$,store,writes,calls,doc,poll:()=>{clock+=60000;interval();}};
 }
 async function tick(){await new Promise(resolve=>setImmediate(resolve));}
 (async()=>{
+ const stale=data();stale.date='2026-11-06';
+ const auto=boot(true,null,stale);await tick();
+ assert.match(auto.$('fpCloudStatus').textContent,/最新開催日の予想は未配信/);
+ assert.equal(auto.$('fpRaces').children.length,0);
+ stale.date='2026-11-07';auto.poll();await tick();
+ assert.equal(auto.$('fpRaces').children.length,1,'new delivery appears without button');
+ assert.equal(auto.calls.length,6);
+ auto.doc.visibilityState='hidden';auto.poll();await tick();
+ assert.equal(auto.calls.length,6,'hidden page does not fetch');
+ assert.equal(auto.writes.length,0);
  const partial=data();partial.races=partial.races.filter(r=>r.track==='東京');
  const protectedView=boot(true,JSON.stringify(data()),partial),pv=protectedView.$;
  await tick();
