@@ -1459,13 +1459,16 @@ $('archive79Review').onclick=async()=>{
 };
 const dayOfWeek=new Date(today+'T12:00:00Z').getUTCDay();
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
-$('day').onchange=()=>{
+$('day').onchange=(event)=>{
  resultReportsRequest++;resultReportsButton.disabled=false;
  $('jraResultReportsStatus').textContent='';
  $('jraResultReportLinks').replaceChildren();
  request++;resetArchiveReview();$('load').disabled=false;clear();
  $('status').textContent='開催日を選んで確認してください。';
  clearPreliminary();clearJraCandidate();
+ // A native date selection loads the existing read-only review directly.
+ // Programmatic reset (weekend shortcuts) still delegates to one explicit load.
+ if(event?.type==='change'&&validDay($('day').value))return $('load').onclick();
 };
 function chooseRecentWeekend(weekday){
  $('day').value=recentWeekendDate(weekday);
