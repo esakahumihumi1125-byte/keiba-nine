@@ -121,12 +121,18 @@ class OwnerForecastFreshnessTests(unittest.TestCase):
         self.assertIn("過去の開催日の予想は自動的に非表示", HTML)
 
     def test_race_navigation_not_buried_under_diagnostics(self):
-        start = HTML.index('<details class="forecast-tools" id="fpTools">')
         nav = HTML.index('id="fpVenueTabs"')
-        self.assertLess(start, HTML.index('id="fpFreezeAll"'))
-        self.assertLess(HTML.index('id="fpJraAdvance"'), nav)
-        self.assertIn('</details><div class="venue-tabs"', HTML[start:nav])
-        self.assertIn('id="fpRaces"', HTML[nav:])
+        races = HTML.index('id="fpRaces"')
+        save = HTML.index('id="fpFreezeAll"')
+        admin = HTML.index('<details class="arc-admin">')
+        start = HTML.index('<details class="forecast-tools" id="fpTools">')
+        self.assertLess(nav, races)
+        self.assertLess(races, save)
+        self.assertLess(save, admin)
+        self.assertLess(admin, start)
+        self.assertLess(start, HTML.index('id="fpJraAdvance"'))
+        self.assertLess(admin, HTML.index('id="fpRefresh"'))
+        self.assertNotIn('<details class="arc-admin" open', HTML)
         self.assertIn('ARC RACE｜本人用の前日予想', HTML)
 
 
