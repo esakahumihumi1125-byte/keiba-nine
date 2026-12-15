@@ -182,7 +182,7 @@ from owner_gmail_setup_ui import HTML as GMAIL_SETUP_HTML, JS as GMAIL_SETUP_JS,
 from owner_win5_ui import HTML as WIN5_HTML, CSS as WIN5_CSS
 from owner_forecast_delivery import decode_forecast, decode_plain_owner_snapshot, OwnerForecastError, ENV_KEY as OWNER_FORECAST_ENV_KEY
 from owner_live_notes import parse_live_notes, LiveNoteError, ENV_KEY as OWNER_LIVE_ENV_KEY
-from owner_mail_bridge import load_owner_live_notes, BridgeUnavailable
+from owner_mail_bridge import load_owner_live_notes, BridgeUnavailable, bridge_enabled
 from owner_race_evidence import decode_evidence, EvidenceError, ENV_KEY as OWNER_EVIDENCE_ENV_KEY
 from owner_result_review import HTML as REVIEW_HTML, JS as REVIEW_JS, CSS as REVIEW_CSS
 from owner_daily_review_snapshot import decode_review, ReviewError, ENV_KEY as OWNER_DAILY_REVIEW_ENV_KEY
@@ -1606,6 +1606,35 @@ def create_app(settings=None):
                     '値はチャットに送らないでください。</p></section><section>'
                     '<h2>① Gmailから読み込むコードをコピー</h2>', 1)
             return response('200 OK', page, mime)
+        if method == 'GET' and path == '/api/owner-automation-readiness':
+            # Configuration-only diagnostics. No external reads or writes,
+            # no credentials, raw licensed data or claims of live verification.
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'):
+                return response('404 Not Found', {'error': '本人専用サービスでのみ利用できます。'})
+            if environ.get('QUERY_STRING', ''):
+                return response('400 Bad Request', {'error': '入力形式が不正です。'})
+            setup = archive_setup_status(settings)
+            forecast_date = None
+            try:
+                plain = settings.get('KEIBA_OWNER_FORECAST_JSON', '')
+                packed = settings.get(OWNER_FORECAST_ENV_KEY, '')
+                if plain or packed:
+                    forecast = (decode_plain_owner_snapshot(plain) if plain
+                                else decode_forecast(packed))
+                    forecast_date = forecast['date']
+            except (OwnerForecastError, ValueError, TypeError, KeyError):
+                pass
+            return response('200 OK', {
+                'version': 'owner-automation-readiness-1',
+                'mailConfigured': bridge_enabled(settings),
+                'archiveConfigurationReady': archive_enabled(settings) and not setup['requiresOwnerSetup'],
+                'storageBackend': setup['storageBackend'],
+                'missingEnvironmentKeys': setup['missingEnvironmentKeys'],
+                'forecastDate': forecast_date,
+                'externalRequests': 0, 'writes': 0,
+                'liveConnectionVerified': False, 'formalPredictionVerified': False,
+            })
         if method == 'GET' and path == '/api/owner-gmail-script-code':
             # Fixed public source file; no account credential or private mail.
             # The endpoint still requires authentication and a same-origin header.
