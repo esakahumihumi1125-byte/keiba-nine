@@ -12,6 +12,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   return {tag,children:[],value:'',textContent:'',disabled:false,
     append(...items){this.children.push(...items)},
     replaceChildren(...items){this.children=items},
+    setAttribute(key,value){this[key]=value},
   };
  }
  function get(id){
@@ -865,6 +866,16 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   assert.match(rejected.get('status').textContent,/安全な集計ができません/);
   assert.equal(rejected.storage.size,0);
  }
+ const tabs=d.get('arcResultTracks').children;
+ assert.equal(tabs[0].textContent,'全場');
+ assert.equal(tabs[0]['aria-pressed'],'true');
+ assert.ok(tabs.length>1);
+ const readsBefore=d.requests?.length;
+ tabs[1].onclick();
+ assert.equal(tabs[1]['aria-pressed'],'true');
+ tabs[0].onclick();
+ assert.equal(tabs[0]['aria-pressed'],'true');
+ if(readsBefore!==undefined)assert.equal(d.requests.length,readsBefore);
  const t=d.get('races').children[0].children[0];
  const head=t.children[0].children[0];
  assert.ok(head.children.some(x=>x.textContent==='3連単の検証'));
