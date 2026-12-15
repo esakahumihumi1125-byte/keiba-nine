@@ -5,20 +5,21 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const js=fs.readFileSync('/tmp/keiba-owner-100yen-review.js','utf8');
 function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=null,
- jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null,dayLinksFixture=null,initialStorage=[],archiveReview=null,resultReportFixture=null){
+ jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null,dayLinksFixture=null,initialStorage=[],archiveReview=null,resultReportFixture=null,autoReference=false){
  const elements=new Map(),requests=[],storage=new Map(initialStorage);
  let pending=null;
  function node(tag){
   return {tag,children:[],value:'',textContent:'',disabled:false,
     append(...items){this.children.push(...items)},
     replaceChildren(...items){this.children=items},
-    setAttribute(key,value){this[key]=value},
+    setAttribute(key,value){this[key]=value},getAttribute(key){return this[key]??null},
   };
  }
  function get(id){
   if(!elements.has(id))elements.set(id,node('div'));
   return elements.get(id);
  }
+ get('arcReferencePanel').setAttribute('data-auto-reference',autoReference?'1':'0');
  const document={visibilityState:'visible',getElementById:get,createElement:node};
  const localStorage={getItem:key=>storage.get(key)||null,
    setItem(){throw Error('Read-only dashboard wrote storage')},
@@ -139,6 +140,33 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.equal(deniedReads,1,'source denial stops the remaining day batches');
  assert.match(deniedArchive.get('archive79Status').textContent,
   /4R確認.*結果待ち 4R.*サーバー取得を拒否.*残り 8R未照合/);
+ let automaticReads=0;
+ const autoArchive=boot('?date=2026-11-08',null,null,null,null,null,null,
+  '2026-11-09T11:00:00+09:00',null,null,[],()=>{
+   automaticReads++;
+   return {ok:true,json:async()=>({version:'owner-research79-archive-reference-batch-1',
+    date:'20261108',offset:0,archiveRevision:'c'.repeat(64),
+    archiveRaceCount:1,batchRaceCount:1,comparedRaces:0,
+    candidateHitRaces:0,comparedStakeYen:0,batchFixedStakeYen:100,
+    pendingRaces:1,pendingStakeYen:100,displayedRefundYen:0,candidateReturnedYen:null,
+    officialSourceAccess:'denied',nextOffset:null,settlementReady:false,
+    officialJraVerified:false,officialRoiPercent:null})};
+  },null,true);
+ await new Promise(r=>setImmediate(r));
+ assert.equal(automaticReads,1,'configured past date compared on opening');
+ assert.match(autoArchive.get('archive79Status').textContent,/サーバー取得を拒否/);
+ await autoArchive.get('load').onclick();
+ await new Promise(r=>setImmediate(r));
+ assert.equal(automaticReads,1,'automatic read is not repeated');
+ autoArchive.get('day').value='2026-11-07';
+ await autoArchive.get('day').onchange({type:'change'});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(automaticReads,1,'denial stops automatic reads for other dates');
+ assert.equal(autoArchive.storage.size,0);
+ const currentAuto=boot('?date=2026-11-09',null,null,null,null,null,null,
+  '2026-11-09T11:00:00+09:00',null,null,[],()=>{throw Error('Do not auto review today');},null,true);
+ await new Promise(r=>setImmediate(r));
+ assert.equal(currentAuto.requests.filter(x=>x.url.startsWith('/api/owner-research79-archive-review?')).length,0);
  const earlyArchive=boot('?date=2026-11-08',null,null,null,null,null,null,
   '2026-11-08T11:00:00+09:00',null,null,[],()=>({
    ok:false,status:409,json:async()=>({code:'archive_races_not_started'})

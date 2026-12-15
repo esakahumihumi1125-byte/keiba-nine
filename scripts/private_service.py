@@ -1574,6 +1574,13 @@ def create_app(settings=None):
                 '/owner-100yen-review.js': (YEN_REVIEW_JS, 'text/javascript; charset=utf-8'),
                 '/owner-100yen-review.css': (YEN_REVIEW_CSS, 'text/css; charset=utf-8'),
             }[path]
+            if (path == '/owner-100yen-review'
+                    and settings.get('GITHUB_ACTIONS') != 'true'
+                    and research79_archive_enabled(settings)
+                    and archive_enabled(settings)
+                    and not archive_setup_status(settings)['requiresOwnerSetup']):
+                body = body.replace('data-auto-reference="0"',
+                                    'data-auto-reference="1"', 1)
             return response('200 OK', body, mime)
         if method == 'GET' and path in ('/owner-review', '/owner-review.js', '/owner-review.css'):
             page, mime = {

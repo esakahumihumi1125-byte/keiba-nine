@@ -13,6 +13,10 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><section class="arc-total"><h2>本日の仮想収支</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
 <section><h2>各レース</h2><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="races"></div></section><section class="arc-paddock-effect"><h2>パドック補正の効果</h2><p class="muted">補正前・補正後の発走前固定記録と公式結果の対応が未確認のため、的中率の比較は未集計です。</p></section>
+<section id="arcReferencePanel" data-auto-reference="0"><h2>固定研究記録の結果参考照合</h2>
+<p class="muted">配点79点分の固定済み研究記録のみ。正式収支とは別集計です。結果が取得できない場合は保留します。</p>
+<p class="muted" id="archive79Status" role="status"></p>
+<button type="button" id="archive79Review">参考照合を再確認</button></section>
 <details class="arc-review-admin"><summary>集計詳細・照合・設定</summary><div class="weekend-actions">
 <button id="recentSaturday" type="button">直近の土曜を確認</button>
 <button id="recentSunday" type="button">直近の日曜を確認</button>
@@ -28,11 +32,9 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <section><h2>発走前予想の検証状況</h2>
 <p id="accuracyCoverage" class="muted" role="status"></p></section>
 <section><h2>競馬場別</h2><div id="venue"></div></section>
-<section><h2>サーバーに発走前保存した79点予想</h2>
-<button type="button" id="archive79Review">この日のJRA結果と参考照合</button>
+<section><h2>発走前保存の確認</h2>
 <button type="button" id="archiveConnectionCheck">2項目・79点の発走前保存を確認</button>
-<p class="muted" id="archiveConnectionResult" role="status"></p>
-<p class="muted" id="archive79Status" role="status"></p></section>
+<p class="muted" id="archiveConnectionResult" role="status"></p></section>
 <div id="research79Index"></div>
 <section><h2>JRDB暫定着順との参考比較（任意）</h2>
 <p class="muted">発走前に固定したサーバー署名付き3連単だけを、JRDBのレース後暫定着順と比較します。押したときだけJRDB成績を最大1回取得。JRA公式の的中判定・払い戻し・100円仮想収支とは完全に別です。同着・取消・不完全資料は判定保留にします。</p>
@@ -1447,6 +1449,7 @@ $('archive79Review').onclick=async()=>{
     (100*returned/comparedStake).toFixed(1)+'%';
    if(refundRacePayout)output.textContent+='｜返還対象レースの参考払戻 '+yen(refundRacePayout);
    if(batch.officialSourceAccess==='denied'){
+    automaticReferenceStopped=true;
     output.textContent+='｜JRA公式サイトがサーバー取得を拒否｜残り '+(count-offset)+'R未照合';
     break;
    }
@@ -1457,6 +1460,18 @@ $('archive79Review').onclick=async()=>{
    '保存記録またはJRA結果を取得できませんでした。';
  }finally{if(seq===archiveReviewRequest)button.disabled=false;}
 };
+const automaticReferenceDays=new Set();
+let automaticReferenceStopped=false;
+function autoReviewArchive(day){
+ // Only configured owner storage, elapsed days, one pass per date and page.
+ // A denied public source stops all subsequent automatic attempts on this page.
+ if($('arcReferencePanel').getAttribute('data-auto-reference')!=='1'||
+    automaticReferenceStopped||!validDay(day)||day>=today||
+    Date.parse(today)-Date.parse(day)>7*86400000||
+    automaticReferenceDays.has(day)||$('archive79Review').disabled)return;
+ automaticReferenceDays.add(day);
+ return $('archive79Review').onclick();
+}
 const dayOfWeek=new Date(today+'T12:00:00Z').getUTCDay();
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
 $('day').onchange=(event)=>{
@@ -1499,7 +1514,7 @@ $('load').onclick=async()=>{
     '端末内のサーバー署名付き研究記録。別端末への永続保存とは異なります。公式発走時刻と結果は未照合・実購入ではありません。':
     '保存済みのプレビューを読み込みました。発走前の独立監査・公式結果は未接続です。';
  }catch(_){if(seq===request)$('status').textContent='安全な集計ができませんでした。予想・購入記録には影響しません。';}
- finally{if(seq===request)button.disabled=false;}
+ finally{if(seq===request){button.disabled=false;autoReviewArchive(day);}}
 };
 // Review only already frozen research records. Opening may initiate one
 // bounded public result comparison for an elapsed signed day, never a paid
