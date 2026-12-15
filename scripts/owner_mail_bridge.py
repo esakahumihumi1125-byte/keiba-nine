@@ -149,6 +149,29 @@ def _archived_race_times(settings, today):
         return {}
 
 
+def _research79_race_times(settings, today):
+    """Fallback to independently verified, same-day research archive only."""
+    from owner_receipt_archive import archive_signing_secret, ArchiveUnavailable
+    from owner_research79_archive import research79_archive_enabled, read_research79_day
+    from owner_research6_draft_receipts import verify_research6_draft_receipts, DraftReceiptError
+    if (settings.get("KEIBA_RENDER_PRIVATE_ONLY") != "1"
+            or settings.get("KEIBA_RENDER_PREVIEW_ONLY") == "1"
+            or settings.get("GITHUB_ACTIONS") == "true"
+            or not research79_archive_enabled(settings)):
+        return {}
+    try:
+        day = today.replace("-", "")
+        secret = archive_signing_secret(settings)
+        records = read_research79_day(settings, day)
+        snapshots = verify_research6_draft_receipts(records, secret, day)
+        return {(p["track"], p["race"]):
+                datetime.fromisoformat(p["scheduledOffAt"])
+                .astimezone(ZoneInfo("Asia/Tokyo")).strftime("%H:%M")
+                for p in snapshots}
+    except (ArchiveUnavailable, DraftReceiptError, ValueError, TypeError, KeyError):
+        return {}
+
+
 def load_owner_live_notes(settings, *, today=None, opener=urlopen):
     """Merge today-only manual and remote briefs, latest prestart mail wins."""
     today = today or datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
@@ -176,6 +199,8 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
                 times = {(r["track"], r["race"]): r["time"] for r in forecast["races"]}
             else:
                 times = _archived_race_times(settings, today)
+                if not times:
+                    times = _research79_race_times(settings, today)
             if not times:
                 raise BridgeUnavailable("No matching race calendar")
             remote = fetch_mail_brief(settings, today, times, opener=opener)

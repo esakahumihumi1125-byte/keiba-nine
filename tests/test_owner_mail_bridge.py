@@ -150,6 +150,54 @@ class BridgeTests(unittest.TestCase):
                 self.assertIsNone(notes)
                 self.assertEqual(sync["issue"], "calendar")
 
+    def test_same_day_research79_archive_supplies_missing_calendar(self):
+        from owner_receipt_archive import FLAG, SIGNING_KEY
+        from owner_research79_archive import FLAG as RESEARCH_FLAG
+        from owner_research6_draft_receipts import _sign
+        secret = "synthetic-independent-signing-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        settings = {**SETTINGS, BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN,
+                    FLAG: "1", RESEARCH_FLAG: "1", SIGNING_KEY: secret,
+                    "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                    "KEIBA_RENDER_PREVIEW_ONLY": "0", "GITHUB_ACTIONS": "false"}
+        first, second, third = [1, 2], [1, 2, 3], [1, 2, 3, 4]
+        tickets = [[a, b, c] for a in first for b in second for c in third
+                   if len({a, b, c}) == 3]
+        snapshot = {"version": "owner-research6-draft-receipt-1",
+                    "date": DATE.replace("-", ""), "track": "福島", "race": 1,
+                    "sourceKind": "prestart-unverified-research6-79-draft",
+                    "capturedAt": DATE + "T08:00:00+09:00",
+                    "scheduledOffAt": DATE + "T00:45:00+00:00",
+                    "policyVersion": "research-6", "researchWeight": 79,
+                    "remainingUnassessedWeight": 21, "runnerCount": 4,
+                    "first": first, "second": second, "third": third,
+                    "tickets": tickets, "points": len(tickets),
+                    "amountYen": len(tickets) * 100, "researchOnly": True,
+                    "officialJraVerified": False, "predictionReady": False,
+                    "actualPurchase": False}
+        receipt = {"snapshot": snapshot, "signature": _sign(snapshot, secret)}
+        with patch("owner_receipt_archive.read_day", return_value=[]), \
+             patch("owner_research79_archive.read_research79_day",
+                   return_value=[receipt]) as read:
+            notes, sync = load_owner_live_notes(
+                settings, today=DATE, opener=lambda *_a, **_k: FakeResponse(feed()))
+            read.assert_called_once_with(settings, DATE.replace("-", ""))
+            self.assertEqual(sync["status"], "接続済み")
+            self.assertFalse(sync["autoChangesToPicks"])
+            self.assertEqual(notes["races"][0]["paddock"], [3, 4, 5])
+        invalid = copy.deepcopy(receipt)
+        invalid["snapshot"]["scheduledOffAt"] = DATE + "T00:50:00+00:00"
+        with patch("owner_receipt_archive.read_day", return_value=[]), \
+             patch("owner_research79_archive.read_research79_day", return_value=[invalid]):
+            notes, sync = load_owner_live_notes(settings, today=DATE)
+            self.assertIsNone(notes)
+            self.assertEqual(sync["issue"], "calendar")
+        for flag, value in (("KEIBA_RENDER_PREVIEW_ONLY", "1"), ("GITHUB_ACTIONS", "true")):
+            with patch("owner_research79_archive.read_research79_day") as read:
+                notes, sync = load_owner_live_notes({**settings, flag: value}, today=DATE)
+                read.assert_not_called()
+                self.assertIsNone(notes)
+                self.assertEqual(sync["issue"], "calendar")
+
     def test_stale_late_wrong_calendar_rejected(self):
         changes = [
             lambda d: d.update(date="2026-11-07"),
