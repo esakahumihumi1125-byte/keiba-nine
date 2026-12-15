@@ -11,7 +11,7 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[];
  let clock=TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
@@ -25,6 +25,7 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
    calls.push({url,options});
+   if(url.startsWith('/api/owner-research79-archive-read?'))return {ok:true,json:async()=>research79||{version:'owner-research79-archive-read-1',date:url.slice(-8),archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],researchOnly:true,officialJraVerified:false,settlementReady:false,actualPurchase:false}};
    if(url==='/api/owner-live-notes'&&archiveLive)return {ok:true,json:async()=>archiveLive};
    if(url.startsWith('/api/owner-archive-read?'))return {ok:true,json:async()=>archive||{archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],actualPurchase:false,officialScheduleVerified:false,captureAuditVerified:false,officialFeedConnected:false}};
    const signed=(track,race,decision,signature)=>({
@@ -105,9 +106,9 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(auto.$('fpRaces').children.length,0);
  stale.date='2026-11-07';auto.poll();await tick();
  assert.equal(auto.$('fpRaces').children.length,1,'new delivery appears without button');
- assert.equal(auto.calls.length,7);
+ assert.equal(auto.calls.length,8);
  auto.doc.visibilityState='hidden';auto.poll();await tick();
- assert.equal(auto.calls.length,7,'hidden page does not fetch');
+ assert.equal(auto.calls.length,8,'hidden page does not fetch');
  assert.equal(auto.$('arcArchiveFallback').hidden,true);
  assert.equal(auto.writes.length,0);
  const older=data();older.date='2026-11-04';
@@ -156,6 +157,29 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  liveArchive.poll();await tick();
  assert.match(archiveCard.children[2].textContent,/未確認/);
  assert.equal(liveArchive.writes.length,0);
+ const research79={version:'owner-research79-archive-read-1',date:'20261107',
+  archiveEnabled:true,persistentStorageReady:true,available:true,raceCount:1, researchOnly:true,
+  officialJraVerified:false,settlementReady:false,actualPurchase:false,
+  receipts:[{signature:'a'.repeat(64),snapshot:{version:'owner-research6-draft-receipt-1',date:'20261107',
+   track:'東京',race:1,sourceKind:'prestart-unverified-research6-79-draft',policyVersion:'research-6',
+   capturedAt:'2026-11-07T09:00:00+09:00',scheduledOffAt:'2026-11-07T12:00:00+09:00',
+   researchWeight:79,remainingUnassessedWeight:21,runnerCount:4,
+   first:[1,2],second:[1,2,3],third:[1,2,3,4],
+   tickets:[],points:0,amountYen:0,researchOnly:true,officialJraVerified:false,predictionReady:false,actualPurchase:false}}]};
+ const snap=research79.receipts[0].snapshot;
+ for(const a of snap.first)for(const b of snap.second)for(const c of snap.third)if(new Set([a,b,c]).size===3)snap.tickets.push([a,b,c]);
+ snap.points=snap.tickets.length;snap.amountYen=snap.points*100;
+ const researchView=boot(false,null,data(),null,null,research79);await tick();
+ assert.match(researchView.$('arcResearch79Status').textContent,/固定済み 1R/);
+ assert.equal(researchView.$('arcResearch79Races').children.length,1);
+ assert.equal(researchView.$('fpRaces').children.length,0);
+ assert.equal(researchView.writes.length,0);
+ researchView.poll();await tick();
+ assert.equal(researchView.calls.filter(x=>x.url.startsWith('/api/owner-research79-archive-read?')).length,1);
+ const tampered=JSON.parse(JSON.stringify(research79));tampered.receipts[0].snapshot.points++;
+ const rejected79=boot(false,null,data(),null,null,tampered);await tick();
+ assert.equal(rejected79.$('arcResearch79Races').children.length,0);
+ assert.match(rejected79.$('arcResearch79Status').textContent,/未確認/);
  const badArchive=JSON.parse(JSON.stringify(archive));
  badArchive.receipts[0].snapshot.trifectaTickets=[[1,1,3]];
  const rejectedArchive=boot(false,null,data(),badArchive);await tick();
