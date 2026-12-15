@@ -92,7 +92,7 @@ class OwnerPrimaryNavigationTests(unittest.TestCase):
 
     def test_native_win5_has_active_tab_and_no_fabricated_prediction(self):
         app = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
-                          "KEIBA_RENDER_PREVIEW_ONLY": "0"})
+                          "KEIBA_RENDER_PREVIEW_ONLY": "0", "GITHUB_ACTIONS": "true"})
         response = call(app, "/owner-win5")
         self.assertEqual(response["status"], "200 OK")
         page = response["body"].decode()
