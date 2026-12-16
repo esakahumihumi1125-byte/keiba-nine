@@ -142,15 +142,14 @@ def _read():
         return decode_jra_html(raw, res.headers.get_content_charset())
 
 
-def next_schedule(*, today=None, fetch_html=None):
-    """At most one public read per process per 30 minutes; failures cached too."""
+def announced_schedules(*, today=None, fetch_html=None):
+    """Cache the complete upcoming published list, including both weekend days."""
     today = today or datetime.now(JST).date()
     def load():
         try:
-            days = parse_schedule((fetch_html or _read)(), today)
-            return days[0] if days else None
+            return parse_schedule((fetch_html or _read)(), today)
         except Exception:
-            return None
+            return []
     if fetch_html is not None:
         return load()
     with _LOCK:
@@ -158,3 +157,8 @@ def next_schedule(*, today=None, fetch_html=None):
         if _CACHE.get("day") != today or now >= _CACHE.get("until", 0):
             _CACHE.update(day=today, until=now+1800, value=load())
         return _CACHE["value"]
+
+
+def next_schedule(*, today=None, fetch_html=None):
+    days = announced_schedules(today=today, fetch_html=fetch_html)
+    return days[0] if days else None

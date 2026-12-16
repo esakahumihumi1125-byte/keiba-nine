@@ -18,3 +18,29 @@ def with_announced_schedule(page, schedule):
         page = page.replace("<td>未確定</td>",
                             f'<td>{escape(r["track"])} {int(r["race"])}R</td>', 1)
     return page
+
+
+def with_schedule_days(page, schedules, selected=None):
+    """Show only dates on the official list; never substitute an unknown date."""
+    from html import escape
+    if not schedules:
+        return page
+    from datetime import date
+    dates = [item["date"] for item in schedules]
+    chosen = selected if selected is not None else dates[0]
+    schedule = next((item for item in schedules if item["date"] == chosen), None)
+    page = with_announced_schedule(page, schedule)
+    if schedule is None:
+        page = page.replace("開催日・公式締切：未確認",
+                            "選択日のWIN5対象レース：未確認", 1)
+    links = []
+    for day in dates:
+        d = date.fromisoformat(day)
+        label = f"{d.month}/{d.day}（{'月火水木金土日'[d.weekday()]}）"
+        active = ' aria-current="date"' if day == chosen else ""
+        links.append(f'<a href="/owner-win5?date={escape(day)}"{active}>{label}</a>')
+    strip = '<nav class="win5-days" aria-label="WIN5発売予定日">' + "".join(links) + '</nav>'
+    return page.replace("<section><h1>WIN5</h1>", strip + "<section><h1>WIN5</h1>", 1)
+
+
+CSS += ".win5-days{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}.win5-days a{flex:0 0 auto;padding:7px 10px;background:#0e243a;border:1px solid #385675;border-radius:8px;text-decoration:none;white-space:nowrap;font-weight:700}.win5-days a[aria-current=date]{background:#1762a4;border-color:#6dbdff;color:white}"
