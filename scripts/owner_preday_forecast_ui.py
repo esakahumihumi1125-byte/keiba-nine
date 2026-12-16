@@ -193,3 +193,7 @@ def chat_reference_history(raw, *, forecast=None, selected_day=None, now=None):
     except (ValueError,TypeError,KeyError,OverflowError):
         page += '<p>登録済みの参考資料がないか、形式を確認できません。</p>'
     return page+'</main></html>'
+
+
+# Mobile presentation only: preserve forecast and storage semantics.
+CSS += ".arc-primary-forecast .race-tabs{grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}.arc-primary-forecast .race-tabs button{min-height:44px;font-size:14px;border-radius:7px}.arc-primary-forecast .race-tabs button .race-time{font-size:11px}.arc-primary-forecast .arc-rank-table td{padding:8px 2px;font-size:15px}.arc-primary-forecast .arc-rank-table .arc-horse-number{min-width:30px;font-size:17px}.arc-primary-forecast .card .bet{padding:12px}.arc-primary-forecast .card .line{margin:7px 0}.arc-primary-forecast .arc-formation-total{font-size:22px}.arc-owner-bottom a[aria-current=page]{background:#12549b;color:#fff}.arc-owner-bottom a{min-height:48px}.arc-primary-forecast button:focus-visible{outline:2px solid #a8dfff;outline-offset:2px}main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}"
