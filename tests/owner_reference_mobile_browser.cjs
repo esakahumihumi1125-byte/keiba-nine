@@ -21,6 +21,17 @@ const assert = require('node:assert/strict');
       assert.ok(metrics.scroll <= metrics.width, 'horizontal overflow at '+width);
       assert.equal(metrics.targets.length,17);
       assert.ok(metrics.targets.every(h=>h>=44), 'touch target too small at '+width);
+
+      const settings = JSON.parse(execFileSync('python', ['-c', 'import json; from scripts.owner_gmail_setup_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'], {encoding:'utf8'}));
+      await page.setContent(settings.html);
+      await page.addStyleTag({content:settings.css});
+      assert.deepEqual(await page.locator('.arc-owner-bottom a').allTextContents(), ['ホーム','予想','結果','設定']);
+      assert.equal(await page.locator('.arc-owner-bottom a[aria-current=page]').textContent(), '設定');
+      const settingsMetrics = await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,targets:[...document.querySelectorAll('.arc-owner-bottom a')].map(e=>e.getBoundingClientRect().height),position:getComputedStyle(document.querySelector('.arc-owner-bottom')).position}));
+      assert.ok(settingsMetrics.scroll <= settingsMetrics.width, 'settings horizontal overflow at '+width);
+      assert.equal(settingsMetrics.position,'fixed');
+      assert.equal(settingsMetrics.targets.length,4);
+      assert.ok(settingsMetrics.targets.every(h=>h>=44), 'settings touch target too small at '+width);
       await page.close();
     }
   } finally { await browser.close(); }
