@@ -32,6 +32,17 @@ const assert = require('node:assert/strict');
       assert.equal(settingsMetrics.position,'fixed');
       assert.equal(settingsMetrics.targets.length,4);
       assert.ok(settingsMetrics.targets.every(h=>h>=44), 'settings touch target too small at '+width);
+      // Render the actual private WSGI home with synthetic credentials, not a mock nav.
+      const home = JSON.parse(execFileSync('python', ['-c', 'import sys,json; sys.path[:0]=["scripts","tests"]; from private_service import create_app; from test_private_service import SETTINGS,call; app=create_app(dict(SETTINGS,KEIBA_RENDER_PRIVATE_ONLY="1",KEIBA_RENDER_PREVIEW_ONLY="0")); print(json.dumps(dict(html=call(app,"/")["body"].decode(),css=call(app,"/app.css")["body"].decode())))'], {encoding:'utf8'}));
+      await page.setContent(home.html);
+      await page.addStyleTag({content:home.css});
+      assert.deepEqual(await page.locator('.arc-owner-unified-nav a').allTextContents(), ['ホーム','予想','結果','設定']);
+      assert.equal(await page.locator('.arc-owner-unified-nav a[aria-current=page]').textContent(), 'ホーム');
+      const homeMetrics = await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,targets:[...document.querySelectorAll('.arc-owner-unified-nav a,.arc-owner-win5-shortcut')].map(e=>e.getBoundingClientRect().height),position:getComputedStyle(document.querySelector('.arc-owner-unified-nav')).position}));
+      assert.ok(homeMetrics.scroll <= homeMetrics.width, 'home horizontal overflow at '+width);
+      assert.equal(homeMetrics.position,'fixed');
+      assert.equal(homeMetrics.targets.length,5);
+      assert.ok(homeMetrics.targets.every(h=>h>=44), 'home touch target too small at '+width);
       await page.close();
     }
   } finally { await browser.close(); }

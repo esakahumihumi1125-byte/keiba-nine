@@ -1240,10 +1240,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 
 # Owner-only shared visual shell; never used for API, login or preview responses.
 _OWNER_NAV_PAGES = {
-    '/': 'forecast', '/owner-auto-forecast': 'forecast', '/owner-win5': 'win5',
+    '/': 'home', '/owner-auto-forecast': 'home', '/owner-win5': 'home',
     '/owner-gmail-setup': 'settings', '/owner-jvlink-compare': 'settings',
     '/owner-backup': 'settings', '/owner-races': 'forecast',
-    '/my-scorecard': 'forecast', '/my-tickets': 'records',
+    '/my-scorecard': 'forecast', '/my-tickets': 'results',
     '/owner-decision-audit': 'results', '/owner-jrdb-day-research': 'forecast',
     '/day-pipeline': 'settings', '/jrdb-mail-local': 'settings',
 }
@@ -1264,19 +1264,19 @@ body main .owner-home-four a{background:#123653;color:#eff6ff;border-color:#4c9d
 body main .arc-brand{border-color:#385675}
 body main .arc-owner-unified-nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,740px);box-sizing:border-box;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:#0a192b;border-top:1px solid #365473;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));z-index:40}
 body main .arc-owner-unified-nav a{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:8px;color:#c6d8ea;text-decoration:none;text-align:center;font-size:13px;font-weight:750;padding:0}
-body main .arc-owner-unified-nav a[aria-current=page]{background:#173d65;color:#91d0ff}
-body main .arc-owner-unified-nav a:focus-visible{outline:2px solid #91d0ff}
+body main .arc-owner-unified-nav a[aria-current=page]{background:#173d65;color:#91d0ff;box-shadow:0 0 12px #2585e688}
+body main .arc-owner-win5-shortcut{display:flex;align-items:center;justify-content:center;min-height:44px;margin:12px 0;border:1px solid #4c9de5;border-radius:8px;background:#123653;color:#eff6ff}\nbody main .arc-owner-unified-nav a:focus-visible{outline:2px solid #91d0ff}
 body main .arc-owner-unified-nav a{flex-direction:column;gap:2px;line-height:1.2}
 body main .arc-owner-unified-nav a::before{font-size:19px;line-height:1.15}
-body main .arc-owner-unified-nav a:nth-child(1)::before{content:'☷'}
-body main .arc-owner-unified-nav a:nth-child(2)::before{content:'🏆'}
+body main .arc-owner-unified-nav a:nth-child(1)::before{content:'⌂'}
+body main .arc-owner-unified-nav a:nth-child(2)::before{content:'☷'}
 body main .arc-owner-unified-nav a:nth-child(3)::before{content:'▥'}
 body main .arc-owner-unified-nav a:nth-child(4)::before{content:'⚙'}
 """
 def _owner_visual_shell(path, html):
     active = _OWNER_NAV_PAGES[path]
-    links = (('forecast', '/owner-preday-forecast', '予想'),
-             ('win5', '/owner-win5', 'WIN5'),
+    links = (('home', '/owner-auto-forecast', 'ホーム'),
+             ('forecast', '/owner-preday-forecast', '予想'),
              ('results', '/owner-100yen-review', '結果'),
              ('settings', '/owner-gmail-setup', '設定'))
     nav = '<nav class="arc-owner-unified-nav" aria-label="本人用共通メニュー">'
@@ -1284,7 +1284,8 @@ def _owner_visual_shell(path, html):
         current = ' aria-current="page"' if key == active else ''
         nav += '<a href="' + href + '"' + current + '>' + label + '</a>'
     nav += '</nav>'
-    return html.replace('</main>', nav + '</main>', 1)
+    shortcut = '<a class="arc-owner-win5-shortcut" href="/owner-win5">WIN5</a>' if path != '/owner-win5' else ''
+    return html.replace('</main>', shortcut + nav + '</main>', 1)
 
 
 def create_app(settings=None):
