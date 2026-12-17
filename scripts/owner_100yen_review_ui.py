@@ -9,7 +9,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <title>ARC RACE｜100円仮想収支</title>
 <link rel="stylesheet" href="/owner-100yen-review.css"></head><body><main>
 <header class="arc-owner-brand"><div><strong>ARC RACE</strong><small>OWNER</small></div><svg class="arc-horse-mark" viewBox="0 0 144 100" aria-hidden="true" focusable="false"><path d="M9 83C26 25 69 7 113 18M17 88C40 46 72 28 116 32" fill="none" stroke="#59baff" stroke-width="4" stroke-linecap="round"/><path d="M75 54Q90 49 100 37L108 23L114 34L124 27L127 47L139 58Q143 64 136 72L123 76Q117 76 111 70L100 68Q94 77 93 90M100 37Q83 37 65 49Q78 48 90 44M94 43Q77 46 57 61Q78 59 88 53" fill="none" stroke="#a8dfff" stroke-width="3.8" stroke-linejoin="round" stroke-linecap="round"/><circle cx="126" cy="57" r="2" fill="#fff"/></svg><span>結果</span></header>
-<div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"><button id="load" type="button">表示</button></div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
+<div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"><button id="load" type="button">表示</button><a class="arc-result-win5" href="/owner-win5">WIN5</a></div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
 <p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><section class="arc-total"><h2>本日の仮想収支</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
 <section><h2>各レース</h2><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="races"></div></section><section class="arc-paddock-effect"><h2>パドック補正の効果</h2><p class="muted">補正前・補正後の発走前固定記録と公式結果の対応が未確認のため、的中率の比較は未集計です。</p></section>
@@ -75,7 +75,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 </details>
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
-</details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/owner-preday-forecast">予想</a><a href="/owner-win5">WIN5</a><a href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
+</details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/owner-auto-forecast">ホーム</a><a href="/owner-preday-forecast">予想</a><a href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
 </main><script src="/owner-100yen-review.js?v=20261213-review-evidence" defer></script></body></html>"""
 
 CSS = """*{box-sizing:border-box}html{color-scheme:dark}
@@ -1521,3 +1521,6 @@ $('load').onclick=async()=>{
 // JRDB call, forecast generation, purchase or storage write.
 if(document.visibilityState!=='hidden')$('load').onclick();
 })();"""
+
+# Approved result navigation; preserve read-only review semantics.
+CSS += ".arc-result-win5{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;color:#a8dfff}.arc-owner-bottom a[aria-current=page]{box-shadow:inset 0 0 12px #248bff66;text-shadow:0 0 8px #79caff}"
