@@ -67,8 +67,12 @@ class OwnerPrimaryNavigationTests(unittest.TestCase):
                 self.assertEqual(page.count('class="arc-owner-unified-nav"'), 1)
                 nav = page.split('class="arc-owner-unified-nav"', 1)[1].split("</nav>", 1)[0]
                 self.assertEqual(re.findall(r'href="([^"]+)"', nav), [
-                    "/owner-preday-forecast", "/owner-win5", "/owner-100yen-review", "/owner-gmail-setup"
+                    "/owner-auto-forecast", "/owner-preday-forecast", "/owner-100yen-review", "/owner-gmail-setup"
                 ])
+                self.assertEqual(nav.count('aria-current="page"'), 1)
+                self.assertNotIn("WIN5", nav)
+                if path != "/owner-win5":
+                    self.assertIn('class="arc-owner-win5-shortcut" href="/owner-win5"', page)
                 self.assertEqual(call(app, path, auth="")["status"], "303 See Other")
         for path in ("/app.css", "/owner-auto-forecast.css", "/owner-gmail-setup.css",
                      "/my-tickets.css", "/owner-backup.css"):
@@ -98,7 +102,7 @@ class OwnerPrimaryNavigationTests(unittest.TestCase):
         response = call(app, "/owner-win5")
         self.assertEqual(response["status"], "200 OK")
         page = response["body"].decode()
-        self.assertIn('href="/owner-win5" aria-current="page">WIN5', page)
+        self.assertIn('href="/owner-auto-forecast" aria-current="page">ホーム', page)
         self.assertIn("自動予想は未配信", page)
         self.assertEqual(page.count('<th scope="row">WIN '), 5)
         self.assertIn("旧WIN5記録を開く", page)
