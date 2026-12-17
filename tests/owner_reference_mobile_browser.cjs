@@ -1,0 +1,24 @@
+// Run with Playwright installed: node tests/owner_reference_mobile_browser.cjs
+// Offline synthetic presentation fixture; never accesses owner records or APIs.
+const { chromium } = require('playwright');
+const { execFileSync } = require('node:child_process');
+const assert = require('node:assert/strict');
+(async () => {
+  const {html,css} = JSON.parse(execFileSync('python', ['-c', 'import json; from scripts.owner_preday_forecast_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'], {encoding:'utf8'}));
+  const browser = await chromium.launch({headless:true});
+  try {
+    for (const width of [320, 375, 390, 430]) {
+      const page = await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
+      await page.route('**/*', route => route.abort());
+      await page.setContent(html);
+      assert.ok(await page.locator('.arc-horse-mark path').count() > 0);
+      await page.evaluate(()=>{const tabs=document.querySelector('#fpRaceTabs');for(let i=1;i<=12;i++){const b=document.createElement('button');b.textContent=i+'R';tabs.append(b);}document.querySelector('#arcSaveArea').hidden=false;});
+      await page.addStyleTag({content:css});
+      const metrics = await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,targets:[...document.querySelectorAll('.race-tabs button,.arc-owner-bottom a,#fpFreezeAll')].map(e=>e.getBoundingClientRect().height)}));
+      assert.ok(metrics.scroll <= metrics.width, 'horizontal overflow at '+width);
+      assert.equal(metrics.targets.length,17);
+      assert.ok(metrics.targets.every(h=>h>=44), 'touch target too small at '+width);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});
