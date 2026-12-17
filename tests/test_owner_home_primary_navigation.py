@@ -82,11 +82,13 @@ class OwnerPrimaryNavigationTests(unittest.TestCase):
             page = call(app, path)["body"].decode()
             nav = page.split('class="arc-owner-bottom"', 1)[1].split("</nav>", 1)[0]
             self.assertEqual(re.findall(r'href="([^"]+)"', nav), [
-                "/owner-preday-forecast", "/owner-win5", "/owner-100yen-review", "/owner-gmail-setup"
+                "/owner-auto-forecast", "/owner-preday-forecast", "/owner-100yen-review", "/owner-gmail-setup"
             ])
             self.assertIn('href="' + path + '" aria-current="page"', nav)
             self.assertNotIn("github.io", nav)
-            self.assertNotIn("ホーム", nav)
+            self.assertIn("ホーム", nav)
+            self.assertNotIn("WIN5", nav)
+            self.assertIn('href="/owner-win5"', page)
         settings = call(app, "/owner-gmail-setup")["body"].decode()
         self.assertIn("旧ホーム・詳細設定", settings)
 
