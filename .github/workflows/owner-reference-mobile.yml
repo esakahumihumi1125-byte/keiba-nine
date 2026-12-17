@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'scripts/owner_preday_forecast_ui.py'
+      - 'scripts/owner_gmail_setup_ui.py'
+      - 'scripts/owner_100yen_review_ui.py'
       - 'tests/owner_reference_mobile_browser.cjs'
       - '.github/workflows/owner-reference-mobile.yml'
 permissions:
