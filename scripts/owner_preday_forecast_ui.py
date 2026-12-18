@@ -208,4 +208,4 @@ CSS += ".arc-owner-bottom a:nth-child(1)::before{content:'⌂'}.arc-owner-bottom
 CSS += ".arc-archive-formation{border:1px solid #63c6ff;border-radius:12px;padding:10px;background:#102e50}.arc-archive-formation p{margin:6px 0}.arc-archive-fallback details details{margin-top:8px}"
 
 CSS += ".arc-admin .arc-archive-fallback{margin:10px 0;padding:10px}.arc-primary-forecast a[href='#arcResearchSettings']{color:#a8dfff}.arc-admin:target{outline:2px solid #63c6ff;scroll-margin-top:12px}"
-JS += "\\n;document.querySelectorAll?.('a[href=\\\"#arcResearchSettings\\\"]').forEach(a=>a.addEventListener('click',()=>{const d=document.getElementById('arcResearchSettings');if(d)d.open=true;}));"
+JS += "\n;document.querySelectorAll?.('a[href=\\\"#arcResearchSettings\\\"]').forEach(a=>a.addEventListener('click',()=>{const d=document.getElementById('arcResearchSettings');if(d)d.open=true;}));"
