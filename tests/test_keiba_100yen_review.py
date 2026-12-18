@@ -41,6 +41,7 @@ class HypotheticalReviewTests(unittest.TestCase):
         self.assertEqual(review["trifectaHits"], 1)
         self.assertEqual(review["trioHits"], 1)
         self.assertTrue(review["races"][0]["firstCandidateHit"])
+        self.assertEqual(review["races"][0]["finish"], [1, 2, 3])
         self.assertFalse(review["actualPurchase"])
         self.assertEqual((prediction, result), frozen)
 
@@ -64,6 +65,7 @@ class HypotheticalReviewTests(unittest.TestCase):
                 self.assertEqual(result["totalReturnedYen"], 0)
                 self.assertIsNone(result["roiPercent"])
                 self.assertIsNone(result["races"][0]["hitTrifecta"])
+                self.assertIsNone(result["races"][0]["finish"])
 
     def test_verified_loss_is_counted_only_when_official(self):
         p, r = snapshot(), outcome()

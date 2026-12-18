@@ -803,11 +803,11 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
    {date:'2099-01-02',track:'東京',race:1,status:'verified_result',
     trifectaPoints:40,trioPoints:0,investedYen:4000,returnedYen:0,
     hitTrifecta:false,hitTrio:false,firstCandidateHit:false,
-    trifectaMissReason:'winner_wrong_slot'},
+    trifectaMissReason:'winner_wrong_slot',finish:[4,8,2]},
    {date:'2099-01-02',track:'東京',race:2,status:'pending',
     trifectaPoints:30,trioPoints:0,investedYen:null,returnedYen:null,
     hitTrifecta:null,hitTrio:null,firstCandidateHit:null,
-    trifectaMissReason:null}
+    trifectaMissReason:null,finish:null}
   ],venueBreakdown:[{track:'東京',reviewedRaces:1,pendingRaces:1,
     investedYen:4000,returnedYen:0,profitYen:-4000,pendingStakeYen:3000,
     trifectaHits:0,trioHits:0,firstCandidateHits:0,firstCandidateEligibleRaces:1,
@@ -860,7 +860,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  await pendingSigned.get('load').onclick();
  assert.match(pendingSigned.get('accuracyCoverage').textContent,/署名付き研究記録 1R。.*精度検証は未集計/);
  const statByLabel=(view,label)=>{
-  const cell=view.get('summary').children.find(x=>x.children[0].textContent===label);
+  const cell=[...view.get('summary').children,...view.get('summaryDetail').children].find(x=>x.children[0].textContent===label);
   assert.ok(cell,'missing summary metric: '+label);
   return cell.children[1].textContent;
  };
@@ -880,6 +880,8 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.match(badStake.get('status').textContent,/安全な集計ができません/);
  for(const mutate of [
   x=>x.races[0].date='2099-01-03',
+  x=>x.races[0].finish=[1,1,3],
+  x=>x.races[1].finish=[1,2,3],
   x=>x.races[1].race=1,
   x=>x.races[1].investedYen=3000,
   x=>x.pendingStakeYen=0,
@@ -907,7 +909,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  }
  const tabs=d.get('arcResultTracks').children;
  assert.equal(tabs[0].textContent,'全場');
- assert.equal(tabs[0]['aria-pressed'],'true');
+ assert.equal(tabs[1]['aria-pressed'],'true');
  assert.ok(tabs.length>1);
  const readsBefore=d.requests?.length;
  tabs[1].onclick();
@@ -915,7 +917,12 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  tabs[0].onclick();
  assert.equal(tabs[0]['aria-pressed'],'true');
  if(readsBefore!==undefined)assert.equal(d.requests.length,readsBefore);
- const t=d.get('races').children[0].children[0];
+ const compact=d.get('races').children[0];
+ assert.deepEqual(compact.children[0].children[0].children.map(x=>x.textContent),['R','確定着順','結果','収支']);
+ assert.deepEqual(compact.children[1].children[0].children.map(x=>x.textContent),['東京 1R','4 - 8 - 2','不的中','−¥4,000']);
+ assert.equal(compact.children[1].children[0].children[2].className,'arc-result-miss');
+ assert.deepEqual(compact.children[1].children[1].children.map(x=>x.textContent),['東京 2R','—','結果待ち','未確定']);
+ const t=d.get('raceDetail').children[0].children[0];
  const head=t.children[0].children[0];
  assert.ok(head.children.some(x=>x.textContent==='3連単の検証'));
  const body=t.children[1];
