@@ -43,6 +43,34 @@ const assert = require('node:assert/strict');
       assert.equal(homeMetrics.position,'fixed');
       assert.equal(homeMetrics.targets.length,5);
       assert.ok(homeMetrics.targets.every(h=>h>=44), 'home touch target too small at '+width);
+
+      // The actual result UI with an offline verified/awaiting fixture, not a screenshot.
+      const resultPage = JSON.parse(execFileSync('python', ['-c', 'import json; from scripts.owner_100yen_review_ui import HTML,CSS,JS; print(json.dumps(dict(html=HTML,css=CSS,js=JS)))'], {encoding:'utf8'}));
+      const review = JSON.parse(execFileSync('python', ['-c', `import json
+from scripts.keiba_100yen_review import review_100yen
+def p(track,race):
+ return dict(date="2099-01-02",track=track,race=race,sourceKind="prestart-locked",actualPurchase=False,lockedAt="2099-01-01T20:00:00+09:00",scheduledOffAt="2099-01-02T10:00:00+09:00",trifectaTickets=[[1,2,3]])
+def r(track,race,finish):
+ return dict(date="2099-01-02",track=track,race=race,officialVerified=True,finish=finish,trifectaPer100Yen=12490,trioPer100Yen=1000)
+print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京都",1)],[r("阪神",1,[1,2,3]),r("阪神",2,[4,8,2]),r("京都",1,[1,2,3])])))`], {encoding:'utf8'}));
+      await page.setContent(resultPage.html);
+      await page.addStyleTag({content:resultPage.css});
+      await page.evaluate(review=>{
+        window.fetch=async url=>({ok:true,json:async()=>url.startsWith('/api/owner-100yen-archived')?{available:true,archiveEnabled:true,review}:{available:false,archiveEnabled:false}});
+      },review);
+      await page.addScriptTag({content:resultPage.js});
+      await page.evaluate(async()=>{document.getElementById('day').value='2099-01-02';await document.getElementById('load').onclick();});
+      assert.equal(await page.locator('#summary .stat').count(),5);
+      assert.deepEqual(await page.locator('#races thead th').allTextContents(),['R','確定着順','結果','収支']);
+      assert.equal(await page.locator('#races tbody tr').count(),3);
+      assert.equal(await page.locator('#races td.arc-result-hit').count(),2);
+      assert.equal(await page.locator('#races td.arc-result-miss').count(),2);
+      assert.equal(await page.locator('#races tbody tr').nth(2).locator('td').nth(1).textContent(),'—');
+      const resultMetrics=await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,targets:[...document.querySelectorAll('#arcResultTracks button,.arc-owner-bottom a')].map(e=>e.getBoundingClientRect().height)}));
+      assert.ok(resultMetrics.scroll <= resultMetrics.width, 'result horizontal overflow at '+width);
+      assert.ok(resultMetrics.targets.every(h=>h>=44),'result touch target too small at '+width);
+      await page.getByRole('button',{name:'京都',exact:true}).click();
+      assert.equal(await page.locator('#races tbody tr').count(),1);
       await page.close();
     }
   } finally { await browser.close(); }
