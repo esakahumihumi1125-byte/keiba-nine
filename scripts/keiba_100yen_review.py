@@ -172,7 +172,7 @@ def review_100yen(predictions, results):
                 "trioPoints": len(trio), "investedYen": None,
                 "returnedYen": None, "hitTrifecta": None,
                 "hitTrio": None, "firstCandidateHit": None,
-                "trifectaMissReason": None,
+                "trifectaMissReason": None, "finish": None,
             })
             continue
         finish, trifecta_payout, trio_payout = official
@@ -184,6 +184,7 @@ def review_100yen(predictions, results):
         rows.append({
             "date": key[0], "track": key[1], "race": key[2],
             "status": "verified_result",
+            "finish": list(finish),
             "trifectaPoints": len(triple),
             "trioPoints": len(trio),
             "investedYen": amount,
