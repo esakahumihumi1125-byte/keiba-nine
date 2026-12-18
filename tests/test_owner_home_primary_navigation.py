@@ -37,7 +37,9 @@ class OwnerPrimaryNavigationTests(unittest.TestCase):
             "/my-tickets", WIN5_URL
         ])
         self.assertIn("結果・100円仮想収支", links[1][1])
-        self.assertIn("正式10項目とJRA公式照合は未完成", page)
+        self.assertIn("正式10項目・JRA公式結果照合・自動購入は未完成", page)
+        self.assertNotIn("11月7日の予想反省会", page)
+        self.assertNotIn("全開催36R一覧", page)
         self.assertIn("JRA公式の結果照合が未完成", page)
         self.assertIn('rel="noopener noreferrer">🏆 WIN5', page)
         self.assertIn("<details class=\"owner-home-extra\">", page)
