@@ -146,16 +146,18 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
    ground:'良',paddock:[5,6],note:'合成テスト'}]}};
  const liveArchive=boot(false,null,data(),archive,archiveLive);await tick();
  const archiveCard=liveArchive.$('arcArchiveRaces').children[0];
- assert.match(archiveCard.children[2].textContent,/パドック参考：5・6/);
- assert.match(archiveCard.children[1].textContent,/1 → 2 → 3/);
+ assert.match(archiveCard.children[4].textContent,/パドック参考：5・6/);
+ assert.match(archiveCard.children[3].children[1].textContent,/1 → 2 → 3/);
+ assert.match(archiveCard.children[2].children[0].textContent,/1着：1/);
+ assert.match(archiveCard.children[2].children[3].textContent,/1点 ／ 仮想 100円/);
  archiveLive.notes.races[0].time='12:05';
  liveArchive.poll();await tick();
- assert.match(archiveCard.children[2].textContent,/未確認/);
+ assert.match(archiveCard.children[4].textContent,/未確認/);
  assert.equal(liveArchive.writes.length,0);
  archiveLive.notes.races[0].time='12:00';
  archiveLive.notes.races[0].observedAt='12:00';
  liveArchive.poll();await tick();
- assert.match(archiveCard.children[2].textContent,/未確認/);
+ assert.match(archiveCard.children[4].textContent,/未確認/);
  assert.equal(liveArchive.writes.length,0);
  const research79={version:'owner-research79-archive-read-1',date:'20261107',
   archiveEnabled:true,persistentStorageReady:true,available:true,raceCount:1, researchOnly:true,
