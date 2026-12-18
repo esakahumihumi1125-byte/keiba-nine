@@ -12,12 +12,12 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"><button id="load" type="button">表示</button><a class="arc-result-win5" href="/owner-win5">WIN5</a></div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
 <p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><section class="arc-total"><h2>本日の仮想収支</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
-<section><h2>各レース</h2><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="races"></div></section><section class="arc-paddock-effect"><h2>パドック補正の効果</h2><p class="muted">補正前・補正後の発走前固定記録と公式結果の対応が未確認のため、的中率の比較は未集計です。</p></section>
-<section id="arcReferencePanel" data-auto-reference="0"><h2>固定研究記録の結果参考照合</h2>
+<section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="races"></div></section><section class="arc-paddock-effect"><h2>パドック補正の効果</h2><div class="arc-paddock-row"><span>補正なしの的中率</span><strong>未集計</strong></div><div class="arc-paddock-row"><span>補正ありの的中率</span><strong>未集計</strong></div><p class="muted">両方の発走前固定記録と公式結果の照合が必要です。</p></section>
+<details class="arc-review-admin"><summary>集計詳細・照合・設定</summary><div id="summaryDetail" class="summary"></div><section><h2>買い目・検証詳細</h2><div id="raceDetail"></div></section><section id="arcReferencePanel" data-auto-reference="0"><h2>固定研究記録の結果参考照合</h2>
 <p class="muted">配点79点分の固定済み研究記録のみ。正式収支とは別集計です。結果が取得できない場合は保留します。</p>
 <p class="muted" id="archive79Status" role="status"></p>
 <button type="button" id="archive79Review">参考照合を再確認</button></section>
-<details class="arc-review-admin"><summary>集計詳細・照合・設定</summary><div class="weekend-actions">
+<div class="weekend-actions">
 <button id="recentSaturday" type="button">直近の土曜を確認</button>
 <button id="recentSunday" type="button">直近の日曜を確認</button>
 </div>
@@ -76,7 +76,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
 </details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/owner-auto-forecast">ホーム</a><a href="/owner-preday-forecast">予想</a><a href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
-</main><script src="/owner-100yen-review.js?v=20261213-review-evidence" defer></script></body></html>"""
+</main><script src="/owner-100yen-review.js?v=20261218-result-reference" defer></script></body></html>"""
 
 CSS = """*{box-sizing:border-box}html{color-scheme:dark}
 body{background:#09172b;color:#edf4ff;margin:0;font:15px/1.6 system-ui,sans-serif}
@@ -117,6 +117,7 @@ const $=id=>document.getElementById(id);
 const el=(tag,text,klass)=>{const v=document.createElement(tag);
  if(text!==undefined)v.textContent=String(text);if(klass)v.className=klass;return v;};
 const yen=n=>Number.isInteger(n)?n.toLocaleString('ja-JP')+'円':'—';
+const signedYen=n=>Number.isSafeInteger(n)?(n>0?'+':n<0?'−':'')+'¥'+Math.abs(n).toLocaleString('ja-JP'):'—';
 const pct=n=>typeof n==='number'&&Number.isFinite(n)?n.toFixed(1)+'%':'未確定';
 const MISS={
  trifecta_hit:'的中',winner_not_selected:'1着馬を評価外',
@@ -163,11 +164,13 @@ function check(v,day){
   const stake=(row.trifectaPoints+row.trioPoints)*100;
   const a=venues.get(row.track)||{reviewed:0,pending:0,invested:0,returned:0,pendingStake:0,firstHits:0,firstEligible:0,trifectaHits:0,trioHits:0};
   if(row.status==='pending'){
+   if(row.finish!=null)throw Error('結果待ちに確定着順が含まれています');
    if(row.investedYen!==null||row.returnedYen!==null||row.hitTrifecta!==null||
       row.hitTrio!==null||row.firstCandidateHit!==null)
     throw Error('結果待ちを確定収支に算入できません');
    pending++;pendingStake+=stake;a.pending++;a.pendingStake+=stake;
   }else{
+   if(row.finish!==undefined&&(!Array.isArray(row.finish)||row.finish.length!==3||new Set(row.finish).size!==3||row.finish.some(n=>!Number.isInteger(n)||n<1||n>18)))throw Error('確定着順が不正です');
    if(row.investedYen!==stake||!money(row.returnedYen)||row.returnedYen>2000000000)
     throw Error('確認済みの収支が不一致');
    if(typeof row.hitTrifecta!=='boolean'||typeof row.hitTrio!=='boolean'||
@@ -207,7 +210,7 @@ function check(v,day){
  return v;
 }
 function clear(){
- for(const k of ['summary','venue','races','research79Index','arcResultTracks'])$(k).replaceChildren();
+ for(const k of ['summary','summaryDetail','venue','races','raceDetail','research79Index','arcResultTracks'])$(k).replaceChildren();
  $('coverage').textContent='';
  $('accuracyCoverage').textContent='';
 }
@@ -220,18 +223,19 @@ function draw(input,day,signed){
  }else{
   accuracy.textContent='署名付き研究記録 '+v.races.length+'R。JRAの発走時刻と確定結果の独立確認が未接続のため、精度検証は未集計です。';
  }
- const profit=stat('仮想収支',v.reviewedRaces?yen(v.totalProfitYen):'未確定');
+ const profit=stat('仮想収支',v.reviewedRaces?signedYen(v.totalProfitYen):'未確定');
  if(v.reviewedRaces&&v.totalProfitYen!==0)profit.className+=' '+(v.totalProfitYen>0?'arc-profit-positive':'arc-profit-negative');
- total.append(profit,stat('結果確認済み',v.reviewedRaces+'R'),
-  stat('結果待ち',v.pendingRaces+'R'),
-  stat('固定済み100円仮想投資（結果待ち含む）',
-   yen(v.totalInvestedYen+v.pendingStakeYen)),
+ const roi=stat('仮想回収率',pct(v.roiPercent));
+ if(v.roiPercent!==null&&v.roiPercent>100)roi.className+=' arc-profit-positive';
+ total.append(profit,
   stat('仮想投資（結果確認済みのみ）',v.reviewedRaces?yen(v.totalInvestedYen):'未集計'),
   stat('仮想払戻（確認済みのみ）',v.reviewedRaces?yen(v.totalReturnedYen):'未集計'),
-  stat('仮想回収率',pct(v.roiPercent)),
-  stat('1着候補の的中',eligible?v.firstCandidateHits+'/'+eligible+'R':'未集計'),
-  stat('3連単的中率（確認済みのみ）',eligible?pct(v.trifectaHits/eligible*100)+'（'+v.trifectaHits+'/'+eligible+'R）':'未集計'));
- $('coverage').textContent='結果待ち '+yen(v.pendingStakeYen)+'分の買い目は確定集計の対象外。'+v.note;
+  roi,stat('3連単的中率（確認済みのみ）',eligible?pct(v.trifectaHits/eligible*100)+'（'+v.trifectaHits+'/'+eligible+'R）':'未集計'));
+ $('summaryDetail').append(stat('結果確認済み',v.reviewedRaces+'R'),
+  stat('結果待ち',v.pendingRaces+'R'),
+  stat('固定済み100円仮想投資（結果待ち含む）',yen(v.totalInvestedYen+v.pendingStakeYen)),
+  stat('1着候補の的中',eligible?v.firstCandidateHits+'/'+eligible+'R':'未集計'));
+ $('coverage').textContent='確認済み '+v.reviewedRaces+'R ／ 結果待ち '+v.pendingRaces+'R（'+yen(v.pendingStakeYen)+'分は集計対象外）';
  if(v.venueBreakdown.length){
   for(const x of v.venueBreakdown){
    const card=el('article',undefined,'venue-card');
@@ -249,11 +253,24 @@ function draw(input,day,signed){
  }else $('venue').append(el('p','対象となる固定済み買い目はありません。','empty'));
  const tracks=$('arcResultTracks');
  function renderRaceTable(track){
-  $('races').replaceChildren();
+  $('races').replaceChildren();$('raceDetail').replaceChildren();
   for(const b of tracks.children)b.setAttribute('aria-pressed',String(b.value===track));
-  const selected=v.races.filter(x=>!track||x.track===track);
+  const selected=v.races.filter(x=>!track||x.track===track).sort((a,b)=>a.track.localeCompare(b.track,'ja')||a.race-b.race);
   if(selected.length){
-   $('races').append(table(['レース','状態','3連単点数','3連複点数','3連単の検証','仮想収支'],
+   const compact=el('table',undefined,'arc-compact-results'),head=el('thead'),header=el('tr'),body=el('tbody');
+   for(const label of ['R','確定着順','結果','収支'])header.append(el('th',label));
+   head.append(header);compact.append(head);
+   for(const x of selected){
+    const pending=x.status==='pending',hit=x.hitTrifecta||x.hitTrio;
+    const net=pending?null:x.returnedYen-x.investedYen,tr=el('tr');
+    tr.append(el('td',(track?'':x.track+' ')+x.race+'R'),
+     el('td',pending||!Array.isArray(x.finish)?'—':x.finish.join(' - ')),
+     el('td',pending?'結果待ち':hit?'的中':'不的中',pending?'arc-result-pending':hit?'arc-result-hit':'arc-result-miss'),
+     el('td',pending?'未確定':signedYen(net),pending||net===0?'arc-result-pending':net>0?'arc-result-hit':'arc-result-miss'));
+    body.append(tr);
+   }
+   compact.append(body);$('races').append(compact);
+   $('raceDetail').append(table(['レース','状態','3連単点数','3連複点数','3連単の検証','仮想収支'],
     selected.map(x=>[x.track+x.race+'R',
     x.status==='pending'?'結果待ち':'公式結果を確認',x.trifectaPoints,x.trioPoints,
     x.status==='pending'?'結果待ち':
@@ -268,7 +285,7 @@ function draw(input,day,signed){
    b.onclick=()=>renderRaceTable(track);tracks.append(b);
   }
  }
- renderRaceTable('');
+ renderRaceTable(v.races[0]?.track||'');
 }
 const LOCKED_STORAGE='keiba-nine-owner-server-receipts-v1';
 
@@ -1524,3 +1541,36 @@ if(document.visibilityState!=='hidden')$('load').onclick();
 
 # Approved result navigation; preserve read-only review semantics.
 CSS += ".arc-result-win5{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;color:#a8dfff}.arc-owner-bottom a[aria-current=page]{box-shadow:inset 0 0 12px #248bff66;text-shadow:0 0 8px #79caff}"
+
+# Compact, reference-aligned result card; only verified results populate values.
+CSS += """
+.arc-total{border:1px solid #4ba995;border-radius:13px;background:radial-gradient(ellipse at 90% 0%,#16474b 0,transparent 54%),linear-gradient(150deg,#0e292f,#081825);padding:12px}
+.arc-total h2{font-size:18px;margin-bottom:0}
+.arc-total .summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:0}
+.arc-total .stat,.arc-total .stat:first-child{padding:7px 5px;background:transparent;border:0;border-radius:0;min-width:0}
+.arc-total .stat:first-child{padding:0 5px 8px;border-bottom:1px solid #456375}
+.arc-total .stat:first-child small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.arc-total .stat:first-child strong{font-size:clamp(32px,9.4vw,48px);line-height:1.25;letter-spacing:-.035em}
+.arc-total .stat:not(:first-child){border-bottom:1px solid #39586a}
+.arc-total .stat:nth-last-child(-n+2){border-bottom:0}
+.arc-total .stat:nth-child(2n+1):not(:first-child){border-left:1px solid #39586a;padding-left:11px}
+.arc-total .stat strong{font-size:clamp(17px,5.2vw,25px);line-height:1.4}
+.arc-total .stat small{font-size:11px;line-height:1.4}
+.arc-total .arc-profit-positive strong{color:#77f0a5}
+.arc-total .arc-profit-negative strong{color:#ff969f}
+.arc-total #coverage{font-size:11px;margin:5px 0 0}
+.arc-race-results{background:none;border:0;padding:0;margin:10px 0}
+.arc-result-tracks{gap:6px;margin-bottom:4px}
+.arc-result-tracks button{min-height:44px;min-width:56px;flex:1 1 0%}
+.arc-compact-results{border:1px solid #45647e;border-collapse:separate;border-spacing:0;border-radius:10px;overflow:hidden;background:#0c1b2b;table-layout:fixed}
+.arc-compact-results th,.arc-compact-results td{padding:7px 4px;text-align:center;font-size:clamp(11px,3.4vw,15px);white-space:normal;overflow-wrap:anywhere;border-bottom:1px solid #324c63;border-right:1px solid #324c63}
+.arc-compact-results th{background:#1b3249;font-size:12px;color:#deedfb}
+.arc-compact-results th:first-child{width:20%}.arc-compact-results th:nth-child(2){width:29%}.arc-compact-results th:nth-child(3){width:22%}.arc-compact-results th:last-child{width:29%}
+.arc-compact-results th:last-child,.arc-compact-results td:last-child{border-right:0;text-align:right;padding-right:7px}
+.arc-compact-results tr:last-child td{border-bottom:0}
+.arc-result-hit{color:#82e9a6;font-weight:800}.arc-result-miss{color:#ff9ca5;font-weight:800}.arc-result-pending{color:#b9c9db}
+.arc-paddock-effect{padding:11px;margin:10px 0}.arc-paddock-effect h2{margin-bottom:8px}
+.arc-paddock-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #365473;font-size:13px}.arc-paddock-row strong{color:#c2d1e1}
+.arc-paddock-effect p{margin:5px 0 0;font-size:11px}
+@media(max-width:360px){.arc-result-tracks button{min-width:56px;padding:5px 3px}.arc-total .stat small{font-size:10px}}
+"""
