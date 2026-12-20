@@ -3,6 +3,9 @@
 const { chromium } = require('playwright');
 const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const screenshotDir = 'owner-mobile-screenshots';
+fs.mkdirSync(screenshotDir, {recursive:true});
 (async () => {
   const {html,css} = JSON.parse(execFileSync('python', ['-c', 'import json; from scripts.owner_preday_forecast_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'], {encoding:'utf8'}));
   const browser = await chromium.launch({headless:true});
@@ -22,6 +25,7 @@ const assert = require('node:assert/strict');
       assert.equal(metrics.targets.length,17);
       assert.ok(metrics.targets.every(h=>h>=44), 'touch target too small at '+width);
 
+      await page.screenshot({path:`${screenshotDir}/forecast-${width}.png`,fullPage:true});
       const settings = JSON.parse(execFileSync('python', ['-c', 'import json; from scripts.owner_gmail_setup_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'], {encoding:'utf8'}));
       await page.setContent(settings.html);
       await page.addStyleTag({content:settings.css});
@@ -71,6 +75,7 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.ok(resultMetrics.targets.every(h=>h>=44),'result touch target too small at '+width);
       await page.getByRole('button',{name:'京都',exact:true}).click();
       assert.equal(await page.locator('#races tbody tr').count(),1);
+      await page.screenshot({path:`${screenshotDir}/results-${width}.png`,fullPage:true});
       await page.close();
     }
   } finally { await browser.close(); }
