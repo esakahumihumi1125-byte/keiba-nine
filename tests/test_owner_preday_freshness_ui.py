@@ -22,7 +22,8 @@ class OwnerForecastFreshnessTests(unittest.TestCase):
         self.assertIn("参考組合せ 40点", page)
         self.assertIn("4,000円", page)
         self.assertIn("既存予想・収支には反映しません", page)
-        self.assertNotIn("fpChatReference", JS)
+        self.assertIn("chat.hidden=requestedDay!==todayJst()", JS)
+        self.assertNotIn("チャット分析版（別枠・参考）", JS)
         self.assertEqual(with_chat_reference(HTML,json.dumps(data),now=now+timedelta(days=1)),HTML)
         self.assertIn("発走予定時刻を経過",with_chat_reference(HTML,json.dumps(data),now=now+timedelta(hours=2)))
         for bad in ({**data,"track":"<script>"},{**data,"first":[11,11]},
