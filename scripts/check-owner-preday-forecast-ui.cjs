@@ -152,6 +152,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  third.snapshot.track='京都';pastArchive.receipts.push(third);pastArchive.raceCount=3;
  const dateView=boot(true,null,data(),pastArchive,null,null,'2026-11-06');await tick();
  assert.equal(dateView.$('fpDay').value,'2026-11-06');
+ assert.equal(dateView.$('fpBottomResults').href,'/owner-100yen-review?date=2026-11-06');
  assert.equal(dateView.$('fpRaces').children.length,0,'never display different-date current forecast');
  assert.equal(dateView.$('arcArchiveFallback').hidden,false);
  assert.equal(dateView.$('arcArchiveVenueTabs').children.length,2);
@@ -220,6 +221,20 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(researchView.writes.length,0);
  researchView.poll();await tick();
  assert.equal(researchView.calls.filter(x=>x.url.startsWith('/api/owner-research79-archive-read?')).length,1);
+ archiveLive.sync={configured:true,status:'接続済み',calendarRaceCount:2,matchedMailRaceCount:1};
+ const researchLive=boot(false,null,data(),null,archiveLive,research79);await tick();
+ assert.match(researchLive.$('fpMailCoverage').textContent,/照合 1R／確認可能 2R/);
+ const researchNote=researchLive.$('arcResearch79Races').children[0].children.at(-1);
+ // Same-day research79 records show the validated note without changing the signed formation.
+ archiveLive.notes.races[0].time='12:00';
+ archiveLive.notes.races[0].observedAt='11:45';
+ researchLive.poll();await tick();
+ assert.match(researchNote.textContent,/パドック参考：5・6/);
+ assert.match(researchNote.textContent,/報告馬場/);
+ assert.equal(researchLive.writes.length,0);
+ archiveLive.notes.races[0].time='12:05';
+ researchLive.poll();await tick();
+ assert.match(researchNote.textContent,/未確認/);
  const tampered=JSON.parse(JSON.stringify(research79));tampered.receipts[0].snapshot.points++;
  const rejected79=boot(false,null,data(),null,null,tampered);await tick();
  assert.equal(rejected79.$('arcResearch79Races').children.length,0);
@@ -434,3 +449,4 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(fz('fpFreezeAll').disabled,false);
  console.log('Owner provisional 36R private forecast file import and safety PASS');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
