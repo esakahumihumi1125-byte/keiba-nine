@@ -402,7 +402,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   await new Promise(r=>setImmediate(r));
   assert.match(b.get('research79Index').children[0].children[1].textContent,expected);
   assert.equal(b.requests.filter(x=>x.url==='/api/owner-research6-draft-verify').length,1);
-  assert.equal(b.get('summary').children.length,0);
+  assert.deepEqual(b.get('summary').children.map(cell=>[cell.children[0].textContent,cell.children[1].textContent]),[['仮想収支','未確定'],['仮想投資（結果確認済みのみ）','未集計'],['仮想払戻（確認済みのみ）','未集計'],['仮想回収率','未確定'],['3連単的中率（確認済みのみ）','未集計']]);
  }
  const dayLinks={version:'owner-jra-day-result-links-1',date:'2026-11-08',
   raceCount:1,linksFound:1,pendingRaces:0,indexReadCount:3,
@@ -793,7 +793,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  release();
  await stale;
  assert.match(c.get('status').textContent,/選んで確認/);
- assert.equal(c.get('summary').children.length,0);
+ assert.deepEqual(c.get('summary').children.map(cell=>[cell.children[0].textContent,cell.children[1].textContent]),[['仮想収支','未確定'],['仮想投資（結果確認済みのみ）','未集計'],['仮想払戻（確認済みのみ）','未集計'],['仮想回収率','未確定'],['3連単的中率（確認済みのみ）','未集計']]);
  assert.equal(c.storage.size,0);
  // Read-only official-result fixture tests the newly added slot-miss
  // column without connecting a real results feed or altering local tickets.
@@ -876,7 +876,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  // Results awaiting verification must not count as realized loss or ROI.
  const badStake=boot('?date=2099-01-02',{...fake,pendingStakeYen:-100});
  await new Promise(r=>setImmediate(r));
- assert.equal(badStake.get('summary').children.length,0);
+ assert.deepEqual(badStake.get('summary').children.map(cell=>[cell.children[0].textContent,cell.children[1].textContent]),[['仮想収支','未確定'],['仮想投資（結果確認済みのみ）','未集計'],['仮想払戻（確認済みのみ）','未集計'],['仮想回収率','未確定'],['3連単的中率（確認済みのみ）','未集計']]);
  assert.match(badStake.get('status').textContent,/安全な集計ができません/);
  for(const mutate of [
   x=>x.races[0].date='2099-01-03',
@@ -902,7 +902,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   const invalid=JSON.parse(JSON.stringify(fake));mutate(invalid);
   const rejected=boot('?date=2099-01-02',invalid);
   await new Promise(r=>setImmediate(r));
-  assert.equal(rejected.get('summary').children.length,0);
+  assert.deepEqual(rejected.get('summary').children.map(cell=>[cell.children[0].textContent,cell.children[1].textContent]),[['仮想収支','未確定'],['仮想投資（結果確認済みのみ）','未集計'],['仮想払戻（確認済みのみ）','未集計'],['仮想回収率','未確定'],['3連単的中率（確認済みのみ）','未集計']]);
   assert.equal(rejected.get('races').children.length,0);
   assert.match(rejected.get('status').textContent,/安全な集計ができません/);
   assert.equal(rejected.storage.size,0);

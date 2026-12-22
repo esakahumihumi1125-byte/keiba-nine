@@ -211,11 +211,12 @@ function check(v,day){
 }
 function clear(){
  for(const k of ['summary','summaryDetail','venue','races','raceDetail','research79Index','arcResultTracks'])$(k).replaceChildren();
- $('coverage').textContent='';
+ $('summary').append(stat('仮想収支','未確定'),stat('仮想投資（結果確認済みのみ）','未集計'),stat('仮想払戻（確認済みのみ）','未集計'),stat('仮想回収率','未確定'),stat('3連単的中率（確認済みのみ）','未集計'));
+ $('coverage').textContent='確認済みの集計データがありません。';
  $('accuracyCoverage').textContent='';
 }
 function draw(input,day,signed){
- const v=check(input,day),total=$('summary');clear();
+ const v=check(input,day),total=$('summary');clear();total.replaceChildren();
  const eligible=v.firstCandidateEligibleRaces;
  const accuracy=$('accuracyCoverage');
  if(!signed){
