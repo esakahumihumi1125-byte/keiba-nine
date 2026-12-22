@@ -86,6 +86,53 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(BridgeUnavailable, "Invalid race reference"):
             validate_bridge_feed(bad, DATE, times)
 
+    def test_partial_calendar_only_displays_known_prestart_races(self):
+        message = feed()
+        unknown = dict(message["races"][0], track="東京", time="09:55",
+                       observedAt="09:40", paddock=[8, 9])
+        message["races"].insert(0, unknown)
+        times = {("福島", 1): "09:45"}
+        with self.assertRaisesRegex(BridgeUnavailable, "Wrong start"):
+            validate_bridge_feed(message, DATE, times)
+        notes = validate_bridge_feed(message, DATE, times, partial_calendar=True)
+        self.assertEqual([r["track"] for r in notes["races"]], ["福島"])
+        self.assertEqual(notes["races"][0]["paddock"], [3, 4, 5])
+        self.assertIsNone(validate_bridge_feed(
+            {**message, "races": [unknown]}, DATE, times, partial_calendar=True))
+        invalid = copy.deepcopy(message)
+        invalid["races"][1]["time"] = "09:50"
+        with self.assertRaisesRegex(BridgeUnavailable, "Wrong start"):
+            validate_bridge_feed(invalid, DATE, times, partial_calendar=True)
+        invalid = copy.deepcopy(message)
+        invalid["races"][1]["observedAt"] = "09:44"
+        with self.assertRaisesRegex(BridgeUnavailable, "Wrong start"):
+            validate_bridge_feed(invalid, DATE, times, partial_calendar=True)
+
+    def test_archived_calendar_combines_both_sources_and_omits_conflicts(self):
+        settings = {**SETTINGS, BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN}
+        message = feed()
+        message["races"].extend([
+            dict(message["races"][0], track="東京", time="09:55",
+                 observedAt="09:40", paddock=[8, 9]),
+            dict(message["races"][0], track="京都", time="10:00",
+                 observedAt="09:40", paddock=[7]),
+            dict(message["races"][0], track="阪神", time="10:10",
+                 observedAt="09:40", paddock=[6])])
+        basic = {("福島", 1): "09:45", ("京都", 1): "10:00"}
+        research = {("東京", 1): "09:55", ("京都", 1): "10:05"}
+        calls = []
+        def opener(*_args, **_kw):
+            calls.append(1)
+            return FakeResponse(message)
+        with patch("owner_mail_bridge._archived_race_times", return_value=basic),              patch("owner_mail_bridge._research79_race_times", return_value=research):
+            notes, sync = load_owner_live_notes(settings, today=DATE, opener=opener)
+        self.assertEqual(sync["status"], "接続済み")
+        self.assertFalse(sync["autoChangesToPicks"])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(sync["calendarRaceCount"], 2)
+        self.assertEqual(sync["matchedMailRaceCount"], 2)
+        self.assertEqual({r["track"] for r in notes["races"]}, {"福島", "東京"})
+
     def test_rejected_mail_bridge_response_is_distinguishable(self):
         settings = {BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN}
         with self.assertRaisesRegex(BridgeUnavailable, "Remote rejected request"):
@@ -111,6 +158,8 @@ class BridgeTests(unittest.TestCase):
         _notes, sync = load_owner_live_notes(settings, today=DATE)
         self.assertEqual(sync["status"], "要確認")
         self.assertEqual(sync["issue"], "calendar")
+        self.assertEqual(sync["calendarRaceCount"], 0)
+        self.assertIsNone(sync["matchedMailRaceCount"])
         self.assertNotIn(TOKEN, str(sync))
 
     def test_same_day_signed_archive_supplies_missing_calendar(self):
@@ -262,3 +311,4 @@ class BridgeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
