@@ -11,8 +11,8 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null){
- const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[];
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null){
+ const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[],navigations=[];
  let clock=TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
  if(cache!==null)store.set(KEY,cache);
@@ -20,7 +20,7 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
   onclick:null,onchange:null,setAttribute(k,v){this[k]=v},append(...a){this.children.push(...a)},
   replaceChildren(...a){this.children=[...a]}});
  const $=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)};
- vm.runInNewContext(js,{document:doc,setInterval:(fn,ms)=>{assert.equal(ms,60000);interval=fn;},
+ vm.runInNewContext(js,{location:{search:selectedDate?'?date='+selectedDate:'',assign:path=>navigations.push(path)},document:doc,setInterval:(fn,ms)=>{assert.equal(ms,60000);interval=fn;},
   Date:class extends TestDate{static now(){return clock;}},JSON,Set,Map,Number,String,Error,URLSearchParams,console,
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
@@ -96,7 +96,7 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
    setItem(k,v){writes.push(k);store.set(k,v)},
    removeItem(k){writes.push('remove:'+k);store.delete(k)}},
   confirm:()=>true});
- return {$,store,writes,calls,doc,poll:()=>{clock+=60000;interval();}};
+ return {$,store,writes,calls,doc,navigations,poll:()=>{clock+=60000;interval();}};
 }
 async function tick(){await new Promise(resolve=>setImmediate(resolve));}
 (async()=>{
@@ -140,6 +140,48 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  archived.poll();await tick();
  assert.equal(archived.calls.filter(x=>x.url.startsWith('/api/owner-archive-read?')).length,1);
  assert.equal(archived.writes.length,0);
+ // Date selection is an immediate read-only navigation, not a re-analysis.
+ archived.$('fpDay').value='2026-11-06';archived.$('fpDay').onchange();
+ assert.deepEqual(archived.navigations,['/owner-preday-forecast?date=2026-11-06']);
+ assert.equal(archived.writes.length,0);
+ const pastArchive=JSON.parse(JSON.stringify(archive));
+ pastArchive.receipts[0].snapshot.date='2026-11-06';
+ const second=JSON.parse(JSON.stringify(pastArchive.receipts[0]));
+ second.snapshot.race=2;pastArchive.receipts.push(second);
+ const third=JSON.parse(JSON.stringify(pastArchive.receipts[0]));
+ third.snapshot.track='京都';pastArchive.receipts.push(third);pastArchive.raceCount=3;
+ const dateView=boot(true,null,data(),pastArchive,null,null,'2026-11-06');await tick();
+ assert.equal(dateView.$('fpDay').value,'2026-11-06');
+ assert.equal(dateView.$('fpRaces').children.length,0,'never display different-date current forecast');
+ assert.equal(dateView.$('arcArchiveFallback').hidden,false);
+ assert.equal(dateView.$('arcArchiveVenueTabs').children.length,2);
+ assert.equal(dateView.$('arcArchiveRaceTabs').children.length,2);
+ assert.equal(dateView.$('arcArchiveRaces').children[0].hidden,false);
+ assert.equal(dateView.$('arcArchiveRaces').children[1].hidden,true);
+ dateView.$('arcArchiveRaceTabs').children[1].onclick();
+ assert.equal(dateView.$('arcArchiveRaces').children[0].hidden,true);
+ assert.equal(dateView.$('arcArchiveRaces').children[1].hidden,false);
+ dateView.$('arcArchiveVenueTabs').children[1].onclick();
+ assert.equal(dateView.$('arcArchiveRaces').children[2].hidden,false);
+ assert.equal(dateView.$('arcSaveArea').hidden,true);
+ await dateView.$('fpFreeze').onclick();
+ await dateView.$('fpFreezeAll').onclick();
+ assert.equal(dateView.calls.filter(c=>c.options?.method==='POST').length,0);
+ assert.equal(dateView.writes.length,0);
+ assert(dateView.calls.some(c=>c.url==='/api/owner-archive-read?date=2026-11-06'));
+ const emptyDay=boot(true,null,data(),null,null,null,'2026-11-05');await tick();
+ assert.equal(emptyDay.$('fpRaces').children.length,0);
+ assert.equal(emptyDay.$('arcArchiveRaces').children.length,0);
+ assert.match(emptyDay.$('arcArchiveStatus').textContent,/2026-11-05/);
+ const pastAuthored=data();pastAuthored.date='2026-11-06';
+ const historical=boot(true,null,pastAuthored,null,null,null,'2026-11-06');await tick();
+ assert.match(historical.$('fpSummary').textContent,/閲覧のみ/);
+ assert.equal(historical.$('fpRaces').children.length,1);
+ assert.equal(historical.$('arcSaveArea').hidden,true);
+ await historical.$('fpFreeze').onclick();
+ assert.equal(historical.calls.filter(c=>c.options?.method==='POST').length,0);
+ assert.equal(historical.writes.length,0);
+
  const archiveLive={available:true,notes:{date:'2026-11-07',
   sourceKind:'owner-edited-live-brief',officialJraVerified:false,predictionReady:false,
   races:[{track:'東京',race:1,time:'12:00',observedAt:'09:45',
