@@ -39,11 +39,13 @@ def _minute(value):
     return h * 60 + m
 
 
-def validate_bridge_feed(feed, expected_date, race_times):
+def validate_bridge_feed(feed, expected_date, race_times, *, partial_calendar=False):
     """Reject records for the wrong race, date, or late-arriving mail.
 
-    race_times is exclusively derived from the owner-authenticated pre-day
-    forecast. A scripted email must not invent additional races/start times.
+    race_times is derived from the owner-authenticated pre-day forecast or
+    independently verified prestart archive. A scripted email cannot add a race.
+    For a partial signed archive, ignore unmatched coordinates (never use
+    their provider values); known races retain the strict start-time gate.
     """
     if not isinstance(feed, dict) or feed.get("schema") != BRIDGE_SCHEMA:
         raise BridgeUnavailable("Invalid bridge reply")
@@ -63,6 +65,8 @@ def validate_bridge_feed(feed, expected_date, race_times):
                 or (track, race) in seen):
             raise BridgeUnavailable("Invalid race reference")
         seen.add((track, race))
+        if partial_calendar and (track, race) not in race_times:
+            continue
         start, observed = r.get("time"), r.get("observedAt")
         if (not isinstance(start, str) or not _TIME.fullmatch(start)
                 or not isinstance(observed, str) or not _TIME.fullmatch(observed)
@@ -92,7 +96,8 @@ def validate_bridge_feed(feed, expected_date, race_times):
         raise BridgeUnavailable("Rejected remote brief") from exc
 
 
-def fetch_mail_brief(settings, expected_date, race_times, opener=urlopen):
+def fetch_mail_brief(settings, expected_date, race_times, opener=urlopen, *,
+                     partial_calendar=False):
     """Make a short server-only POST. The browser never receives the token."""
     if not bridge_enabled(settings):
         return None
@@ -114,7 +119,8 @@ def fetch_mail_brief(settings, expected_date, race_times, opener=urlopen):
         doc = json.loads(raw.decode("utf-8"))
         if isinstance(doc, dict) and doc.get("ok") is False:
             raise BridgeUnavailable("Remote rejected request")
-        return validate_bridge_feed(doc, expected_date, race_times)
+        return validate_bridge_feed(doc, expected_date, race_times,
+                                    partial_calendar=partial_calendar)
     except HTTPError as exc:
         # Report only a coarse HTTP status category, never response bodies,
         # redirected URLs, credentials, or private request content.
@@ -187,6 +193,7 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
             current = parsed
     status = "未設定"
     issue = None
+    calendar_count = matched_count = None
     if configured:
         try:
             from owner_forecast_delivery import (decode_plain_owner_snapshot,
@@ -195,15 +202,25 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
             raw_packed = settings.get(ENV_KEY, "")
             forecast = (decode_plain_owner_snapshot(raw_plain) if raw_plain
                         else decode_forecast(raw_packed) if raw_packed else None)
-            if forecast and forecast["date"] == today:
+            partial_calendar = not (forecast and forecast["date"] == today)
+            if not partial_calendar:
                 times = {(r["track"], r["race"]): r["time"] for r in forecast["races"]}
             else:
-                times = _archived_race_times(settings, today)
-                if not times:
-                    times = _research79_race_times(settings, today)
+                # A saved research day can have a subset in either archive.
+                # Independently verify each backend, merge distinct races and
+                # omit conflicting off times rather than trust an arbitrary one.
+                basic = _archived_race_times(settings, today)
+                research = _research79_race_times(settings, today)
+                conflicts = {key for key in basic.keys() & research.keys()
+                             if basic[key] != research[key]}
+                times = {key: off for key, off in {**basic, **research}.items()
+                         if key not in conflicts}
+            calendar_count = len(times)
             if not times:
                 raise BridgeUnavailable("No matching race calendar")
-            remote = fetch_mail_brief(settings, today, times, opener=opener)
+            remote = fetch_mail_brief(settings, today, times, opener=opener,
+                                     partial_calendar=partial_calendar)
+            matched_count = len(remote["races"]) if remote else 0
             if remote:
                 merged = {(r["track"], r["race"]): r for r in (
                     current["races"] if current else [])}
@@ -235,4 +252,7 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
                 "Remote source unavailable": "network",
             }.get(str(exc), "format")
     return current, {"configured": configured, "status": status,
-                     "issue": issue, "autoChangesToPicks": False}
+                     "issue": issue, "autoChangesToPicks": False,
+                     "calendarRaceCount": calendar_count,
+                     "matchedMailRaceCount": matched_count}
+
