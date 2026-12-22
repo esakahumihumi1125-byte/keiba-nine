@@ -22,7 +22,8 @@ class OwnerForecastFreshnessTests(unittest.TestCase):
         self.assertIn("参考組合せ 40点", page)
         self.assertIn("4,000円", page)
         self.assertIn("既存予想・収支には反映しません", page)
-        self.assertNotIn("fpChatReference", JS)
+        self.assertIn("chat.hidden=requestedDay!==todayJst()", JS)
+        self.assertNotIn("チャット分析版（別枠・参考）", JS)
         self.assertEqual(with_chat_reference(HTML,json.dumps(data),now=now+timedelta(days=1)),HTML)
         self.assertIn("発走予定時刻を経過",with_chat_reference(HTML,json.dumps(data),now=now+timedelta(hours=2)))
         for bad in ({**data,"track":"<script>"},{**data,"first":[11,11]},
@@ -99,12 +100,13 @@ class OwnerForecastFreshnessTests(unittest.TestCase):
     def test_stale_races_hidden_before_any_cards_are_rendered(self):
         self.assertIn("function todayJst()", JS)
         self.assertIn("timeZone:'Asia/Tokyo'", JS)
-        self.assertIn("if(current.date<todayJst())", JS)
+        self.assertIn("if(current.date<todayJst()&&!requestedDay)", JS)
+        self.assertIn("requestedDay?current.date===requestedDay:current.date>=todayJst()", JS)
         self.assertIn("古い暫定予想は非表示", JS)
-        self.assertLess(JS.index("if(current.date<todayJst())"),
+        self.assertLess(JS.index("if(current.date<todayJst()&&!requestedDay)"),
                         JS.index("for(const r of rows)"))
         self.assertIn("host.replaceChildren();", JS)
-        self.assertIn("if(current&&current.date>safe.date)", JS)
+        self.assertIn("if(current&&current.date>safe.date&&(!requestedDay||safe.date!==requestedDay))", JS)
 
     def test_refreshes_after_ios_webapp_resumes(self):
         self.assertIn("document.addEventListener('visibilitychange',refreshOnReturn)", JS)
@@ -118,7 +120,9 @@ class OwnerForecastFreshnessTests(unittest.TestCase):
         self.assertIn("登録済みなら自動表示", HOME)
         self.assertIn("正式10項目・JRA公式結果照合・自動購入は未完成", HOME)
         self.assertNotIn("④ 11月7日・前日予想36R", HOME)
-        self.assertIn("過去の開催日の予想は自動的に非表示", HTML)
+        self.assertIn("過去の開催日は日付を選んで保存済み記録のみ閲覧", HTML)
+        self.assertIn('id="fpDay" type="date"', HTML)
+        self.assertIn("location.assign('/owner-preday-forecast?date='", JS)
 
     def test_race_navigation_not_buried_under_diagnostics(self):
         nav = HTML.index('id="fpVenueTabs"')
