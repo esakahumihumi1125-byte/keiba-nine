@@ -74,7 +74,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
 </details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/owner-auto-forecast">ホーム</a><a id="arcResultForecastLink" href="/owner-preday-forecast">予想</a><a id="arcResultCurrentLink" href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
-</main><script src="/owner-100yen-review.js?v=20261224-result-visible-scope" defer></script></body></html>"""
+</main><script src="/owner-100yen-review.js?v=20261224-result-venue-nav" defer></script></body></html>"""
 
 CSS = """*{box-sizing:border-box}html{color-scheme:dark}
 body{background:#09172b;color:#edf4ff;margin:0;font:15px/1.6 system-ui,sans-serif}
@@ -252,6 +252,7 @@ function draw(input,day,signed){
  }else $('venue').append(el('p','対象となる固定済み買い目はありません。','empty'));
  const tracks=$('arcResultTracks');
  function renderRaceTable(track){
+  resultTrack=track;updateDateNavigation();
   $('races').replaceChildren();$('raceDetail').replaceChildren();
   for(const b of tracks.children)b.setAttribute('aria-pressed',String(b.value===track));
   const selected=v.races.filter(x=>!track||x.track===track).sort((a,b)=>a.track.localeCompare(b.track,'ja')||a.race-b.race);
@@ -289,15 +290,15 @@ function draw(input,day,signed){
      !x.trifectaPoints?'3連単なし':
      Object.hasOwn(MISS,x.trifectaMissReason)?MISS[x.trifectaMissReason]:'要再確認',
     x.status==='pending'?'未確定':yen(x.returnedYen-x.investedYen)])));
-  }else $('races').append(el('p','この日の発走前固定済み予想はありません。','empty'));
+  }else $('races').append(el('p',track?track+'の固定記録は未確認です（開催有無は未確認）。':'この日の発走前固定済み予想はありません。','empty'));
  }
- if(v.races.length){
-  for(const track of ['',...new Set(v.races.map(x=>x.track))]){
+ if(v.races.length||resultTrack){
+  for(const track of ['',...new Set([...v.races.map(x=>x.track),...(resultTrack?[resultTrack]:[])])]){
    const b=el('button',track||'全場');b.type='button';b.value=track;
    b.onclick=()=>renderRaceTable(track);tracks.append(b);
   }
  }
- renderRaceTable(v.races[0]?.track||'');
+ renderRaceTable(resultTrack??v.races[0]?.track??'');
 }
 const LOCKED_STORAGE='keiba-nine-owner-server-receipts-v1';
 
@@ -1357,12 +1358,17 @@ function recentWeekendDate(targetDay,now=new Date()){
  return d.toISOString().slice(0,10);
 }
 const query=typeof location!=='undefined'&&typeof location.search==='string'?location.search:'';
-const selected=/^\?date=(20\d{2}-\d{2}-\d{2})(?:&mode=research79&track=([^&]{1,90})&race=([1-9]|1[0-2]))?$/.exec(query);
+const selected=/^\?date=(20\d{2}-\d{2}-\d{2})(?:&mode=research79&track=([^&]{1,90})&race=([1-9]|1[0-2])|&track=([^&]{1,90}))?$/.exec(query);
 let fromForecast=selected&&validDay(selected[1])?selected[1]:null;
+let resultTrack=null;
+if(fromForecast&&selected[4]){
+ try{const track=decodeURIComponent(selected[4]);if(JRA_TRACKS.has(track))resultTrack=track;}catch(_){}
+}
 if(fromForecast&&selected[2]){
  let track='';
  try{track=decodeURIComponent(selected[2]);}catch(_){}
  if(JRA_TRACKS.has(track)){
+  resultTrack=track;
   $('jraResultMode').value='research79';
   $('jraResultTrack').value=track;
   $('jraResultRace').value=selected[3];
@@ -1504,14 +1510,14 @@ function autoReviewArchive(day){
 const dayOfWeek=new Date(today+'T12:00:00Z').getUTCDay();
 function updateDateNavigation(){
  const day=$('day').value;
- const suffix=validDay(day)?'?date='+encodeURIComponent(day):'';
+ const suffix=validDay(day)?'?date='+encodeURIComponent(day)+(JRA_TRACKS.has(resultTrack)?'&track='+encodeURIComponent(resultTrack):''):'';
  $('arcResultForecastLink').href='/owner-preday-forecast'+suffix;
  $('arcResultCurrentLink').href='/owner-100yen-review'+suffix;
 }
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
 updateDateNavigation();
 $('day').onchange=(event)=>{
- updateDateNavigation();
+ resultTrack=null;updateDateNavigation();
  resultReportsRequest++;resultReportsButton.disabled=false;
  $('jraResultReportsStatus').textContent='';
  $('jraResultReportLinks').replaceChildren();
