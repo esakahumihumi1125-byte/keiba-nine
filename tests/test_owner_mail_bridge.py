@@ -4,12 +4,14 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from datetime import datetime
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from owner_mail_bridge import (
     BRIDGE_SCHEMA, BRIDGE_URL, BRIDGE_TOKEN, BridgeUnavailable,
-    bridge_enabled, fetch_mail_brief, validate_bridge_feed, load_owner_live_notes)
+    bridge_enabled, fetch_mail_brief, validate_bridge_feed, load_owner_live_notes,
+    PREDAY_CALENDAR_SCHEMA, validate_preday_mail_calendar, fetch_preday_mail_calendar)
 from private_service import create_app
 from test_private_service import call, SETTINGS
 
@@ -36,6 +38,83 @@ class FakeResponse:
     def read(self, _):
         return self.payload
 
+
+
+class PredayCalendarTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime.fromisoformat("2026-11-07T17:00:00+09:00")
+        self.day = "2026-11-08"
+        self.settings = {**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                         BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN}
+        self.feed = {"ok": True, "schema": PREDAY_CALENDAR_SCHEMA, "date": self.day,
+                     "races": [{"track": "京都", "race": 1, "time": "09:40", "field": 12,
+                                "receivedAt": "2026-11-07T06:30:00.000Z"}]}
+
+    def test_calendar_only_projection_and_no_raw_source(self):
+        report = validate_preday_mail_calendar(self.feed, self.day, now=self.now)
+        self.assertEqual(report["raceCount"], 1)
+        self.assertEqual(report["venueCount"], 1)
+        self.assertTrue(report["available"])
+        self.assertFalse(report["predictionReady"])
+        self.assertFalse(report["officialJraVerified"])
+        self.assertEqual(report["newJrdbApiRequests"], 0)
+        empty = validate_preday_mail_calendar({**self.feed, "races": []},
+                                              self.day, now=self.now)
+        self.assertEqual(empty["raceCount"], 0)
+        self.assertFalse(empty["available"])
+        for fields in ({"race": 13}, {"field": 19}, {"time": "25:00"},
+                       {"odds": 1.5}, {"rank": [1, 2]}, {"receivedAt": "2026-11-08T01:00:00.000Z"}):
+            with self.subTest(fields=fields), self.assertRaises(BridgeUnavailable):
+                validate_preday_mail_calendar({**self.feed, "races": [
+                    {**self.feed["races"][0], **fields}]}, self.day, now=self.now)
+        for rows in ([self.feed["races"][0]] * 2,
+                     [self.feed["races"][0], {**self.feed["races"][0], "race": 2,
+                       "time": "09:30"}]):
+            with self.assertRaises(BridgeUnavailable):
+                validate_preday_mail_calendar({**self.feed, "races": rows}, self.day, now=self.now)
+
+    def test_single_authenticated_bridge_read_and_old_bridge_rejection(self):
+        calls = []
+        def opener(request, timeout):
+            calls.append(request)
+            self.assertEqual(timeout, 5)
+            self.assertEqual(json.loads(request.data), {
+                "action": "preday_calendar", "token": TOKEN, "date": self.day})
+            self.assertNotIn(TOKEN, request.full_url)
+            return FakeResponse(self.feed)
+        report = fetch_preday_mail_calendar(self.settings, self.day, now=self.now, opener=opener)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn(TOKEN, str(report))
+        with self.assertRaises(BridgeUnavailable):
+            fetch_preday_mail_calendar(self.settings, "2026-11-20", now=self.now, opener=opener)
+        self.assertEqual(len(calls), 1)
+        with self.assertRaises(BridgeUnavailable):
+            fetch_preday_mail_calendar(self.settings, self.day, now=self.now,
+                                        opener=lambda *a, **k: FakeResponse({"ok": False}))
+
+    def test_owner_route_never_reads_jrdb_or_guesses_empty_mail(self):
+        path = "/api/owner-preday-mail-calendar"
+        report = validate_preday_mail_calendar(self.feed, self.day, now=self.now)
+        app = create_app(self.settings)
+        with (patch("private_service._now_in_jst", return_value=self.now.isoformat()),
+              patch("private_service.fetch_preday_mail_calendar", return_value=report) as bridge,
+              patch("private_service.fetch_race_program") as jrdb):
+            self.assertEqual(call(app, path, auth="", QUERY_STRING="date="+self.day)["status"],
+                             "401 Unauthorized")
+            self.assertEqual(call(app, path, QUERY_STRING="date=2026-12-01")["status"],
+                             "400 Bad Request")
+            self.assertEqual(call(create_app(SETTINGS), path, QUERY_STRING="date="+self.day)["status"],
+                             "404 Not Found")
+            self.assertEqual(bridge.call_count, 0)
+            good = call(app, path, QUERY_STRING="date="+self.day)
+            self.assertEqual(good["status"], "200 OK")
+            self.assertEqual(json.loads(good["body"])["calendar"], report)
+            bridge.assert_called_once()
+            jrdb.assert_not_called()
+            bridge.side_effect = BridgeUnavailable("private old bridge")
+            bad = call(app, path, QUERY_STRING="date="+self.day)
+            self.assertEqual(bad["status"], "503 Service Unavailable")
+            self.assertNotIn(b"private old bridge", bad["body"])
 
 class BridgeTests(unittest.TestCase):
     def test_reject_invalid_destination_and_token(self):
