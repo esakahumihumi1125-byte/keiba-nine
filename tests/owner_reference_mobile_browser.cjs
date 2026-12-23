@@ -72,7 +72,9 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.ok(await page.locator('#day').evaluate(n=>n.getBoundingClientRect().height>=44));
       assert.ok(await page.locator('#load').evaluate(n=>n.getBoundingClientRect().height>=44));
       assert.deepEqual(await page.locator('#races thead th').allTextContents(),['R','確定着順','結果','収支']);
-      assert.equal(await page.locator('#races tbody tr').count(),3);
+      assert.equal(await page.locator('#races tbody tr').count(),12);
+      assert.equal(await page.locator('#races .arc-result-unrecorded').count(),9);
+      assert.match(await page.locator('#races caption').textContent(),/開催有無は未確認/);
       assert.equal(await page.locator('#races td.arc-result-hit').count(),2);
       assert.equal(await page.locator('#races td.arc-result-miss').count(),2);
       assert.equal(await page.locator('#races tbody tr').nth(2).locator('td').nth(1).textContent(),'—');
@@ -80,7 +82,8 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.ok(resultMetrics.scroll <= resultMetrics.width, 'result horizontal overflow at '+width);
       assert.ok(resultMetrics.targets.every(h=>h>=44),'result touch target too small at '+width);
       await page.getByRole('button',{name:'京都',exact:true}).click();
-      assert.equal(await page.locator('#races tbody tr').count(),1);
+      assert.equal(await page.locator('#races tbody tr').count(),12);
+      assert.equal(await page.locator('#races .arc-result-unrecorded').count(),11);
       await page.screenshot({path:`${screenshotDir}/results-${width}.png`,fullPage:true});
       await page.close();
     }
