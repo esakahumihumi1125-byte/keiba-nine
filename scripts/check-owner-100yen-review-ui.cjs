@@ -179,6 +179,8 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  const direct=boot('?date=2026-11-08&mode=research79&track='+encodeURIComponent('京都')+'&race=8');
  await new Promise(r=>setImmediate(r));
  assert.equal(direct.get('day').value,'2026-11-08');
+ assert.equal(direct.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2026-11-08');
+ assert.equal(direct.get('arcResultCurrentLink').href,'/owner-100yen-review?date=2026-11-08');
  assert.equal(direct.get('jraResultMode').value,'research79');
  assert.equal(direct.get('jraResultTrack').value,'京都');
  assert.equal(direct.get('jraResultRace').value,'8');
@@ -223,6 +225,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  monday.get('recentSaturday').onclick();
  await new Promise(r=>setImmediate(r));
  assert.equal(monday.get('day').value,'2026-11-14');
+ assert.equal(monday.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2026-11-14');
  assert.equal(monday.requests.length,mondayReads+2);
  assert.ok(monday.requests.slice(mondayReads).every(x=>
   x.url.startsWith('/api/owner-100yen-')));
@@ -230,15 +233,20 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  await new Promise(r=>setImmediate(r));
  assert.equal(monday.get('day').value,'2026-11-15');
  assert.equal(monday.requests.length,mondayReads+4);
+ assert.equal(monday.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2026-11-15');
  assert.equal(monday.storage.size,0);
  monday.get('day').value='2026-11-07';
  await monday.get('day').onchange({type:'change'});
  assert.equal(monday.requests.length,mondayReads+6,'calendar selection loads once');
+ assert.equal(monday.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2026-11-07');
+ assert.equal(monday.get('arcResultCurrentLink').href,'/owner-100yen-review?date=2026-11-07');
  assert.ok(monday.requests.slice(-2).every(x=>x.url.endsWith('date=2026-11-07')));
  assert.match(monday.get('status').textContent,/未登録/);
  monday.get('day').value='';
  await monday.get('day').onchange({type:'change'});
  assert.equal(monday.requests.length,mondayReads+6,'invalid date does not fetch');
+ assert.equal(monday.get('arcResultForecastLink').href,'/owner-preday-forecast');
+ assert.equal(monday.get('arcResultCurrentLink').href,'/owner-100yen-review');
  assert.equal(monday.storage.size,0);
  // Saturday JST defaults to Saturday, never a future Sunday.
  const saturday=boot('',null,null,null,null,null,null,'2026-11-20T23:10:00Z');

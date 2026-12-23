@@ -9,7 +9,10 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <title>ARC RACE｜100円仮想収支</title>
 <link rel="stylesheet" href="/owner-100yen-review.css"></head><body><main>
 <header class="arc-owner-brand"><div><strong>ARC RACE</strong><small>OWNER</small></div><svg class="arc-horse-mark" viewBox="0 0 144 100" aria-hidden="true" focusable="false"><path d="M9 83C26 25 69 7 113 18M17 88C40 46 72 28 116 32" fill="none" stroke="#59baff" stroke-width="4" stroke-linecap="round"/><path d="M75 54Q90 49 100 37L108 23L114 34L124 27L127 47L139 58Q143 64 136 72L123 76Q117 76 111 70L100 68Q94 77 93 90M100 37Q83 37 65 49Q78 48 90 44M94 43Q77 46 57 61Q78 59 88 53" fill="none" stroke="#a8dfff" stroke-width="3.8" stroke-linejoin="round" stroke-linecap="round"/><circle cx="126" cy="57" r="2" fill="#fff"/></svg><span>結果</span></header>
-<div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"><button id="load" type="button">表示</button><a class="arc-result-win5" href="/owner-win5">WIN5</a></div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
+<div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"><button id="load" type="button">表示</button><a class="arc-result-win5" href="/owner-win5">WIN5</a></div><div class="weekend-actions">
+<button id="recentSaturday" type="button">直近の土曜を確認</button>
+<button id="recentSunday" type="button">直近の日曜を確認</button>
+</div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
 <p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><section class="arc-total"><h2>本日の仮想収支</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
 <section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="races"></div></section><section class="arc-paddock-effect" aria-labelledby="arcPaddockHeading"><h2 id="arcPaddockHeading">パドック補正の効果</h2><div class="arc-paddock-row"><span>補正なしの的中率</span><strong>未集計</strong><div class="arc-paddock-track" aria-hidden="true"></div></div><div class="arc-paddock-row"><span>補正ありの的中率</span><strong>未集計</strong><div class="arc-paddock-track" aria-hidden="true"></div></div><p class="muted">両方の発走前固定記録と公式結果の照合が必要です。未集計は0%ではありません。</p></section>
@@ -17,11 +20,6 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">配点79点分の固定済み研究記録のみ。正式収支とは別集計です。結果が取得できない場合は保留します。</p>
 <p class="muted" id="archive79Status" role="status"></p>
 <button type="button" id="archive79Review">参考照合を再確認</button></section>
-<div class="weekend-actions">
-<button id="recentSaturday" type="button">直近の土曜を確認</button>
-<button id="recentSunday" type="button">直近の日曜を確認</button>
-</div>
-
 <p class="muted">直近の土日ボタンは日付選択と保存済み記録の再表示だけ。変則開催は日付を選んでください。新しいJRDBの有料照会や予想・購入はしません。</p>
 <p class="muted">端末内だけの固定記録は、別端末・ブラウザでは見られない場合があります。<a href="/owner-backup">発走前記録のバックアップ・復元</a></p>
 <nav><a href="/owner-jrdb-day-research">全R研究へ</a></nav>
@@ -75,8 +73,8 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 </details>
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
-</details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/owner-auto-forecast">ホーム</a><a href="/owner-preday-forecast">予想</a><a href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
-</main><script src="/owner-100yen-review.js?v=20261218-result-reference" defer></script></body></html>"""
+</details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/owner-auto-forecast">ホーム</a><a id="arcResultForecastLink" href="/owner-preday-forecast">予想</a><a id="arcResultCurrentLink" href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
+</main><script src="/owner-100yen-review.js?v=20261223-result-date-nav" defer></script></body></html>"""
 
 CSS = """*{box-sizing:border-box}html{color-scheme:dark}
 body{background:#09172b;color:#edf4ff;margin:0;font:15px/1.6 system-ui,sans-serif}
@@ -1491,8 +1489,16 @@ function autoReviewArchive(day){
  return $('archive79Review').onclick();
 }
 const dayOfWeek=new Date(today+'T12:00:00Z').getUTCDay();
+function updateDateNavigation(){
+ const day=$('day').value;
+ const suffix=validDay(day)?'?date='+encodeURIComponent(day):'';
+ $('arcResultForecastLink').href='/owner-preday-forecast'+suffix;
+ $('arcResultCurrentLink').href='/owner-100yen-review'+suffix;
+}
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
+updateDateNavigation();
 $('day').onchange=(event)=>{
+ updateDateNavigation();
  resultReportsRequest++;resultReportsButton.disabled=false;
  $('jraResultReportsStatus').textContent='';
  $('jraResultReportLinks').replaceChildren();
@@ -1511,7 +1517,7 @@ function chooseRecentWeekend(weekday){
 $('recentSaturday').onclick=()=>chooseRecentWeekend(6);
 $('recentSunday').onclick=()=>chooseRecentWeekend(0);
 $('load').onclick=async()=>{
- const seq=++request,day=$('day').value,button=$('load');clear();
+ const seq=++request,day=$('day').value,button=$('load');updateDateNavigation();clear();
  if(!validDay(day)){
   $('status').textContent='開催日を選択してください。';return;}
  button.disabled=true;$('status').textContent='本人用の固定済み予想を確認中…';
@@ -1587,3 +1593,6 @@ CSS += """
 .arc-owner-bottom a[aria-current=page]{background:linear-gradient(180deg,#1769bd,#103b72);color:#fff;box-shadow:inset 0 0 0 1px #69bfff,0 0 10px #268cff66}
 main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
 """
+
+# Accessible, visible date shortcuts above the result card.
+CSS += ".weekend-actions{gap:6px;margin:2px 0 4px}.weekend-actions button{margin:0;min-height:44px;padding:6px 4px;background:#173b60;border:1px solid #5187b3;color:#e7f4ff;border-radius:8px}.weekend-actions button:focus-visible{outline:2px solid #9bd8ff;outline-offset:2px}"
