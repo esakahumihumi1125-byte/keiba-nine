@@ -152,7 +152,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  third.snapshot.track='京都';pastArchive.receipts.push(third);pastArchive.raceCount=3;
  const dateView=boot(true,null,data(),pastArchive,null,null,'2026-11-06');await tick();
  assert.equal(dateView.$('fpDay').value,'2026-11-06');
- assert.equal(dateView.$('fpBottomResults').href,'/owner-100yen-review?date=2026-11-06');
+ assert.equal(dateView.$('fpBottomResults').href,'/owner-100yen-review?date=2026-11-06&track='+encodeURIComponent('東京'));
  assert.equal(dateView.$('fpRaces').children.length,0,'never display different-date current forecast');
  assert.equal(dateView.$('arcArchiveFallback').hidden,false);
  assert.equal(dateView.$('arcArchiveVenueTabs').children.length,2);
@@ -167,6 +167,11 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(dateView.$('arcArchiveRaces').children[1].hidden,false);
  dateView.$('arcArchiveVenueTabs').children[1].onclick();
  assert.equal(dateView.$('arcArchiveRaces').children[2].hidden,false);
+ assert.equal(dateView.$('fpBottomResults').href,'/owner-100yen-review?date=2026-11-06&track='+encodeURIComponent('京都'));
+ const linkedArchive=boot(true,null,data(),pastArchive,null,null,'2026-11-06&track='+encodeURIComponent('京都'));await tick();
+ assert.equal(linkedArchive.$('arcArchiveRaces').children[2].hidden,false);
+ assert.equal(linkedArchive.$('fpReviewYen').href,'/owner-100yen-review?date=2026-11-06&track='+encodeURIComponent('京都'));
+ assert.equal(linkedArchive.writes.length,0);
  assert.equal(dateView.$('arcSaveArea').hidden,true);
  await dateView.$('fpFreeze').onclick();
  await dateView.$('fpFreezeAll').onclick();
@@ -282,7 +287,17 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.match(se('fpSummary').textContent,/全36R/,'show date-wide coverage');
  assert.equal(se('fpAutoLink').href,'/owner-auto-forecast?date=2026-11-07');
  assert.equal(se('fpReviewDecision').href,'/owner-decision-audit?date=2026-11-07');
- assert.equal(se('fpReviewYen').href,'/owner-100yen-review?date=2026-11-07');
+ assert.equal(se('fpReviewYen').href,'/owner-100yen-review?date=2026-11-07&track='+encodeURIComponent('東京'));
+ const linked=boot(true,null,data(),null,null,null,'2026-11-07&track='+encodeURIComponent('京都'));await tick();
+ assert.equal(linked.$('fpRacePosition').textContent,'京都 1R');
+ assert.equal(linked.$('fpBottomResults').href,'/owner-100yen-review?date=2026-11-07&track='+encodeURIComponent('京都'));
+ linked.$('fpVenueTabs').children[2].onclick();
+ assert.equal(linked.$('fpReviewYen').href,'/owner-100yen-review?date=2026-11-07&track='+encodeURIComponent('福島'));
+ assert.equal(linked.writes.length,0);
+ for(const invalid of ['%ZZ','not-a-track',encodeURIComponent('京都')+'&track='+encodeURIComponent('福島')]){
+  const safe=boot(true,null,data(),null,null,null,'2026-11-07&track='+invalid);await tick();
+  assert.equal(safe.$('fpRacePosition').textContent,'東京 1R');
+ }
  assert.equal(se('arcForecastDate').textContent,'2026-11-07 開催');
  const firstCard=se('fpRaces').children[0];
  const ranking=firstCard.children.find(x=>x.className==='arc-rank-table');
