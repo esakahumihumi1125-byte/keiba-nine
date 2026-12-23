@@ -11,6 +11,7 @@
 'use strict';
 const KEIBA_TZ = 'Asia/Tokyo';
 const KEIBA_SCHEMA = 'keiba-nine-mail-bridge-v1';
+const KEIBA_PREDAY_CALENDAR_SCHEMA = 'arc-owner-preday-mail-calendar-v1';
 const ARC_ARCHIVE_SCHEMA = 'arc-race-google-archive-v1';
 const ARC_ARCHIVE_KINDS = ['prestart', 'research79'];
 const ARC_SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
@@ -393,6 +394,105 @@ function arcArchiveWrite_(kind, date, receipts) {
       ? arcArchiveReceipts_(arcArchiveRows_(sheet, date), kind, date) : verified;
   } finally { lock.releaseLock(); }
 }
+
+/** Read only basic race coordinates from an already received 前情 email.
+ * Never parse or transmit predictions, horse names, indices, odds or marks.
+ * A message is NOT independent JRA confirmation or a forecast. */
+function keibaPredayDate_(year, month, day) {
+  const value = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
+  return arcArchiveDateValid_(value, false) ? value : null;
+}
+function keibaPredayCalendar_(message, requestedDay, now) {
+  const from = String(message.getFrom() || '').trim().toLowerCase();
+  const address = from.match(/<([^<>]+)>$/);
+  if ((address ? address[1] : from) !== 'jrdb@jrdb.com') return null;
+  const venue = '(札幌|函館|福島|新潟|東京|中山|中京|京都|阪神|小倉)';
+  const subjectPattern = new RegExp('^\\[jrdb-news\\.\\d+\\]\\s*【前情】\\s*(20\\d{2})年\\s*(\\d{1,2})月\\s*(\\d{1,2})日[（(][月火水木金土日][）)]\\s*(\\d{1,2})回' + venue + '\\s*(\\d{1,2})日目\\s*$');
+  const subject = String(message.getSubject() || '').match(subjectPattern);
+  if (!subject) return null;
+  const day = keibaPredayDate_(subject[1], subject[2], subject[3]);
+  if (day !== requestedDay) return null;
+  const received = message.getDate();
+  if (!received || !Number.isFinite(received.getTime()) || received.getTime() > now.getTime()) return null;
+  const receivedDay = keibaDate_(received);
+  const leadDays = (Date.parse(day + 'T00:00:00Z') -
+                    Date.parse(receivedDay + 'T00:00:00Z')) / 86400000;
+  if (![1, 2].includes(leadDays)) return null;
+  const body = String(message.getPlainBody() || '');
+  if (!body || body.length > 250000) return null;
+  const headerPattern = new RegExp('^\\s*(20\\d{2})年\\s*(\\d{1,2})月\\s*(\\d{1,2})日[（(][月火水木金土日][）)]\\s*(\\d{1,2})回' + venue + '\\s*(\\d{1,2})日目\\s*([01]?\\d|2[0-3]):([0-5]\\d)\\s*発走\\s*$');
+  const lines = body.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const races = [], seen = new Set();
+  let lastTime = -1, lastRace = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^20\d{2}年/.test(lines[i]) || !lines[i].includes('発走')) continue;
+    const h = lines[i].match(headerPattern);
+    const r = (lines[i + 1] || '').match(/^([1-9]|1[0-2])[ＲR]$/);
+    const f = (lines[i + 2] || '').match(/(?:^|\s)([1-9]|1[0-8])頭立\s*$/);
+    if (!h || !r || !f ||
+        keibaPredayDate_(h[1], h[2], h[3]) !== day ||
+        h[5] !== subject[5] || Number(h[4]) !== Number(subject[4]) ||
+        Number(h[6]) !== Number(subject[6])) return null;
+    const race = Number(r[1]), time = h[7].padStart(2, '0') + ':' + h[8];
+    const off = keibaMinutes_(time);
+    if (seen.has(race) || race <= lastRace || off <= lastTime) return null;
+    seen.add(race); lastRace = race; lastTime = off;
+    races.push({track: h[5], race, time, field: Number(f[1]),
+                receivedAt: received.toISOString()});
+    i += 2;
+  }
+  return races.length > 0 && races.length <= 12
+    ? {track: subject[5], receivedAt: received.getTime(), races} : null;
+}
+function keibaPredayCalendarDayAllowed_(day, now) {
+  if (!arcArchiveDateValid_(day, false)) return false;
+  const delta = (Date.parse(day + 'T00:00:00Z') -
+    Date.parse(keibaDate_(now) + 'T00:00:00Z')) / 86400000;
+  return [0, 1, 2].includes(delta);
+}
+/** Authenticated, quota-bounded read of already received mail only.
+ * Cache only the sanitized calendar, never message IDs or source bodies.
+ * No new time trigger, API calls to JRDB, or forecast/record writes. */
+function keibaReadPredayCalendar_(day, now) {
+  const empty = {ok: true, schema: KEIBA_PREDAY_CALENDAR_SCHEMA, date: day, races: []};
+  const key = 'ARC_PREDAY_CALENDAR_' + day.replace(/-/g, '');
+  const cache = CacheService.getScriptCache();
+  const cached = cache.get(key);
+  if (cached) return JSON.parse(cached);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) throw new Error('Calendar busy');
+  try {
+    const second = cache.get(key);
+    if (second) return JSON.parse(second);
+    const newest = new Map(), conflict = new Set();
+    const threads = GmailApp.search('from:jrdb@jrdb.com subject:前情 newer_than:4d', 0, 24);
+    let inspected = 0;
+    for (const thread of threads) {
+      for (const message of thread.getMessages()) {
+        if (++inspected > 72) throw new Error('Calendar message limit');
+        const parsed = keibaPredayCalendar_(message, day, now);
+        if (!parsed) continue;
+        const old = newest.get(parsed.track);
+        if (!old || parsed.receivedAt > old.receivedAt) {
+          newest.set(parsed.track, parsed); conflict.delete(parsed.track);
+        } else if (parsed.receivedAt === old.receivedAt &&
+                   JSON.stringify(parsed.races) !== JSON.stringify(old.races)) {
+          conflict.add(parsed.track);
+        }
+      }
+    }
+    const races = [];
+    for (const [track, entry] of newest) {
+      if (!conflict.has(track)) races.push(...entry.races);
+    }
+    if (newest.size > 3 || races.length > 36) throw new Error('Calendar race limit');
+    races.sort((a,b) => KEIBA_VENUES.indexOf(a.track) - KEIBA_VENUES.indexOf(b.track) || a.race - b.race);
+    const result = {...empty, races};
+    cache.put(key, JSON.stringify(result), 900);
+    return result;
+  } finally { lock.releaseLock(); }
+}
+
 /** Private POST reader for the authenticated Render backend. */
 function doPost(e) {
   let outgoing = {ok: false};
@@ -409,8 +509,17 @@ function doPost(e) {
     check = 'token_mismatch';
     if (!keibaSecureCompare_(body.token, token)) throw new Error('Unauthorized');
     check = 'action_invalid';
-    if (!['read', 'archive_read', 'archive_write'].includes(body.action))
+    if (!['read', 'preday_calendar', 'archive_read', 'archive_write'].includes(body.action))
       throw new Error('Unauthorized');
+    if (body.action === 'preday_calendar') {
+      check = 'preday_calendar_invalid';
+      const now = new Date();
+      if (Object.keys(body).sort().join(',') !== 'action,date,token' ||
+          !keibaPredayCalendarDayAllowed_(body.date, now)) throw new Error('Bad calendar date');
+      check = 'preday_calendar_read';
+      return ContentService.createTextOutput(JSON.stringify(keibaReadPredayCalendar_(body.date, now)))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
     if (body.action !== 'read') {
       check = 'archive_request_invalid';
       if (!ARC_ARCHIVE_KINDS.includes(body.kind)) throw new Error('Bad archive kind');

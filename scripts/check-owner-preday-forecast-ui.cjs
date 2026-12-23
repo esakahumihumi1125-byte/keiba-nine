@@ -11,7 +11,7 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[],navigations=[];
  let clock=TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
@@ -26,6 +26,7 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
    calls.push({url,options});
+   if(url.startsWith('/api/owner-preday-mail-calendar?'))return {ok:!!predayCalendar,json:async()=>predayCalendar};
    if(url.startsWith('/api/owner-research79-archive-read?'))return {ok:true,json:async()=>research79||{version:'owner-research79-archive-read-1',date:url.slice(-8),archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],researchOnly:true,officialJraVerified:false,settlementReady:false,actualPurchase:false}};
    if(url==='/api/owner-live-notes'&&archiveLive)return {ok:true,json:async()=>archiveLive};
    if(url.startsWith('/api/owner-archive-read?'))return {ok:true,json:async()=>archive||{archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],actualPurchase:false,officialScheduleVerified:false,captureAuditVerified:false,officialFeedConnected:false}};
@@ -90,8 +91,8 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
       time:'12:00',observedAt:'11:45',ground:'稍重',paddock:[5,6],note:'試験用の短い観察メモ'}]}
    }:{available:false,notes:null}):(serverReady?{
     available:true,forecast:{...serverData,sourceKind:'owner-private-authored-preday',
-      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay
-   }:{available:false,forecast:null,existingAutoRouteDay:autoRouteDay})};
+      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar
+   }:{available:false,forecast:null,existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar})};
   },
   localStorage:{getItem:k=>store.get(k)||null,
    setItem(k,v){writes.push(k);store.set(k,v)},
@@ -165,6 +166,24 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  const staleForRoute=data();staleForRoute.date='2026-11-06';
  const staleRoute=boot(true,null,staleForRoute,null,null,null,null,today);await tick();
  assert.deepEqual(staleRoute.navigations,['/owner-auto-forecast']);
+ const mailCalendar={available:true,configured:true,calendar:{
+  schema:'arc-owner-preday-mail-calendar-v1',date:'2026-11-07',
+  sourceKind:'owner-private-preday-mail-calendar',officialJraVerified:false,
+  predictionReady:false,newJrdbApiRequests:0,raceCount:1,venueCount:1,available:true,
+  races:[{track:'京都',race:1,time:'12:00',field:12,receivedAt:'2026-11-06T06:30:00.000Z'}]}};
+ const mailView=boot(false,null,data(),null,null,null,null,null,null,mailCalendar);await tick();
+ assert.match(mailView.$('fpPredayMailCoverage').textContent,/1場・1R確認/);
+ assert.match(mailView.$('fpPredayMailCoverage').textContent,/予想完成ではありません/);
+ assert.equal(mailView.writes.length,0);
+ assert.equal(mailView.$('fpRaces').children.length,0,'mail calendar alone cannot create a forecast');
+ for(let i=0;i<14;i++){mailView.poll();await tick();}
+ assert.equal(mailView.calls.filter(x=>x.url.startsWith('/api/owner-preday-mail-calendar?')).length,1);
+ mailView.poll();await tick();
+ assert.equal(mailView.calls.filter(x=>x.url.startsWith('/api/owner-preday-mail-calendar?')).length,2);
+ const badMail=boot(false,null,data(),null,null,null,null,null,null,{
+  ...mailCalendar,calendar:{...mailCalendar.calendar,predictionReady:true}});await tick();
+ assert.match(badMail.$('fpPredayMailCoverage').textContent,/未確認/);
+ assert.equal(badMail.$('fpRaces').children.length,0);
  const archived=boot(false,null,data(),archive);await tick();
  assert.equal(archived.$('arcArchiveFallback').hidden,false);
  assert.match(archived.$('arcArchiveStatus').textContent,/固定済み1R/);

@@ -69,7 +69,7 @@ async function copy(){
    headers:{'X-Keiba-Request':'private','Accept':'text/plain'}});
   if(!r.ok)throw Error('read');
   const code=await r.text();
-  if(code.length<1000||code.length>25000||!code.includes('installKeibaMailTrigger'))
+  if(code.length<1000||code.length>35000||!code.includes('installKeibaMailTrigger'))
    throw Error('source');
   try{
    if(!navigator?.clipboard?.writeText)throw Error('unsupported');

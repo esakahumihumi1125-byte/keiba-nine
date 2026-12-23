@@ -107,6 +107,9 @@ class SetupTests(unittest.TestCase):
         code = good["body"].decode()
         self.assertIn("function installKeibaMailTrigger()", code)
         self.assertIn("function syncKeibaMail()", code)
+        self.assertIn("function keibaReadPredayCalendar_", code)
+        self.assertLessEqual(len(code), 35000)
+        self.assertIn("code.length>35000", call(app, "/owner-gmail-setup.js")["body"].decode())
         self.assertNotIn(SETTINGS["KEIBA_OWNER_PASSWORD"], code)
 
 

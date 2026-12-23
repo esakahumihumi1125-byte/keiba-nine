@@ -183,7 +183,8 @@ from owner_win5_ui import HTML as WIN5_HTML, CSS as WIN5_CSS, with_schedule_days
 from owner_win5_schedule import announced_schedules as win5_announced_schedules
 from owner_forecast_delivery import decode_forecast, decode_plain_owner_snapshot, OwnerForecastError, ENV_KEY as OWNER_FORECAST_ENV_KEY
 from owner_live_notes import parse_live_notes, LiveNoteError, ENV_KEY as OWNER_LIVE_ENV_KEY
-from owner_mail_bridge import load_owner_live_notes, BridgeUnavailable, bridge_enabled
+from owner_mail_bridge import (load_owner_live_notes, BridgeUnavailable, bridge_enabled,
+                               fetch_preday_mail_calendar)
 from owner_race_evidence import decode_evidence, EvidenceError, ENV_KEY as OWNER_EVIDENCE_ENV_KEY
 from owner_result_review import HTML as REVIEW_HTML, JS as REVIEW_JS, CSS as REVIEW_CSS
 from owner_daily_review_snapshot import decode_review, ReviewError, ENV_KEY as OWNER_DAILY_REVIEW_ENV_KEY
@@ -1657,7 +1658,7 @@ def create_app(settings=None):
             except (OSError, UnicodeError):
                 return response('503 Service Unavailable',
                                 {'error': 'セットアップコードを取得できません。'})
-            if not 1000 <= len(script_code) <= 25000:
+            if not 1000 <= len(script_code) <= 35000:
                 return response('503 Service Unavailable',
                                 {'error': 'セットアップコードの検査に失敗しました。'})
             return response('200 OK', script_code, 'text/plain; charset=utf-8')
@@ -2256,6 +2257,36 @@ def create_app(settings=None):
             return response('200 OK', {
                 'available': bool(report['races']), 'review': report if report['races'] else None,
                 'captureAuditVerified': False, 'officialFeedConnected': False})
+        if method == 'GET' and path == '/api/owner-preday-mail-calendar':
+            # Private calendar metadata from the existing Gmail bridge.
+            # No JRDB API call, paid source fields, prediction or archive write.
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
+                    or settings.get('GITHUB_ACTIONS') == 'true'):
+                return response('404 Not Found', {'error': '本人専用サービスでのみ利用できます。'})
+            query = parse_qs(environ.get('QUERY_STRING', ''), keep_blank_values=True)
+            if set(query) != {'date'} or len(query['date']) != 1:
+                return response('400 Bad Request', {'error': '開催日を正しく選択してください。'})
+            day = query['date'][0]
+            now = datetime.fromisoformat(_now_in_jst())
+            try:
+                selected = datetime.strptime(day, '%Y-%m-%d').date()
+                if (selected.isoformat() != day
+                        or (selected - now.date()).days not in (0, 1, 2)):
+                    raise ValueError()
+            except ValueError:
+                return response('400 Bad Request', {'error': '前日メールは本日から2日後まで確認できます。'})
+            try:
+                calendar = fetch_preday_mail_calendar(settings, day, now=now)
+            except BridgeUnavailable:
+                return response('503 Service Unavailable', {
+                    'available': False, 'code': 'preday_mail_bridge_unverified',
+                    'error': '前日メールの受信状況を確認できません。'})
+            if calendar is None:
+                return response('200 OK', {'available': False, 'configured': False,
+                                           'calendar': None})
+            return response('200 OK', {'available': calendar['available'], 'configured': True,
+                                       'calendar': calendar})
         if method == 'GET' and path == '/api/owner-live-notes':
             # Gmail bridge credentials only exist server-side. This endpoint
             # remains owner-authenticated and never changes forecasts/purchases.
@@ -2349,6 +2380,11 @@ def create_app(settings=None):
             # This is only a date/configuration hint: no provider calls, writes,
             # approval of new paid reads, or proof of actual data publication.
             delivery = {}
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
+                    and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'
+                    and settings.get('GITHUB_ACTIONS') != 'true'
+                    and bridge_enabled(settings)):
+                delivery['predayMailCalendarEnabled'] = True
             today = datetime.fromisoformat(_now_in_jst()).date()
             if (today.weekday() in (5, 6)
                     and settings.get('JRDB_PRIVATE_ENABLED') == '1'

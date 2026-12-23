@@ -7,7 +7,9 @@ class TestDate extends Date {
  constructor(...args){super(...(args.length?args:[now]));}
  static now(){return Date.parse(now);}
 }
-const db=new Map(),books=new Map(),props={
+const db=new Map(),books=new Map(),calendarCache=new Map();
+let calendarMessages=[],calendarSearches=0;
+const props={
  getProperty:k=>db.get(k)||null,
  setProperty:(k,v)=>db.set(k,v),
  deleteProperty:k=>db.delete(k)
@@ -40,8 +42,15 @@ const ctx={
   computeDigest:(_algorithm,text)=>Array.from(require('node:crypto').createHash('sha256').update(text).digest())
  },
  PropertiesService:{getScriptProperties:()=>props},
- GmailApp:{search:q=>
-  [{getMessages:()=>q.includes('jrdb-minig2')?[mini]:[hot]}]},
+ CacheService:{getScriptCache:()=>({get:k=>calendarCache.get(k)||null,
+  put:(k,v,ttl)=>{assert.equal(ttl,900);calendarCache.set(k,v);}})},
+ GmailApp:{search:(q,start,count)=>{
+  if(q.includes('subject:前情')){
+   assert.equal(start,0);assert.equal(count,24);calendarSearches++;
+   return [{getMessages:()=>calendarMessages}];
+  }
+  return [{getMessages:()=>q.includes('jrdb-minig2')?[mini]:[hot]}];
+ }},
  ScriptApp:{
   AuthMode:{FULL:'full'},AuthorizationStatus:{NOT_REQUIRED:'granted',REQUIRED:'required'},
   getAuthorizationInfo:(mode,scopes)=>{
@@ -117,6 +126,53 @@ assert.equal(reply.races.length,1);
 assert.equal(JSON.stringify(reply.races[0].paddock),'[3,4,5]');
 assert.equal(JSON.stringify(reply).includes(token),false);
 assert.equal(JSON.stringify(reply).includes('3.3'),false,'no proprietary score');
+// Entirely synthetic preday mail, not the licensed source rows.
+function preday(venue, received='2026-11-07T06:00:00Z', count=12){
+ const subject='[jrdb-news.1] 【前情】 2026年 11月 8日（日）　 2回'+venue+' 4日目';
+ const body=['■前日情報',...Array.from({length:count},(_,i)=>{
+  const minutes=9*60+30+i*30;
+  const time=String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
+  return '2026年11月8日（日）　2回'+venue+'4日目　'+time+'発走\n'+(i+1)+'Ｒ\n架空の条件　芝1800M　14頭立\n架空の秘匿馬名 99.9 ◎';
+ })].join('\n\n');
+ return {getSubject:()=>subject,getPlainBody:()=>body,
+  getFrom:()=>'"JRDB" <jrdb@jrdb.com>',getDate:()=>new Date(received)};
+}
+const a=preday('京都'),b=preday('東京'),c=preday('福島',undefined,10);
+calendarMessages=[a,b,c];
+const predayRequest={action:'preday_calendar',date:'2026-11-08',token};
+const checked=post(predayRequest);
+assert.equal(checked.ok,true);
+assert.equal(checked.schema,'arc-owner-preday-mail-calendar-v1');
+assert.equal(checked.races.length,34,'partial delivery remains 34, not invented 36');
+assert.deepEqual(Object.keys(checked.races[0]).sort(),['field','race','receivedAt','time','track']);
+assert.equal(checked.races[0].field,14);
+assert.equal(calendarSearches,1);
+assert.deepEqual(post(predayRequest),checked);
+assert.equal(calendarSearches,1,'15-minute private cache prevents repeat Gmail searches');
+for(const secret of ['架空の秘匿馬名','99.9','◎',token,'前日情報'])
+ assert.equal(JSON.stringify(checked).includes(secret),false);
+assert.equal(post({...predayRequest,token:'bad'}).ok,false);
+assert.equal(post({...predayRequest,date:'2026-11-07'}).ok,false);
+assert.equal(post({...predayRequest,date:'2026-11-11'}).ok,false);
+assert.equal(post({...predayRequest,extra:'anything'}).ok,false);
+assert.equal(calendarSearches,1,'invalid requests make zero Gmail searches');
+const parse=(message,day='2026-11-08')=>ctx.keibaPredayCalendar_(message,day,new Date(now));
+assert.equal(parse({...a,getFrom:()=> 'jrdb@jrdb.com <spoof@example.test>'}),null);
+assert.equal(parse({...a,getPlainBody:()=>a.getPlainBody().replace('2回京都4日目','2回阪神4日目')}),null);
+assert.equal(parse({...a,getPlainBody:()=>a.getPlainBody().replace('2Ｒ','1Ｒ')}),null);
+assert.equal(parse({...a,getPlainBody:()=>a.getPlainBody().replace('14頭立','19頭立')}),null);
+assert.equal(parse(preday('京都','2026-11-08T00:25:00Z')),null,'same-day mail is not preday evidence');
+assert.equal(parse(a,'2026-11-09'),null);
+assert.equal(db.has('ARC_PREDAY_CALENDAR_20261108'),false,'no persistent storage of paid rows');
+calendarCache.clear();
+calendarMessages=[a,{...a,getPlainBody:()=>a.getPlainBody().replace('14頭立','13頭立')}];
+assert.equal(post(predayRequest).races.length,0,'same-time conflicting venue rejected');
+calendarCache.clear();
+calendarMessages=[a,preday('京都','2026-11-07T07:00:00Z',11)];
+assert.equal(post(predayRequest).races.length,11,'newest same-venue calendar replaces older, not guesses');
+calendarCache.clear();
+calendarMessages=[];
+assert.equal(post(predayRequest).races.length,0,'no mail is not a no-racing claim');
 function issuedPrestart(day, venues, racesPerVenue){
  const script=`
 import json, sys
