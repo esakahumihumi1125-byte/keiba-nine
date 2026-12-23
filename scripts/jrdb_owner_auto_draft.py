@@ -438,6 +438,17 @@ def _safe_held_formation_48(runners):
         if options:
             _, third = max(options, key=lambda x: (30 <= x[0] <= 40, x[0]))
             return first, first, third
+    # Last resort for a clear top pair with different scores: both can
+    # occupy first/second while the entire tied tier below them is kept
+    # in third. Prefer all existing formations above, including a sole
+    # leader, so this cannot alter a previously generated draft. A pair
+    # must be strictly separated from every other runner; do not split
+    # the second-ranked score tier. The existing receipt and UI contracts
+    # already permit identical first/second lists of two runners.
+    if whole(2) and scores[0] > scores[1]:
+        for third in range(min(12, n), 2, -1):
+            if whole(third) and 12 <= 2 * (third - 2) <= 48:
+                return 2, 2, third
     return None
 
 
