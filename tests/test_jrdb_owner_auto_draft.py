@@ -208,6 +208,49 @@ class AutoDraftTests(unittest.TestCase):
         self.assertEqual(out["races"][0]["tickets"], [])
         self.assertEqual(out["races"][0]["first"], [])
 
+    def test_distinct_clear_pair_rescues_whole_tied_third_tier(self):
+        # Two separately assessed leaders, then eight equally assessed
+        # horses. Broadening second place would exceed 48; sole-leader
+        # drafts are below the existing 12-ticket rescue floor.
+        pairs = [("S", "S"), ("S", "A")] + [("A", "A")] * 8
+        out = generate(programme(10), research(pairs))
+        row = out["races"][0]
+        self.assertEqual((out["draftCount"], out["holdCount"]), (1, 0))
+        self.assertEqual(row["first"], [1, 2])
+        self.assertEqual(row["second"], [1, 2])
+        self.assertEqual(row["third"], list(range(1, 11)))
+        self.assertEqual(row["points"], 16)
+        self.assertEqual({tuple(t) for t in row["tickets"]}, {
+            (a, b, c) for a, b in [(1, 2), (2, 1)] for c in range(3, 11)
+        })
+        self.assertFalse(row["overallPredictionReady"])
+        self.assertFalse(row["bettingReady"])
+        receipts = seal_auto_research_drafts(
+            out, SETTINGS["KEIBA_OWNER_PASSWORD"],
+            now=datetime(2099, 1, 1, 9, tzinfo=JST))
+        self.assertEqual(len(receipts), 1)
+        self.assertEqual(len(receipts[0]["snapshot"]["trifectaTickets"]), 16)
+        self.assertFalse(receipts[0]["snapshot"]["predictionVerified"])
+
+        # Missing evaluation or after-off time cannot use the new fallback.
+        missing = generate(programme(10), research(pairs[:-1] + [("未評価", "A")]))
+        self.assertEqual(missing["races"][0]["reason"], "missing_factors")
+        past = generate(programme(10), research(pairs),
+                        now=datetime(2099, 1, 1, 12, tzinfo=JST))
+        self.assertEqual(past["races"][0]["reason"], "after_provisional_off")
+        for held in (missing, past):
+            self.assertEqual(held["races"][0]["tickets"], [])
+
+    def test_distinct_pair_fallback_never_splits_second_place_tie(self):
+        pairs = [("S", "S")] + [("S", "A")] * 4 + [("A", "A")] * 5
+        row = generate(programme(10), research(pairs))["races"][0]
+        # A legitimate sole leader can be used, but number-based pair
+        # selection across the tied second-place tier is never allowed.
+        self.assertEqual(row["first"], [1])
+        self.assertEqual(row["second"], list(range(1, 6)))
+        self.assertEqual(row["third"], list(range(1, 11)))
+        self.assertEqual(row["points"], 32)
+
     def test_training_overrides_bad_recent_form_in_provisional_ranking(self):
         # A horse with training S / recent C must outrank training A /
         # recent S, while no overall 10-factor grade is claimed.
