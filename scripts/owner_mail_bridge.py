@@ -202,19 +202,29 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
             raw_packed = settings.get(ENV_KEY, "")
             forecast = (decode_plain_owner_snapshot(raw_plain) if raw_plain
                         else decode_forecast(raw_packed) if raw_packed else None)
-            partial_calendar = not (forecast and forecast["date"] == today)
-            if not partial_calendar:
-                times = {(r["track"], r["race"]): r["time"] for r in forecast["races"]}
-            else:
-                # A saved research day can have a subset in either archive.
-                # Independently verify each backend, merge distinct races and
-                # omit conflicting off times rather than trust an arbitrary one.
+            # A preday delivery may cover just one venue or a few races.
+            # An unrelated incoming email must not suppress all valid notes.
+            # Merge verified calendar sources while the delivery is partial;
+            # a conflicting race is omitted from the remote projection.
+            authored = ({(r["track"], r["race"]): r["time"]
+                         for r in forecast["races"]}
+                        if forecast and forecast["date"] == today else {})
+            partial_calendar = len(authored) < 36
+            times = dict(authored)
+            if partial_calendar:
                 basic = _archived_race_times(settings, today)
                 research = _research79_race_times(settings, today)
-                conflicts = {key for key in basic.keys() & research.keys()
-                             if basic[key] != research[key]}
-                times = {key: off for key, off in {**basic, **research}.items()
+                conflicts = set()
+                for source in (basic, research):
+                    for key, off in source.items():
+                        if key in times and times[key] != off:
+                            conflicts.add(key)
+                        else:
+                            times[key] = off
+                times = {key: off for key, off in times.items()
                          if key not in conflicts}
+            if len(times) > 36:
+                raise BridgeUnavailable("Invalid race calendar size")
             calendar_count = len(times)
             if not times:
                 raise BridgeUnavailable("No matching race calendar")
