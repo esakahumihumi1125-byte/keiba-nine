@@ -15,7 +15,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 </div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
 <p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><section class="arc-total"><h2>本日の仮想収支</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
-<section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="races"></div></section><section class="arc-paddock-effect" aria-labelledby="arcPaddockHeading"><h2 id="arcPaddockHeading">パドック補正の効果</h2><div class="arc-paddock-row"><span>補正なしの的中率</span><strong>未集計</strong><div class="arc-paddock-track" aria-hidden="true"></div></div><div class="arc-paddock-row"><span>補正ありの的中率</span><strong>未集計</strong><div class="arc-paddock-track" aria-hidden="true"></div></div><p class="muted">両方の発走前固定記録と公式結果の照合が必要です。未集計は0%ではありません。</p></section>
+<section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="arcResultRacePicker" class="arc-result-race-picker" hidden><label for="arcResultRace">選択R</label><select id="arcResultRace"><option value="">全R</option></select></div><div id="races"></div></section><section class="arc-paddock-effect" aria-labelledby="arcPaddockHeading"><h2 id="arcPaddockHeading">パドック補正の効果</h2><div class="arc-paddock-row"><span>補正なしの的中率</span><strong>未集計</strong><div class="arc-paddock-track" aria-hidden="true"></div></div><div class="arc-paddock-row"><span>補正ありの的中率</span><strong>未集計</strong><div class="arc-paddock-track" aria-hidden="true"></div></div><p class="muted">両方の発走前固定記録と公式結果の照合が必要です。未集計は0%ではありません。</p></section>
 <details class="arc-review-admin"><summary>集計詳細・照合・設定</summary><div id="summaryDetail" class="summary"></div><section><h2>買い目・検証詳細</h2><div id="raceDetail"></div></section><section id="arcReferencePanel" data-auto-reference="0"><h2>固定研究記録の結果参考照合</h2>
 <p class="muted">配点79点分の固定済み研究記録のみ。正式収支とは別集計です。結果が取得できない場合は保留します。</p>
 <p class="muted" id="archive79Status" role="status"></p>
@@ -74,7 +74,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
 </details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/owner-auto-forecast">ホーム</a><a id="arcResultForecastLink" href="/owner-preday-forecast">予想</a><a id="arcResultCurrentLink" href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
-</main><script src="/owner-100yen-review.js?v=20261224-result-venue-nav" defer></script></body></html>"""
+</main><script src="/owner-100yen-review.js?v=20261224-result-race-nav" defer></script></body></html>"""
 
 CSS = """*{box-sizing:border-box}html{color-scheme:dark}
 body{background:#09172b;color:#edf4ff;margin:0;font:15px/1.6 system-ui,sans-serif}
@@ -208,6 +208,7 @@ function check(v,day){
  return v;
 }
 function clear(){
+ $('arcResultRacePicker').hidden=true;$('arcResultRace').onchange=null;
  for(const k of ['summary','summaryDetail','venue','races','raceDetail','research79Index','arcResultTracks'])$(k).replaceChildren();
  $('summary').append(stat('仮想収支','未確定'),stat('仮想投資（結果確認済みのみ）','未集計'),stat('仮想払戻（確認済みのみ）','未集計'),stat('仮想回収率','未確定'),stat('3連単的中率（確認済みのみ）','未集計'));
  $('coverage').textContent='確認済みの集計データがありません。';
@@ -252,7 +253,18 @@ function draw(input,day,signed){
  }else $('venue').append(el('p','対象となる固定済み買い目はありません。','empty'));
  const tracks=$('arcResultTracks');
  function renderRaceTable(track){
+  if(resultTrack!==track)resultRace=0;
   resultTrack=track;updateDateNavigation();
+  const picker=$('arcResultRacePicker'),raceSelect=$('arcResultRace');
+  picker.hidden=!track;raceSelect.replaceChildren();
+  for(let r=0;r<=12;r++){
+   const option=el('option',r?r+'R':'全R');option.value=r?String(r):'';raceSelect.append(option);
+  }
+  raceSelect.value=resultRace?String(resultRace):'';
+  raceSelect.onchange=()=>{
+   resultRace=track&&/^(?:[1-9]|1[0-2])$/.test(raceSelect.value)?Number(raceSelect.value):0;
+   renderRaceTable(track);
+  };
   $('races').replaceChildren();$('raceDetail').replaceChildren();
   for(const b of tracks.children)b.setAttribute('aria-pressed',String(b.value===track));
   const selected=v.races.filter(x=>!track||x.track===track).sort((a,b)=>a.track.localeCompare(b.track,'ja')||a.race-b.race);
@@ -271,11 +283,13 @@ function draw(input,day,signed){
    for(const [idx,x] of rows.entries()){
     if(!x){
      const tr=el('tr',undefined,'arc-result-unrecorded');
+     if(track&&resultRace===idx+1)tr.setAttribute('aria-current','true');
      tr.append(el('td',(idx+1)+'R'),el('td','—'),el('td','記録未確認','arc-result-pending'),el('td','—','arc-result-pending'));
      body.append(tr);continue;
     }
     const pending=x.status==='pending',hit=x.hitTrifecta||x.hitTrio;
     const net=pending?null:x.returnedYen-x.investedYen,tr=el('tr');
+    if(track&&resultRace===x.race)tr.setAttribute('aria-current','true');
     tr.append(el('td',(track?'':x.track+' ')+x.race+'R'),
      el('td',pending||!Array.isArray(x.finish)?'—':x.finish.join(' - ')),
      el('td',pending?'結果待ち':hit?'的中':'不的中',pending?'arc-result-pending':hit?'arc-result-hit':'arc-result-miss'),
@@ -1358,11 +1372,14 @@ function recentWeekendDate(targetDay,now=new Date()){
  return d.toISOString().slice(0,10);
 }
 const query=typeof location!=='undefined'&&typeof location.search==='string'?location.search:'';
-const selected=/^\?date=(20\d{2}-\d{2}-\d{2})(?:&mode=research79&track=([^&]{1,90})&race=([1-9]|1[0-2])|&track=([^&]{1,90}))?$/.exec(query);
+const selected=/^\?date=(20\d{2}-\d{2}-\d{2})(?:&mode=research79&track=([^&]{1,90})&race=([1-9]|1[0-2])|&track=([^&]{1,90})(?:&race=([^&]{1,16}))?)?$/.exec(query);
 let fromForecast=selected&&validDay(selected[1])?selected[1]:null;
-let resultTrack=null;
+let resultTrack=null,resultRace=0;
 if(fromForecast&&selected[4]){
- try{const track=decodeURIComponent(selected[4]);if(JRA_TRACKS.has(track))resultTrack=track;}catch(_){}
+ try{const track=decodeURIComponent(selected[4]);if(JRA_TRACKS.has(track)){
+  resultTrack=track;
+  if(/^(?:[1-9]|1[0-2])$/.test(selected[5]))resultRace=Number(selected[5]);
+ }}catch(_){}
 }
 if(fromForecast&&selected[2]){
  let track='';
@@ -1510,14 +1527,14 @@ function autoReviewArchive(day){
 const dayOfWeek=new Date(today+'T12:00:00Z').getUTCDay();
 function updateDateNavigation(){
  const day=$('day').value;
- const suffix=validDay(day)?'?date='+encodeURIComponent(day)+(JRA_TRACKS.has(resultTrack)?'&track='+encodeURIComponent(resultTrack):''):'';
+ const suffix=validDay(day)?'?date='+encodeURIComponent(day)+(JRA_TRACKS.has(resultTrack)?'&track='+encodeURIComponent(resultTrack)+(resultRace?'&race='+resultRace:''):''):'';
  $('arcResultForecastLink').href='/owner-preday-forecast'+suffix;
  $('arcResultCurrentLink').href='/owner-100yen-review'+suffix;
 }
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
 updateDateNavigation();
 $('day').onchange=(event)=>{
- resultTrack=null;updateDateNavigation();
+ resultTrack=null;resultRace=0;updateDateNavigation();
  resultReportsRequest++;resultReportsButton.disabled=false;
  $('jraResultReportsStatus').textContent='';
  $('jraResultReportLinks').replaceChildren();
@@ -1618,3 +1635,6 @@ CSS += ".weekend-actions{gap:6px;margin:2px 0 4px}.weekend-actions button{margin
 
 # Missing fixed records are visible without inventing a scheduled race or settlement.
 CSS += ".arc-result-scope{caption-side:top;padding:5px 3px;color:#b7cde0;font-size:11px;text-align:left;line-height:1.5}.arc-result-unrecorded td{background:#101d2d;color:#a5b9cc}.arc-result-unrecorded td:nth-child(3){font-size:clamp(10px,3vw,12px)}"
+
+# The selected R is navigation only; every recorded and unconfirmed row remains visible.
+CSS += ".arc-result-race-picker:not([hidden]){display:flex;align-items:center;gap:8px;margin:4px 0;color:#c9e0f5}.arc-result-race-picker select{min-height:44px;min-width:88px;border:1px solid #5187b3;background:#173b60;color:#e7f4ff;border-radius:8px;padding:4px 8px}.arc-compact-results tr[aria-current=true] td{background:#244c70;box-shadow:inset 0 2px #69bfff,inset 0 -2px #69bfff}"

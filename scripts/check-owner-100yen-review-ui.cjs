@@ -842,10 +842,16 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
    }
   }
  }
- const selectedVenue=boot('?date=2099-01-02&track='+encodeURIComponent('東京'),fake);
+ const selectedVenue=boot('?date=2099-01-02&track='+encodeURIComponent('東京')+'&race=2',fake);
  await new Promise(r=>setImmediate(r));
  assert.equal(selectedVenue.get('arcResultTracks').children[1]['aria-pressed'],'true');
- assert.equal(selectedVenue.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2099-01-02&track='+encodeURIComponent('東京'));
+ assert.equal(selectedVenue.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2099-01-02&track='+encodeURIComponent('東京')+'&race=2');
+ assert.equal(selectedVenue.get('arcResultRace').value,'2');
+ assert.equal(selectedVenue.get('races').children[0].children[2].children[1]['aria-current'],'true');
+ selectedVenue.get('arcResultRace').value='8';selectedVenue.get('arcResultRace').onchange();
+ assert.equal(selectedVenue.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2099-01-02&track='+encodeURIComponent('東京')+'&race=8');
+ assert.equal(selectedVenue.get('races').children[0].children[2].children[7]['aria-current'],'true');
+ assert.equal(selectedVenue.get('races').children[0].children[2].children[7].children[2].textContent,'記録未確認');
  assert.notEqual(selectedVenue.get('jraResultCandidatePanel').open,true);
  assert.equal(selectedVenue.requests.length,2);
  const absentVenue=boot('?date=2099-01-02&track='+encodeURIComponent('京都'),fake);
