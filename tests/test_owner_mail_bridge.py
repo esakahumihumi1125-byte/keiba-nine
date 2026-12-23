@@ -212,6 +212,60 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(sync["matchedMailRaceCount"], 2)
         self.assertEqual({r["track"] for r in notes["races"]}, {"福島", "東京"})
 
+    def test_partial_authored_forecast_merges_signed_archives_and_ignores_unmatched(self):
+        settings = {**SETTINGS, BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN,
+                    "KEIBA_OWNER_FORECAST_JSON": "synthetic"}
+        message = feed()
+        message["races"].extend([
+            dict(message["races"][0], track="東京", time="09:55",
+                 observedAt="09:40", paddock=[8, 9]),
+            dict(message["races"][0], track="京都", time="10:00",
+                 observedAt="09:40", paddock=[7]),
+            dict(message["races"][0], track="阪神", time="10:10",
+                 observedAt="09:40", paddock=[6])])
+        authored = {"date": DATE, "races": [
+            {"track": "福島", "race": 1, "time": "09:45"},
+            {"track": "京都", "race": 1, "time": "10:00"}]}
+        basic = {("京都", 1): "10:05"}
+        research = {("東京", 1): "09:55", ("京都", 1): "10:00"}
+        calls = []
+        def opener(*_args, **_kw):
+            calls.append(1)
+            return FakeResponse(message)
+        with (patch("owner_forecast_delivery.decode_plain_owner_snapshot", return_value=authored),
+              patch("owner_mail_bridge._archived_race_times", return_value=basic),
+              patch("owner_mail_bridge._research79_race_times", return_value=research)):
+            notes, sync = load_owner_live_notes(settings, today=DATE, opener=opener)
+            self.assertEqual(sync["status"], "接続済み")
+            self.assertEqual(sync["calendarRaceCount"], 2)
+            self.assertEqual(sync["matchedMailRaceCount"], 2)
+            self.assertEqual({r["track"] for r in notes["races"]}, {"福島", "東京"})
+            self.assertEqual(len(calls), 1)
+            self.assertFalse(sync["autoChangesToPicks"])
+            self.assertFalse(notes["predictionReady"])
+            # An incorrect time for a known race still fails closed.
+            message["races"][0]["time"] = "09:50"
+            notes, sync = load_owner_live_notes(settings, today=DATE, opener=opener)
+            self.assertIsNone(notes)
+            self.assertEqual(sync["issue"], "format")
+
+    def test_full_authored_calendar_does_not_read_archives(self):
+        settings = {**SETTINGS, BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN,
+                    "KEIBA_OWNER_FORECAST_JSON": "synthetic"}
+        authored = {"date": DATE, "races": [
+            {"track": t, "race": r, "time": "09:45"}
+            for t in ("福島", "東京", "京都") for r in range(1, 13)]}
+        with (patch("owner_forecast_delivery.decode_plain_owner_snapshot", return_value=authored),
+              patch("owner_mail_bridge._archived_race_times") as basic,
+              patch("owner_mail_bridge._research79_race_times") as research):
+            notes, sync = load_owner_live_notes(settings, today=DATE,
+                                                opener=lambda *_a, **_k: FakeResponse(feed()))
+        self.assertEqual(sync["calendarRaceCount"], 36)
+        self.assertEqual(sync["matchedMailRaceCount"], 1)
+        self.assertEqual(notes["races"][0]["track"], "福島")
+        basic.assert_not_called()
+        research.assert_not_called()
+
     def test_rejected_mail_bridge_response_is_distinguishable(self):
         settings = {BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN}
         with self.assertRaisesRegex(BridgeUnavailable, "Remote rejected request"):
