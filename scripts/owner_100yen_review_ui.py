@@ -74,7 +74,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
 </details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/owner-auto-forecast">ホーム</a><a id="arcResultForecastLink" href="/owner-preday-forecast">予想</a><a id="arcResultCurrentLink" href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
-</main><script src="/owner-100yen-review.js?v=20261223-result-coverage" defer></script></body></html>"""
+</main><script src="/owner-100yen-review.js?v=20261223-result-all-scope" defer></script></body></html>"""
 
 CSS = """*{box-sizing:border-box}html{color-scheme:dark}
 body{background:#09172b;color:#edf4ff;margin:0;font:15px/1.6 system-ui,sans-serif}
@@ -260,6 +260,9 @@ function draw(input,day,signed){
    for(const label of ['R','確定着順','結果','収支'])header.append(el('th',label));
    if(track){
     compact.append(el('caption','固定記録 '+selected.length+'R／12番号（未確認番号の開催有無は未確認）','arc-result-scope'));
+   }
+   if(!track){
+    compact.setAttribute('aria-label','全場の固定記録のみ（未確認のレース番号は競馬場別表示で確認）');
    }
    head.append(header);compact.append(head);
    const rows=track?Array.from({length:12},(_,i)=>selected.find(x=>x.race===i+1)||null):selected;

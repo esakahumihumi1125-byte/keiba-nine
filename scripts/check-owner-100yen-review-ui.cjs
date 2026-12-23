@@ -934,6 +934,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  if(readsBefore!==undefined)assert.equal(d.requests.length,readsBefore);
  const compact=d.get('races').children[0];
  assert.deepEqual(compact.children[0].children[0].children.map(x=>x.textContent),['R','確定着順','結果','収支']);
+ assert.match(compact['aria-label'],/全場の固定記録のみ/);
  assert.deepEqual(compact.children[1].children[0].children.map(x=>x.textContent),['東京 1R','4 - 8 - 2','不的中','−¥4,000']);
  assert.equal(compact.children[1].children[0].children[2].className,'arc-result-miss');
  assert.deepEqual(compact.children[1].children[1].children.map(x=>x.textContent),['東京 2R','—','結果待ち','未確定']);
