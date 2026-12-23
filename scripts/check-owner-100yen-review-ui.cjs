@@ -851,6 +851,8 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  const absentVenue=boot('?date=2099-01-02&track='+encodeURIComponent('京都'),fake);
  await new Promise(r=>setImmediate(r));
  assert.match(absentVenue.get('races').children[0].textContent,/京都の固定記録は未確認/);
+ assert.equal(absentVenue.get('races').children[1].children[2].children.length,12);
+ assert.ok(absentVenue.get('races').children[1].children[2].children.every(row=>row.className==='arc-result-unrecorded'));
  assert.equal(absentVenue.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2099-01-02&track='+encodeURIComponent('京都'));
  const invalidVenue=boot('?date=2099-01-02&track=%ZZ',fake);
  await new Promise(r=>setImmediate(r));
