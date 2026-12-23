@@ -184,6 +184,49 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   ...mailCalendar,calendar:{...mailCalendar.calendar,predictionReady:true}});await tick();
  assert.match(badMail.$('fpPredayMailCoverage').textContent,/未確認/);
  assert.equal(badMail.$('fpRaces').children.length,0);
+ // A verified partial schedule can trigger the existing route once.
+ // The forecast and both signed archive projections remain immutable.
+ const partialToday=data();partialToday.races=partialToday.races.filter(r=>r.track==='東京');
+ const partialCache=JSON.stringify(partialToday);
+ const partialWithMail=boot(true,partialCache,partialToday,null,null,null,null,today,null,mailCalendar);
+ await tick();
+ assert.deepEqual(partialWithMail.navigations,['/owner-auto-forecast'],
+  'a positively identified missing upcoming race triggers the existing handoff');
+ assert.equal(partialWithMail.store.get(KEY),partialCache);
+ assert.deepEqual(partialWithMail.writes,[marker]);
+ assert.ok(!partialWithMail.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
+ partialWithMail.poll();await tick();
+ assert.deepEqual(partialWithMail.navigations,['/owner-auto-forecast'],'no repeat handoff');
+ const partialArchiveWithMail=boot(false,null,data(),archive,null,null,null,today,null,mailCalendar);
+ await tick();
+ assert.deepEqual(partialArchiveWithMail.navigations,['/owner-auto-forecast'],
+  'a partial signed archive no longer masks a known missing upcoming race');
+ assert.equal(partialArchiveWithMail.$('arcArchiveRaces').children.length,1,
+  'existing fixed record stays intact');
+ const completedMail={...mailCalendar,calendar:{...mailCalendar.calendar,
+  races:[{...mailCalendar.calendar.races[0],track:'東京'}]}};
+ const coveredPartial=boot(true,null,partialToday,null,null,null,null,today,null,completedMail);
+ await tick();
+ assert.deepEqual(coveredPartial.navigations,[],'all observed mail races already covered');
+ const kyotoOnly=data();kyotoOnly.races=kyotoOnly.races.filter(r=>r.track==='京都'&&r.race===1);
+ const bothMail={...mailCalendar,calendar:{...mailCalendar.calendar,raceCount:2,venueCount:2,
+  races:[mailCalendar.calendar.races[0],completedMail.calendar.races[0]]}};
+ const acrossSources=boot(true,null,kyotoOnly,archive,null,null,null,today,null,bothMail);await tick();
+ assert.deepEqual(acrossSources.navigations,[],'union of authored and signed records covers mail');
+ const invalidMissing=boot(true,null,partialToday,{...archive,raceCount:2},null,null,null,today,null,mailCalendar);
+ await tick();
+ assert.deepEqual(invalidMissing.navigations,[],'unverified archive blocks handoff');
+ const oldMail={...mailCalendar,calendar:{...mailCalendar.calendar,races:[
+  {...mailCalendar.calendar.races[0],time:'09:59'}]}};
+ const startedMissing=boot(true,null,partialToday,null,null,null,null,today,null,oldMail);await tick();
+ assert.deepEqual(startedMissing.navigations,[],'started missing race never triggers handoff');
+ const unknownMissing=boot(true,null,partialToday,null,null,null,null,today,null,{
+  ...mailCalendar,calendar:{...mailCalendar.calendar,predictionReady:true}});await tick();
+ assert.deepEqual(unknownMissing.navigations,[],'invalid mail cannot prove missing races');
+ const selectedPartial=boot(true,null,partialToday,null,null,null,today,today,null,mailCalendar);await tick();
+ assert.deepEqual(selectedPartial.navigations,[],'explicit historical or date selection remains read-only');
+ const reopenedPartial=boot(true,null,partialToday,null,null,null,null,today,today,mailCalendar);await tick();
+ assert.deepEqual(reopenedPartial.navigations,[],'once per device/date includes partial delivery');
  const archived=boot(false,null,data(),archive);await tick();
  assert.equal(archived.$('arcArchiveFallback').hidden,false);
  assert.match(archived.$('arcArchiveStatus').textContent,/固定済み1R/);
