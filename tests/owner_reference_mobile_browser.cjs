@@ -65,6 +65,12 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.addScriptTag({content:resultPage.js});
       await page.evaluate(async()=>{document.getElementById('day').value='2099-01-02';await document.getElementById('load').onclick();});
       assert.equal(await page.locator('#summary .stat').count(),5);
+      assert.deepEqual(await page.locator('.arc-paddock-row strong').allTextContents(),['未集計','未集計']);
+      assert.equal(await page.locator('.arc-paddock-track[aria-hidden=true]').count(),2);
+      const comparison=await page.locator('.arc-paddock-track').evaluateAll(nodes=>nodes.map(n=>({width:n.getBoundingClientRect().width,children:n.children.length})));
+      assert.ok(comparison.every(n=>n.width>0&&n.children===0),'unknown comparison is visible but never plotted as a value');
+      assert.ok(await page.locator('#day').evaluate(n=>n.getBoundingClientRect().height>=44));
+      assert.ok(await page.locator('#load').evaluate(n=>n.getBoundingClientRect().height>=44));
       assert.deepEqual(await page.locator('#races thead th').allTextContents(),['R','確定着順','結果','収支']);
       assert.equal(await page.locator('#races tbody tr').count(),3);
       assert.equal(await page.locator('#races td.arc-result-hit').count(),2);
