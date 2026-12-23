@@ -12,7 +12,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"><button id="load" type="button">表示</button><a class="arc-result-win5" href="/owner-win5">WIN5</a></div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
 <p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><section class="arc-total"><h2>本日の仮想収支</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
-<section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="races"></div></section><section class="arc-paddock-effect"><h2>パドック補正の効果</h2><div class="arc-paddock-row"><span>補正なしの的中率</span><strong>未集計</strong></div><div class="arc-paddock-row"><span>補正ありの的中率</span><strong>未集計</strong></div><p class="muted">両方の発走前固定記録と公式結果の照合が必要です。</p></section>
+<section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="races"></div></section><section class="arc-paddock-effect" aria-labelledby="arcPaddockHeading"><h2 id="arcPaddockHeading">パドック補正の効果</h2><div class="arc-paddock-row"><span>補正なしの的中率</span><strong>未集計</strong><div class="arc-paddock-track" aria-hidden="true"></div></div><div class="arc-paddock-row"><span>補正ありの的中率</span><strong>未集計</strong><div class="arc-paddock-track" aria-hidden="true"></div></div><p class="muted">両方の発走前固定記録と公式結果の照合が必要です。未集計は0%ではありません。</p></section>
 <details class="arc-review-admin"><summary>集計詳細・照合・設定</summary><div id="summaryDetail" class="summary"></div><section><h2>買い目・検証詳細</h2><div id="raceDetail"></div></section><section id="arcReferencePanel" data-auto-reference="0"><h2>固定研究記録の結果参考照合</h2>
 <p class="muted">配点79点分の固定済み研究記録のみ。正式収支とは別集計です。結果が取得できない場合は保留します。</p>
 <p class="muted" id="archive79Status" role="status"></p>
@@ -1574,4 +1574,16 @@ CSS += """
 .arc-paddock-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #365473;font-size:13px}.arc-paddock-row strong{color:#c2d1e1}
 .arc-paddock-effect p{margin:5px 0 0;font-size:11px}
 @media(max-width:360px){.arc-result-tracks button{min-width:56px;padding:5px 3px}.arc-total .stat small{font-size:10px}}
+"""
+
+# Reference comparison layout: empty tracks indicate missing evidence, never zero percent.
+CSS += """
+.arc-paddock-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 8px;padding:9px 0;border-top:0}
+.arc-paddock-row strong{white-space:nowrap;font-size:13px}
+.arc-paddock-track{grid-column:1/-1;height:14px;border-radius:6px;border:1px dashed #587790;background:#0a1829}
+.arc-paddock-effect p{line-height:1.6}
+.arc-date-strip #load,.arc-date-strip input{min-height:44px}
+.arc-owner-bottom a:nth-child(1)::before{content:'⌂'}.arc-owner-bottom a:nth-child(2)::before{content:'☷'}
+.arc-owner-bottom a[aria-current=page]{background:linear-gradient(180deg,#1769bd,#103b72);color:#fff;box-shadow:inset 0 0 0 1px #69bfff,0 0 10px #268cff66}
+main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
 """
