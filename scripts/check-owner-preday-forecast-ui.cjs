@@ -22,13 +22,13 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
   replaceChildren(...a){this.children=[...a]}});
  const $=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)};
  vm.runInNewContext(js,{location:{search:selectedDate?'?date='+selectedDate:'',assign:path=>navigations.push(path),replace:path=>navigations.push(path)},document:doc,setInterval:(fn,ms)=>{assert.equal(ms,60000);interval=fn;},
-  Date:class extends TestDate{static now(){return clock;}},JSON,Set,Map,Number,String,Error,URLSearchParams,console,
+  Date:class extends TestDate{constructor(...args){super(...(args.length?args:[clock]));} static now(){return clock;}},JSON,Set,Map,Number,String,Error,URLSearchParams,console,
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
    calls.push({url,options});
    if(url.startsWith('/api/owner-preday-mail-calendar?'))return {ok:!!predayCalendar,json:async()=>predayCalendar};
    if(url.startsWith('/api/owner-research79-archive-read?'))return {ok:true,json:async()=>research79||{version:'owner-research79-archive-read-1',date:url.slice(-8),archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],researchOnly:true,officialJraVerified:false,settlementReady:false,actualPurchase:false}};
-   if(url==='/api/owner-live-notes'&&archiveLive)return {ok:true,json:async()=>archiveLive};
+   if(url==='/api/owner-live-notes'&&archiveLive)return {ok:archiveLive.testHttpError!==true,json:async()=>archiveLive};
    if(url.startsWith('/api/owner-archive-read?'))return {ok:true,json:async()=>archive||{archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],actualPurchase:false,officialScheduleVerified:false,captureAuditVerified:false,officialFeedConnected:false}};
    const signed=(track,race,decision,signature)=>({
     snapshot:{date:'2026-11-07',track,race,decision,
@@ -98,7 +98,7 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
    setItem(k,v){writes.push(k);store.set(k,v)},
    removeItem(k){writes.push('remove:'+k);store.delete(k)}},
   confirm:()=>true});
- return {$,store,writes,calls,doc,navigations,poll:()=>{clock+=60000;interval();}};
+ return {$,store,writes,calls,doc,navigations,poll:(elapsed=60000)=>{clock+=elapsed;interval();}};
 }
 async function tick(){await new Promise(resolve=>setImmediate(resolve));}
 (async()=>{
@@ -392,6 +392,57 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  comp.poll();await tick();
  assert.ok(moves().every(n=>n==='—'),'duplicate numbers rejected');
  assert.equal(comp.writes.length,0);
+ // The existing preview is now projected into a separate equal-size,
+ // no-write formation using the same already-evaluated candidate pool.
+ const formingData=data();formingData.races[0].time='10:15';
+ const formingLive={available:true,notes:{date:'2026-11-07',
+  sourceKind:'owner-edited-live-brief',officialJraVerified:false,predictionReady:false,races:[]}};
+ const forming=boot(true,null,formingData,null,formingLive);await tick();
+ const original=JSON.stringify(formingData);
+ const liveBox=()=>forming.$('fpRaces').children[0].children.find(x=>x.className==='live-brief');
+ const formation=()=>liveBox()?.children.find(x=>x.className==='paddock-formation-preview');
+ assert.equal(formation(),undefined,'no invented preview without a mail record');
+ formingLive.notes.races.push({track:'東京',race:1,time:'10:15',observedAt:'09:55',
+  ground:'良',paddock:[3,5],note:'合成テスト'});
+ forming.poll();await tick();
+ assert.ok(formation(),'fresh matched observation auto-generates research preview');
+ assert.match(formation().children[0].textContent,/研究用・未確定/);
+ const lineNumbers=line=>line.children[1].children.map(x=>Number(x.textContent));
+ assert.deepEqual(lineNumbers(formation().children[1]),[1,3]);
+ assert.deepEqual(lineNumbers(formation().children[2]),[1,3,2,5]);
+ assert.deepEqual(lineNumbers(formation().children[3]),[1,3,2,5,4,6,7]);
+ assert.match(formation().children[4].textContent,/30点／仮想 3,000円・前日案との差分 [1-9][0-9]*点入替/);
+ const normal=forming.$('fpRaces').children[0].children.find(x=>x.className==='bet');
+ assert.deepEqual(lineNumbers(normal.children[1]),[1,2]);
+ assert.deepEqual(lineNumbers(normal.children[2]),[1,2,3,4]);
+ assert.equal(JSON.stringify(formingData),original,'base data untouched');
+ assert.equal(forming.writes.length,0);
+ formingLive.notes.races[0].paddock=[2,4];
+ forming.poll();await tick();
+ assert.match(formation().children[1].textContent,/組合せの変更なし/);
+ formingLive.notes.races[0].paddock=[3,5];
+ formingLive.notes.races.push({...formingLive.notes.races[0]});
+ forming.poll();await tick();
+ assert.equal(formation(),undefined,'duplicate race records cannot create a new formation');
+ formingLive.notes.races.pop();
+ forming.poll();await tick();
+ assert.ok(formation());
+ formingLive.testHttpError=true;
+ forming.poll();await tick();
+ assert.equal(formation(),undefined,'failed read clears stale preview');
+ formingLive.testHttpError=false;
+ forming.poll();await tick();
+ assert.ok(formation());
+ formingData.races[0].status='見送り';
+ forming.poll();await tick();
+ assert.equal(formation(),undefined,'no automatic upgrade of a passed race');
+ assert.ok(liveBox().children.some(x=>x.textContent.includes('見送りを維持')));
+ formingData.races[0].status='買い候補';
+ forming.poll();await tick();
+ assert.ok(formation());
+ forming.poll(15*60000);await tick();
+ assert.equal(formation(),undefined,'no reference formation after scheduled off');
+ assert.equal(forming.writes.length,0);
  const alternative=firstCard.children.find(x=>x.className==='selective');
  assert.ok(alternative,'an alternative selective individual-ticket view appears');
  assert.match(alternative.children[0].textContent,/10点/);
