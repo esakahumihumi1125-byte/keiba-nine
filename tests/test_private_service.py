@@ -152,6 +152,40 @@ class PrivateServiceTests(unittest.TestCase):
         self.assertEqual(call(self.app, '/api/deploy-status', method='POST')['status'],
                          '404 Not Found')
 
+    def test_preday_existing_autoroute_hint_only_on_configured_private_weekend(self):
+        private = {
+            **SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+            "JRDB_PRIVATE_ENABLED": "1",
+            "JRDB_API_KEY": "SYNTHETIC_PRESTART_KEY",
+            "JRDB_AUTH_KEY": "SYNTHETIC_PRESTART_AUTH",
+            "JRDB_API_BASE_URL": "https://api.bigtime.world/v1",
+        }
+        path = "/api/owner-preday-forecast"
+        with (patch("private_service._now_in_jst",
+                    return_value="2026-12-26T07:00:00+09:00") as now,
+              patch("private_service.fetch_race_program") as programme,
+              patch("private_service.fetch_horse_entries") as entries,
+              patch("private_service.fetch_training_analysis") as training,
+              patch("private_service.fetch_recent_runs") as recent,
+              patch("private_service.fetch_venue_conditions") as going):
+            app = create_app(private)
+            result = call(app, path)
+            self.assertEqual(result["status"], "200 OK")
+            self.assertEqual(json.loads(result["body"]), {
+                "available": False, "forecast": None,
+                "existingAutoRouteDay": "2026-12-26",
+            })
+            self.assertNotIn(b"SYNTHETIC_PRESTART", result["body"])
+            self.assertEqual(call(app, path, auth="")["status"], "401 Unauthorized")
+            for settings in (SETTINGS, {**private, "JRDB_PRIVATE_ENABLED": "0"},
+                             {**private, "GITHUB_ACTIONS": "true"}):
+                payload = json.loads(call(create_app(settings), path)["body"])
+                self.assertNotIn("existingAutoRouteDay", payload)
+            now.return_value = "2026-12-25T07:00:00+09:00"
+            self.assertNotIn("existingAutoRouteDay", json.loads(call(app, path)["body"]))
+            for source in (programme, entries, training, recent, going):
+                source.assert_not_called()
+
     def test_private_preday_forecast_page_assets_and_login(self):
         home = call(self.app, '/')['body'].decode()
         self.assertIn('href="/owner-preday-forecast"', home)
