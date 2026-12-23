@@ -11,7 +11,7 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[],navigations=[];
  let clock=TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
@@ -40,6 +40,8 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
      formalPredictionVerified:false},
     signature:signature.repeat(64)});
    if(url.startsWith('/api/jra/advance-programme?')){
+    if(advanceProgramme===false)return {ok:false,json:async()=>({})};
+    if(advanceProgramme)return {ok:true,json:async()=>advanceProgramme};
     const races=['東京','京都','福島'].flatMap(track=>
      Array.from({length:12},(_,i)=>({
       track,race:i+1,postTime:'12:00',distanceM:1400,surface:'芝'})));
@@ -158,7 +160,9 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  const preserved=boot(false,JSON.stringify(data()),data(),null,null,null,null,today);await tick();
  assert.deepEqual(preserved.navigations,[],'preserve same-day editorial even when local only');
  const archiveOnly=boot(false,null,data(),archive,null,null,null,today);await tick();
- assert.deepEqual(archiveOnly.navigations,[],'valid partial fixed archive stays visible');
+ assert.deepEqual(archiveOnly.navigations,['/owner-auto-forecast'],'partial fixed archive plus verified public schedule can hand off');
+ assert.equal(archiveOnly.calls.filter(x=>x.url.startsWith('/api/jra/advance-programme?')).length,1);
+ assert.equal(archiveOnly.$('arcArchiveRaces').children.length,1,'fixed record is not removed');
  const malformed=boot(false,null,data(),{...archive,raceCount:2},null,null,null,today);await tick();
  assert.deepEqual(malformed.navigations,[],'unverified archive is not empty');
  const malformed79=boot(false,null,data(),null,null,{version:'broken'},null,today);await tick();
@@ -222,11 +226,59 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.deepEqual(startedMissing.navigations,[],'started missing race never triggers handoff');
  const unknownMissing=boot(true,null,partialToday,null,null,null,null,today,null,{
   ...mailCalendar,calendar:{...mailCalendar.calendar,predictionReady:true}});await tick();
- assert.deepEqual(unknownMissing.navigations,[],'invalid mail cannot prove missing races');
+ assert.deepEqual(unknownMissing.navigations,['/owner-auto-forecast'],'invalid mail falls back to validated JRA schedule only');
  const selectedPartial=boot(true,null,partialToday,null,null,null,today,today,null,mailCalendar);await tick();
  assert.deepEqual(selectedPartial.navigations,[],'explicit historical or date selection remains read-only');
  const reopenedPartial=boot(true,null,partialToday,null,null,null,null,today,today,mailCalendar);await tick();
  assert.deepEqual(reopenedPartial.navigations,[],'once per device/date includes partial delivery');
+ // No usable Gmail calendar: validate a single free public scheduled day,
+ // never use the calendar as a final card or generate a ticket on this page.
+ const publicRaces=['東京','京都'].flatMap(track=>Array.from({length:12},(_,i)=>({
+  track,race:i+1,postTime:'12:00',distanceM:1400,surface:'芝'})));
+ const publicSchedule={version:'owner-jra-advance-programme-reference-1',date:today,
+  referenceKind:'advance_schedule_not_final_racecard',raceCount:24,venueCount:2,races:publicRaces,
+  officialFinalCardVerified:false,officialStartersVerified:false,officialScratchesVerified:false,
+  officialGoingVerified:false,officialPostTimeVerified:false,predictionReady:false,bettingReady:false,
+  newJrdbRequests:0,existingTicketsChanged:false,existingReceiptsChanged:false};
+ const publicReads=v=>v.calls.filter(x=>x.url.startsWith('/api/jra/advance-programme?')).length;
+ const publicFallback=boot(true,partialCache,partialToday,null,null,null,null,today,null,null,publicSchedule);
+ await tick();
+ assert.deepEqual(publicFallback.navigations,['/owner-auto-forecast']);
+ assert.match(publicFallback.$('fpCloudStatus').textContent,/JRA事前番組/);
+ assert.equal(publicFallback.store.get(KEY),partialCache);
+ assert.deepEqual(publicFallback.writes,[marker]);
+ for(let i=0;i<6;i++){publicFallback.poll();await tick();}
+ assert.equal(publicReads(publicFallback),1,'only one public lookup per page/day');
+ assert.equal(publicFallback.navigations.length,1);
+ assert.ok(!publicFallback.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
+ assert.equal(publicReads(partialWithMail),0,'validated mail has precedence');
+ assert.equal(publicReads(goodForecast),0,'36 covered races do not need a lookup');
+ assert.equal(publicReads(reopenedPartial),0,'already attempted date does not look up again');
+ assert.equal(publicReads(selectedPartial),0,'explicit date does not trigger lookup');
+ const fullTwoVenues=data();fullTwoVenues.races=fullTwoVenues.races.filter(r=>r.track!=='福島');
+ const completePublic=boot(true,null,fullTwoVenues,null,null,null,null,today,null,null,publicSchedule);
+ await tick();assert.deepEqual(completePublic.navigations,[]);
+ for(let i=0;i<6;i++){completePublic.poll();await tick();}
+ assert.equal(publicReads(completePublic),1,'complete programme uses cached public read');
+ const dropped=boot(true,null,partialToday,null,null,null,null,today,null,null,false);
+ await tick();assert.deepEqual(dropped.navigations,[]);
+ for(let i=0;i<6;i++){dropped.poll();await tick();}
+ assert.equal(publicReads(dropped),1,'failed public read is not automatically retried');
+ for(const invalid of [
+  {...publicSchedule,date:'2026-11-08'},
+  {...publicSchedule,officialFinalCardVerified:true},
+  {...publicSchedule,races:publicRaces.slice(1),raceCount:23},
+  {...publicSchedule,races:publicRaces.map((r,i)=>i===1?publicRaces[0]:r)},
+  {...publicSchedule,races:publicRaces.map(r=>({...r,postTime:'09:59'}))},
+  {...publicSchedule,races:publicRaces.map(r=>r.track==='東京'?{...r,track:'福島'}:r)}
+ ]){
+  const unsafe=boot(true,null,partialToday,null,null,null,null,today,null,null,invalid);
+  await tick();assert.deepEqual(unsafe.navigations,[],'malformed, conflicting or started reference cannot trigger auto route');
+  assert.equal(unsafe.writes.length,0);
+ }
+ const malformedSaved=boot(true,null,partialToday,{...archive,raceCount:2},null,null,null,today,null,null,publicSchedule);
+ await tick();assert.equal(publicReads(malformedSaved),0);
+ assert.deepEqual(malformedSaved.navigations,[]);
  const archived=boot(false,null,data(),archive);await tick();
  assert.equal(archived.$('arcArchiveFallback').hidden,false);
  assert.match(archived.$('arcArchiveStatus').textContent,/固定済み1R/);
