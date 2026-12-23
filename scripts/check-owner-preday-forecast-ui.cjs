@@ -11,16 +11,17 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[],navigations=[];
  let clock=TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
  if(cache!==null)store.set(KEY,cache);
+ if(attemptedDay)store.set('arc-owner-preday-auto-route-day-v1',attemptedDay);
  const node=()=>({textContent:'',value:'',files:[],children:[],checked:false,
   onclick:null,onchange:null,setAttribute(k,v){this[k]=v},append(...a){this.children.push(...a)},
   replaceChildren(...a){this.children=[...a]}});
  const $=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)};
- vm.runInNewContext(js,{location:{search:selectedDate?'?date='+selectedDate:'',assign:path=>navigations.push(path)},document:doc,setInterval:(fn,ms)=>{assert.equal(ms,60000);interval=fn;},
+ vm.runInNewContext(js,{location:{search:selectedDate?'?date='+selectedDate:'',assign:path=>navigations.push(path),replace:path=>navigations.push(path)},document:doc,setInterval:(fn,ms)=>{assert.equal(ms,60000);interval=fn;},
   Date:class extends TestDate{static now(){return clock;}},JSON,Set,Map,Number,String,Error,URLSearchParams,console,
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
@@ -89,8 +90,8 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
       time:'12:00',observedAt:'11:45',ground:'稍重',paddock:[5,6],note:'試験用の短い観察メモ'}]}
    }:{available:false,notes:null}):(serverReady?{
     available:true,forecast:{...serverData,sourceKind:'owner-private-authored-preday',
-      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length}
-   }:{available:false,forecast:null})};
+      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay
+   }:{available:false,forecast:null,existingAutoRouteDay:autoRouteDay})};
   },
   localStorage:{getItem:k=>store.get(k)||null,
    setItem(k,v){writes.push(k);store.set(k,v)},
@@ -131,6 +132,39 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
    sourceKind:'prestart-locked',actualPurchase:false,scheduleVerified:false,predictionVerified:false,
    lockedAt:'2026-11-07T09:00:00+09:00',scheduledOffAt:'2026-11-07T12:00:00+09:00',
    trifectaTickets:[[1,2,3]],trioTickets:[]}}]};
+ // Same-day default entry reuses the existing auto screen exactly once.
+ // No direct JRDB requests or prediction/receipt writes on this page.
+ const today='2026-11-07',marker='arc-owner-preday-auto-route-day-v1';
+ const missing=boot(false,null,data(),null,null,null,null,today);await tick();
+ assert.deepEqual(missing.navigations,['/owner-auto-forecast']);
+ assert.deepEqual(missing.writes,[marker]);
+ assert.equal(missing.store.get(marker),today);
+ assert.equal(missing.store.get('other'),'preserved');
+ assert.ok(!missing.calls.some(x=>x.url.startsWith('/api/jrdb/')));
+ for(let i=0;i<7;i++){missing.poll();await tick();}
+ assert.deepEqual(missing.navigations,['/owner-auto-forecast'],'never repeat automatically');
+ const reopenedMissing=boot(false,null,data(),null,null,null,null,today,today);await tick();
+ assert.deepEqual(reopenedMissing.navigations,[]);
+ assert.equal(reopenedMissing.writes.length,0);
+ const explicit=boot(false,null,data(),null,null,null,today,today);await tick();
+ assert.deepEqual(explicit.navigations,[],'explicit date selection is read-only');
+ const noConfig=boot(false);await tick();
+ assert.deepEqual(noConfig.navigations,[]);
+ const wrongDay=boot(false,null,data(),null,null,null,null,'2026-11-08');await tick();
+ assert.deepEqual(wrongDay.navigations,[]);
+ const goodForecast=boot(true,null,data(),null,null,null,null,today);await tick();
+ assert.deepEqual(goodForecast.navigations,[]);
+ const preserved=boot(false,JSON.stringify(data()),data(),null,null,null,null,today);await tick();
+ assert.deepEqual(preserved.navigations,[],'preserve same-day editorial even when local only');
+ const archiveOnly=boot(false,null,data(),archive,null,null,null,today);await tick();
+ assert.deepEqual(archiveOnly.navigations,[],'valid partial fixed archive stays visible');
+ const malformed=boot(false,null,data(),{...archive,raceCount:2},null,null,null,today);await tick();
+ assert.deepEqual(malformed.navigations,[],'unverified archive is not empty');
+ const malformed79=boot(false,null,data(),null,null,{version:'broken'},null,today);await tick();
+ assert.deepEqual(malformed79.navigations,[],'unverified 79-point store is not empty');
+ const staleForRoute=data();staleForRoute.date='2026-11-06';
+ const staleRoute=boot(true,null,staleForRoute,null,null,null,null,today);await tick();
+ assert.deepEqual(staleRoute.navigations,['/owner-auto-forecast']);
  const archived=boot(false,null,data(),archive);await tick();
  assert.equal(archived.$('arcArchiveFallback').hidden,false);
  assert.match(archived.$('arcArchiveStatus').textContent,/固定済み1R/);
