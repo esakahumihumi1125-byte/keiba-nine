@@ -84,6 +84,11 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.getByRole('button',{name:'京都',exact:true}).click();
       assert.equal(await page.locator('#races tbody tr').count(),12);
       assert.equal(await page.locator('#races .arc-result-unrecorded').count(),11);
+      assert.equal(await page.locator('#arcResultForecastLink').getAttribute('href'),'/owner-preday-forecast?date=2099-01-02&track='+encodeURIComponent('京都'));
+      assert.equal(await page.locator('#arcResultCurrentLink').getAttribute('href'),'/owner-100yen-review?date=2099-01-02&track='+encodeURIComponent('京都'));
+      await page.getByRole('button',{name:'全場',exact:true}).click();
+      assert.equal(await page.locator('#arcResultForecastLink').getAttribute('href'),'/owner-preday-forecast?date=2099-01-02');
+      await page.getByRole('button',{name:'京都',exact:true}).click();
       await page.screenshot({path:`${screenshotDir}/results-${width}.png`,fullPage:true});
       await page.close();
     }
