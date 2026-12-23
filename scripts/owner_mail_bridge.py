@@ -256,3 +256,102 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
                      "calendarRaceCount": calendar_count,
                      "matchedMailRaceCount": matched_count}
 
+
+
+PREDAY_CALENDAR_SCHEMA = "arc-owner-preday-mail-calendar-v1"
+
+
+def validate_preday_mail_calendar(feed, expected_date, *, now):
+    """Return only basic race coordinates, never raw mail/marks/odds.
+    Empty mail coverage does not prove the absence of a scheduled meeting.
+    """
+    if (type(feed) is not dict or set(feed) != {"ok", "schema", "date", "races"}
+            or feed.get("ok") is not True or feed.get("schema") != PREDAY_CALENDAR_SCHEMA
+            or feed.get("date") != expected_date
+            or not isinstance(expected_date, str) or not _DATE.fullmatch(expected_date)
+            or not isinstance(now, datetime) or now.tzinfo is None
+            or now.utcoffset() is None):
+        raise BridgeUnavailable("Invalid preday calendar")
+    try:
+        race_day = datetime.strptime(expected_date, "%Y-%m-%d").date()
+        if race_day.isoformat() != expected_date:
+            raise ValueError()
+    except ValueError:
+        raise BridgeUnavailable("Invalid preday calendar") from None
+    entries = feed["races"]
+    if not isinstance(entries, list) or len(entries) > 36:
+        raise BridgeUnavailable("Invalid preday calendar")
+    seen, checked, venues = set(), [], {}
+    for row in entries:
+        if (type(row) is not dict or set(row) != {"track", "race", "time", "field", "receivedAt"}
+                or row["track"] not in TRACKS or type(row["race"]) is not int
+                or not 1 <= row["race"] <= 12 or type(row["field"]) is not int
+                or not 1 <= row["field"] <= 18 or not isinstance(row["time"], str)
+                or not _TIME.fullmatch(row["time"])
+                or not isinstance(row["receivedAt"], str)
+                or not re.fullmatch(r"20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z",
+                                    row["receivedAt"])):
+            raise BridgeUnavailable("Invalid preday calendar")
+        coord = (row["track"], row["race"])
+        if coord in seen:
+            raise BridgeUnavailable("Duplicate preday calendar race")
+        seen.add(coord)
+        try:
+            received = datetime.fromisoformat(row["receivedAt"].replace("Z", "+00:00"))
+            received_day = received.astimezone(ZoneInfo("Asia/Tokyo")).date()
+        except ValueError:
+            raise BridgeUnavailable("Invalid preday mail timestamp") from None
+        if received > now or (race_day - received_day).days not in (1, 2):
+            raise BridgeUnavailable("Invalid preday mail timestamp")
+        venues.setdefault(row["track"], []).append(row)
+        checked.append(dict(row))
+    if len(venues) > 3:
+        raise BridgeUnavailable("Invalid preday venue count")
+    for rows in venues.values():
+        ordered = sorted(rows, key=lambda row: row["race"])
+        if (len({row["receivedAt"] for row in rows}) != 1
+                or any(a["time"] >= b["time"] for a, b in zip(ordered, ordered[1:]))):
+            raise BridgeUnavailable("Inconsistent preday venue")
+    return {
+        "schema": PREDAY_CALENDAR_SCHEMA,
+        "date": expected_date,
+        "races": sorted(checked, key=lambda row: (TRACKS.index(row["track"]), row["race"])),
+        "raceCount": len(checked),
+        "venueCount": len(venues),
+        "available": bool(checked),
+        "sourceKind": "owner-private-preday-mail-calendar",
+        "officialJraVerified": False,
+        "predictionReady": False,
+        "newJrdbApiRequests": 0,
+    }
+
+
+def fetch_preday_mail_calendar(settings, expected_date, *, now, opener=urlopen):
+    """One bounded private bridge request, not a JRDB API query or prediction."""
+    if not bridge_enabled(settings):
+        return None
+    try:
+        selected = datetime.strptime(expected_date, "%Y-%m-%d").date()
+        if (selected.isoformat() != expected_date
+                or not isinstance(now, datetime) or now.tzinfo is None
+                or now.utcoffset() is None
+                or (selected - now.astimezone(ZoneInfo("Asia/Tokyo")).date()).days not in (0, 1, 2)):
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise BridgeUnavailable("Invalid preday calendar date") from None
+    request = Request(
+        settings[BRIDGE_URL],
+        data=json.dumps({"action": "preday_calendar", "token": settings[BRIDGE_TOKEN],
+                         "date": expected_date}).encode("utf-8"),
+        headers={"Content-Type": "text/plain; charset=utf-8", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with opener(request, timeout=5) as response:
+            raw = response.read(12001)
+        if len(raw) > 12000:
+            raise BridgeUnavailable("Remote preday payload too large")
+        return validate_preday_mail_calendar(json.loads(raw.decode("utf-8")),
+                                             expected_date, now=now)
+    except (HTTPError, URLError, TimeoutError, OSError, UnicodeError, json.JSONDecodeError):
+        raise BridgeUnavailable("Remote preday source unavailable") from None
