@@ -1587,3 +1587,5 @@ CSS += """
 .arc-owner-bottom a[aria-current=page]{background:linear-gradient(180deg,#1769bd,#103b72);color:#fff;box-shadow:inset 0 0 0 1px #69bfff,0 0 10px #268cff66}
 main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
 """
+
+# Diagnostic branch: connector write verification only.
