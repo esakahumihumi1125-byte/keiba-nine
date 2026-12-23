@@ -2344,15 +2344,29 @@ def create_app(settings=None):
             # licensed JRDB email rows, provider indices or actual wagers.
             stored_plain = settings.get('KEIBA_OWNER_FORECAST_JSON', '')
             stored_forecast = settings.get(OWNER_FORECAST_ENV_KEY, '')
+            # A default forecast screen can hand off to the EXISTING same-day
+            # weekend auto-draft screen if BOTH saved sources are empty.
+            # This is only a date/configuration hint: no provider calls, writes,
+            # approval of new paid reads, or proof of actual data publication.
+            delivery = {}
+            today = datetime.fromisoformat(_now_in_jst()).date()
+            if (today.weekday() in (5, 6)
+                    and settings.get('JRDB_PRIVATE_ENABLED') == '1'
+                    and settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
+                    and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'
+                    and settings.get('GITHUB_ACTIONS') != 'true'
+                    and approved_api_base(settings.get('JRDB_API_BASE_URL', ''))
+                    and all(settings.get(k) for k in ('JRDB_API_KEY', 'JRDB_AUTH_KEY'))):
+                delivery['existingAutoRouteDay'] = today.isoformat()
             if not stored_plain and not stored_forecast:
-                return response('200 OK', {'available': False, 'forecast': None})
+                return response('200 OK', {'available': False, 'forecast': None, **delivery})
             try:
                 forecast = (decode_plain_owner_snapshot(stored_plain)
                             if stored_plain else decode_forecast(stored_forecast))
             except OwnerForecastError:
                 return response('503 Service Unavailable', {
                     'error': '本人用の予想データの検証に失敗しました。'})
-            return response('200 OK', {'available': True, 'forecast': forecast})
+            return response('200 OK', {'available': True, 'forecast': forecast, **delivery})
         if method == 'GET' and path == '/api/status':
             ready = settings.get('JRDB_PRIVATE_ENABLED') == '1' and all(settings.get(k) for k in ('JRDB_API_KEY', 'JRDB_AUTH_KEY')) and settings.get('GITHUB_ACTIONS') != 'true' and approved_api_base(settings.get('JRDB_API_BASE_URL', ''))
             return response('200 OK', {'jrdbConfigured': ready,
