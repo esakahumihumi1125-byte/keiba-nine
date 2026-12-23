@@ -922,6 +922,13 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  const readsBefore=d.requests?.length;
  tabs[1].onclick();
  assert.equal(tabs[1]['aria-pressed'],'true');
+ const venueTable=d.get('races').children[0];
+ assert.match(venueTable.children[0].textContent,/開催有無は未確認/);
+ const venueRows=venueTable.children[2].children;
+ assert.equal(venueRows.length,12);
+ assert.deepEqual(venueRows[2].children.map(x=>x.textContent),['3R','—','記録未確認','—']);
+ assert.deepEqual(venueRows[11].children.map(x=>x.textContent),['12R','—','記録未確認','—']);
+ assert.equal(statByLabel(d,'固定済み100円仮想投資（結果待ち含む）'),'7,000円');
  tabs[0].onclick();
  assert.equal(tabs[0]['aria-pressed'],'true');
  if(readsBefore!==undefined)assert.equal(d.requests.length,readsBefore);

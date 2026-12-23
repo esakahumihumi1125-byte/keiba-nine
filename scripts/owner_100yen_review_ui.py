@@ -74,7 +74,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
 </details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/owner-auto-forecast">ホーム</a><a id="arcResultForecastLink" href="/owner-preday-forecast">予想</a><a id="arcResultCurrentLink" href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
-</main><script src="/owner-100yen-review.js?v=20261223-result-date-nav" defer></script></body></html>"""
+</main><script src="/owner-100yen-review.js?v=20261223-result-coverage" defer></script></body></html>"""
 
 CSS = """*{box-sizing:border-box}html{color-scheme:dark}
 body{background:#09172b;color:#edf4ff;margin:0;font:15px/1.6 system-ui,sans-serif}
@@ -258,8 +258,17 @@ function draw(input,day,signed){
   if(selected.length){
    const compact=el('table',undefined,'arc-compact-results'),head=el('thead'),header=el('tr'),body=el('tbody');
    for(const label of ['R','確定着順','結果','収支'])header.append(el('th',label));
+   if(track){
+    compact.append(el('caption','固定記録 '+selected.length+'R／12番号（未確認番号の開催有無は未確認）','arc-result-scope'));
+   }
    head.append(header);compact.append(head);
-   for(const x of selected){
+   const rows=track?Array.from({length:12},(_,i)=>selected.find(x=>x.race===i+1)||null):selected;
+   for(const [idx,x] of rows.entries()){
+    if(!x){
+     const tr=el('tr',undefined,'arc-result-unrecorded');
+     tr.append(el('td',(idx+1)+'R'),el('td','—'),el('td','記録未確認','arc-result-pending'),el('td','—','arc-result-pending'));
+     body.append(tr);continue;
+    }
     const pending=x.status==='pending',hit=x.hitTrifecta||x.hitTrio;
     const net=pending?null:x.returnedYen-x.investedYen,tr=el('tr');
     tr.append(el('td',(track?'':x.track+' ')+x.race+'R'),
@@ -1596,3 +1605,6 @@ main{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
 
 # Accessible, visible date shortcuts above the result card.
 CSS += ".weekend-actions{gap:6px;margin:2px 0 4px}.weekend-actions button{margin:0;min-height:44px;padding:6px 4px;background:#173b60;border:1px solid #5187b3;color:#e7f4ff;border-radius:8px}.weekend-actions button:focus-visible{outline:2px solid #9bd8ff;outline-offset:2px}"
+
+# Missing fixed records are visible without inventing a scheduled race or settlement.
+CSS += ".arc-result-scope{caption-side:top;padding:5px 3px;color:#b7cde0;font-size:11px;text-align:left;line-height:1.5}.arc-result-unrecorded td{background:#101d2d;color:#a5b9cc}.arc-result-unrecorded td:nth-child(3){font-size:clamp(10px,3vw,12px)}"
