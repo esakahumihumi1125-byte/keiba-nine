@@ -179,8 +179,8 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  const direct=boot('?date=2026-11-08&mode=research79&track='+encodeURIComponent('京都')+'&race=8');
  await new Promise(r=>setImmediate(r));
  assert.equal(direct.get('day').value,'2026-11-08');
- assert.equal(direct.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2026-11-08');
- assert.equal(direct.get('arcResultCurrentLink').href,'/owner-100yen-review?date=2026-11-08');
+ assert.equal(direct.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2026-11-08&track='+encodeURIComponent('京都'));
+ assert.equal(direct.get('arcResultCurrentLink').href,'/owner-100yen-review?date=2026-11-08&track='+encodeURIComponent('京都'));
  assert.equal(direct.get('jraResultMode').value,'research79');
  assert.equal(direct.get('jraResultTrack').value,'京都');
  assert.equal(direct.get('jraResultRace').value,'8');
@@ -842,6 +842,20 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
    }
   }
  }
+ const selectedVenue=boot('?date=2099-01-02&track='+encodeURIComponent('東京'),fake);
+ await new Promise(r=>setImmediate(r));
+ assert.equal(selectedVenue.get('arcResultTracks').children[1]['aria-pressed'],'true');
+ assert.equal(selectedVenue.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2099-01-02&track='+encodeURIComponent('東京'));
+ assert.notEqual(selectedVenue.get('jraResultCandidatePanel').open,true);
+ assert.equal(selectedVenue.requests.length,2);
+ const absentVenue=boot('?date=2099-01-02&track='+encodeURIComponent('京都'),fake);
+ await new Promise(r=>setImmediate(r));
+ assert.match(absentVenue.get('races').children[0].textContent,/京都の固定記録は未確認/);
+ assert.equal(absentVenue.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2099-01-02&track='+encodeURIComponent('京都'));
+ const invalidVenue=boot('?date=2099-01-02&track=%ZZ',fake);
+ await new Promise(r=>setImmediate(r));
+ assert.equal(invalidVenue.get('day').value,'2099-01-02');
+ assert.equal(invalidVenue.get('arcResultTracks').children[1]['aria-pressed'],'true');
  const d=boot('?date=2099-01-02',fake);
  await new Promise(r=>setImmediate(r));
  assert.equal(d.get('races').children.length,1);
@@ -931,6 +945,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  assert.equal(statByLabel(d,'固定済み100円仮想投資（結果待ち含む）'),'7,000円');
  tabs[0].onclick();
  assert.equal(tabs[0]['aria-pressed'],'true');
+ assert.equal(d.get('arcResultForecastLink').href,'/owner-preday-forecast?date=2099-01-02');
  if(readsBefore!==undefined)assert.equal(d.requests.length,readsBefore);
  const compact=d.get('races').children[0];
  assert.match(compact.children[0].textContent,/全場の固定記録 2Rのみ/);
