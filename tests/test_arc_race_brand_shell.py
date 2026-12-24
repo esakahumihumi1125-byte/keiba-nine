@@ -22,7 +22,7 @@ class ArcRaceBrandShellTests(unittest.TestCase):
                 if label == "home":
                     self.assertIn('class="arc-brand-engine"><strong>OWNER</strong>', page)
                     self.assertNotIn("Powered by", page.split("</header>", 1)[0])
-                    self.assertIn('class="arc-brand-mark" src="data:image/webp;base64,', page)
+                    self.assertIn('class="arc-brand-mark" src="/owner-brand-horse.png"', page)
                     self.assertIn('alt="疾走する競走馬"', page)
                 else:
                     self.assertIn("Powered by", page)
