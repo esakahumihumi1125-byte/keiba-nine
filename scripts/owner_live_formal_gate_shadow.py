@@ -15,7 +15,8 @@ ROI, JRA claims, purchases or paid API calls.
 import re
 from datetime import datetime, timedelta, timezone
 
-from evaluation_policy import OWNER_FORMAL_FACTORS as FACTORS
+from evaluation_policy import (OWNER_FORMAL_FACTORS as FACTORS,
+    OWNER_APPROVED_POLICY_VERSION, OWNER_APPROVED_RAW_FACTORS, approved_formal_policy)
 from jrdb_coverage import CoverageError
 from jrdb_evidence_readiness import _valid_date
 from jrdb_owner_auto_draft import VERSION as DRAFT_VERSION
@@ -178,7 +179,8 @@ def live_formal_gate_shadow(report, day, *, now):
         }
         candidates.append({"track": key[0], "race": key[1],
                            "snapshot": snapshot})
-    checked = full_ten_day_research(day, candidates, now=now)
+    checked = full_ten_day_research(day, candidates, now=now,
+                                    policy_version=OWNER_APPROVED_POLICY_VERSION)
     if (checked["raceCount"] != len(candidates)
             or checked["fullTenResearchRankRaces"] != 0
             or checked["researchFormationRaces"] != 0
@@ -199,7 +201,7 @@ def live_formal_gate_shadow(report, day, *, now):
             or set(coverage["byFactor"]) != set(FACTORS)
             or any(item["traceableRunnerCount"] != 0
                    or item["unassessedRunnerCount"] != runner_count
-                   or item["weight"] != FACTORS[key]
+                   or item["weight"] != OWNER_APPROVED_RAW_FACTORS[key]
                    for key, item in coverage["byFactor"].items())):
         raise CoverageError("Formal shadow evidence totals inconsistent")
     # All seven prerequisites remain absent in this shadow run.
@@ -227,6 +229,7 @@ def live_formal_gate_shadow(report, day, *, now):
     race_numbers = set(range(1, 13))
     return {
         "version": VERSION, "date": day, "raceCount": len(original),
+        "approvedFormalPolicy": approved_formal_policy(),
         "programmeCoverage": {
             "officialScheduleVerified": False,
             "venues": [
