@@ -11,7 +11,7 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[],navigations=[];
  let clock=TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
@@ -26,6 +26,7 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
    calls.push({url,options});
+   if(url.startsWith('/api/owner-sokaku-calendar?'))return {ok:!!sokakuCalendar,json:async()=>sokakuCalendar};
    if(url.startsWith('/api/owner-preday-mail-calendar?'))return {ok:!!predayCalendar,json:async()=>predayCalendar};
    if(url.startsWith('/api/owner-preday-mark-reference?')){
     if(markReference?.testReadGate)await markReference.testReadGate;
@@ -98,8 +99,8 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
       time:'12:00',observedAt:'11:45',ground:'稍重',paddock:[5,6],note:'試験用の短い観察メモ'}]}
    }:{available:false,notes:null}):(serverReady?{
     available:true,forecast:{...serverData,sourceKind:'owner-private-authored-preday',
-      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference
-   }:{available:false,forecast:null,existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference})};
+      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar
+   }:{available:false,forecast:null,existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar})};
   },
   localStorage:{getItem:k=>store.get(k)||null,
    setItem(k,v){writes.push(k);store.set(k,v)},
@@ -378,6 +379,35 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   sourceKind:'owner-private-preday-mark-reference',available:true,raceCount:24,venueCount:2,
   races:markRows,referenceCount:24,previewCount:24,referenceOnly:true,formalScoreReady:false,
   actualPurchase:false,existingReceiptsChanged:false,officialJraVerified:false,predictionReady:false,newJrdbApiRequests:0}};
+
+ // A real calendar exists before 前情. One set of venue/R selectors,
+ // no scores/tickets/snapshot writes, then the same card switches to 前日印.
+ const plannedData={configured:true,available:true,calendar:{
+   schema:'arc-owner-sokaku-calendar-v1',date:today,sourceKind:'owner-private-sokaku-calendar',
+   available:true,raceCount:24,venueCount:2,preparationOnly:true,actualPurchase:false,
+   predictionReady:false,officialJraVerified:false,existingReceiptsChanged:false,newJrdbApiRequests:0,
+   races:markRows.map(r=>({track:r.track,race:r.race,field:r.field,
+     time:String(9+Math.floor((r.race-1)/2)).padStart(2,'0')+':'+((r.race-1)%2?'30':'00'),
+     receivedAt:r.receivedAt,surface:'芝',distance:1600}))}};
+ const stagedMark={...markData,testHttpError:true};
+ const plannedView=boot(false,null,data(),null,null,null,null,null,null,null,null,stagedMark,plannedData);
+ await tick();
+ assert.equal(plannedView.$('fpMarkPanel').hidden,false);
+ assert.equal(plannedView.$('fpMarkVenues').children.length,2);
+ assert.equal(plannedView.$('fpMarkRaces').children.length,12);
+ assert.match(plannedView.$('fpMarkCard').children[0].children[1].textContent,/想確/);
+ assert.match(plannedView.$('fpMarkCard').children[0].children[2].textContent,/芝 1600m/);
+ assert.ok(!plannedView.$('fpMarkCard').children[0].children.some(x=>x.className==='bet arc-mark-bet'));
+ assert.equal(plannedView.$('arcSaveArea').hidden,true);
+ assert.equal(plannedView.writes.length,0);
+ plannedView.$('fpMarkRaces').children[10].onclick();
+ assert.match(plannedView.$('fpMarkCard').children[0].children[0].textContent,/11R/);
+ stagedMark.testHttpError=false;
+ plannedView.poll(901000);await tick();
+ assert.equal(plannedView.$('fpMarkCard').children[0].children[2].className,'arc-rank-table arc-mark-rank');
+ assert.match(plannedView.$('fpMarkCard').children[0].children[0].textContent,/11R/);
+ assert.equal(plannedView.writes.length,0);
+
  const markView=boot(false,null,data(),null,null,null,null,null,null,null,null,markData);
  await tick();
  assert.equal(markView.$('fpMarkPanel').hidden,false);
