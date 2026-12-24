@@ -184,7 +184,7 @@ from owner_win5_schedule import announced_schedules as win5_announced_schedules
 from owner_forecast_delivery import decode_forecast, decode_plain_owner_snapshot, OwnerForecastError, ENV_KEY as OWNER_FORECAST_ENV_KEY
 from owner_live_notes import parse_live_notes, LiveNoteError, ENV_KEY as OWNER_LIVE_ENV_KEY
 from owner_mail_bridge import (load_owner_live_notes, BridgeUnavailable, bridge_enabled,
-                               fetch_preday_mail_calendar)
+                               fetch_preday_mail_calendar, fetch_preday_mark_reference)
 from owner_race_evidence import decode_evidence, EvidenceError, ENV_KEY as OWNER_EVIDENCE_ENV_KEY
 from owner_result_review import HTML as REVIEW_HTML, JS as REVIEW_JS, CSS as REVIEW_CSS
 from owner_daily_review_snapshot import decode_review, ReviewError, ENV_KEY as OWNER_DAILY_REVIEW_ENV_KEY
@@ -2257,9 +2257,13 @@ def create_app(settings=None):
             return response('200 OK', {
                 'available': bool(report['races']), 'review': report if report['races'] else None,
                 'captureAuditVerified': False, 'officialFeedConnected': False})
-        if method == 'GET' and path == '/api/owner-preday-mail-calendar':
-            # Private calendar metadata from the existing Gmail bridge.
-            # No JRDB API call, paid source fields, prediction or archive write.
+        if method == 'GET' and path in (
+                '/api/owner-preday-mail-calendar', '/api/owner-preday-mark-reference'):
+            # The derived candidate reference is separately authenticated and
+            # not a formal forecast, score or write. No raw paid source rows.
+            mark_reference = path == '/api/owner-preday-mark-reference'
+            projection_key = 'reference' if mark_reference else 'calendar'
+            read_projection = fetch_preday_mark_reference if mark_reference else fetch_preday_mail_calendar
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
                     or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
                     or settings.get('GITHUB_ACTIONS') == 'true'):
@@ -2277,16 +2281,17 @@ def create_app(settings=None):
             except ValueError:
                 return response('400 Bad Request', {'error': '前日メールは本日から2日後まで確認できます。'})
             try:
-                calendar = fetch_preday_mail_calendar(settings, day, now=now)
+                projection = read_projection(settings, day, now=now)
             except BridgeUnavailable:
                 return response('503 Service Unavailable', {
-                    'available': False, 'code': 'preday_mail_bridge_unverified',
+                    'available': False, 'code': ('preday_mark_bridge_unverified' if mark_reference
+                                                else 'preday_mail_bridge_unverified'),
                     'error': '前日メールの受信状況を確認できません。'})
-            if calendar is None:
+            if projection is None:
                 return response('200 OK', {'available': False, 'configured': False,
-                                           'calendar': None})
-            return response('200 OK', {'available': calendar['available'], 'configured': True,
-                                       'calendar': calendar})
+                                           projection_key: None})
+            return response('200 OK', {'available': projection['available'], 'configured': True,
+                                       projection_key: projection})
         if method == 'GET' and path == '/api/owner-live-notes':
             # Gmail bridge credentials only exist server-side. This endpoint
             # remains owner-authenticated and never changes forecasts/purchases.

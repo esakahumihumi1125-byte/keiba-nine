@@ -173,6 +173,64 @@ assert.equal(post(predayRequest).races.length,11,'newest same-venue calendar rep
 calendarCache.clear();
 calendarMessages=[];
 assert.equal(post(predayRequest).races.length,0,'no mail is not a no-racing claim');
+// Synthetic rows have independent leading marks; only fourth column matters.
+function markedPreday(venue, received='2026-11-07T06:00:00Z', count=12){
+ const base=preday(venue,received,count);
+ const body=base.getPlainBody().replace(/(\d+Ｒ)\n/g,(_m,race)=>
+  race+(Number(race.slice(0,-1))>=9?' 架空特別':'')+'\n')
+  .replace(/14頭立\n架空の秘匿馬名 99\.9 ◎/g,'6頭立\n騎情ID前    B馬名 性齢 騎手 斤量 脚 前評IDM 情 騎 基オ(人)\n'+
+   ['◎○▲△  1  合成一 牡 3  架空99.9',
+    '○▲△◎  2  合成二 牝 3  架空99.9',
+    '▲△◎注  3  合成三 牡 3  架空99.9',
+    '△◎○○  4  合成四 セ 3  架空99.9',
+    '注　　▲  5  合成五 牡 3  架空99.9',
+    '　　　△  6  合成六 牝 3  架空99.9'].join('\n')+
+    '\n≪推奨買い目≫ ()内は馬連基準オッズ\n◎ 1 (91.7)');
+ return {...base,getPlainBody:()=>body};
+}
+const markA=markedPreday('京都'),markB=markedPreday('東京');
+calendarCache.clear();calendarMessages=[markA,markB];
+const beforeMarkSearch=calendarSearches;
+const markRequest={action:'preday_mark_reference',date:'2026-11-08',token};
+assert.equal(post({...markRequest,token:'bad'}).ok,false);
+assert.equal(post({...markRequest,extra:'bad'}).ok,false);
+assert.equal(calendarSearches,beforeMarkSearch);
+const marks=post(markRequest);
+assert.equal(marks.schema,'arc-owner-preday-mark-reference-v1');
+assert.equal(marks.races.length,24,'named race headings must not hide a venue');
+assert.equal(marks.referenceCount,24);
+assert.deepEqual(marks.races[0].reference,{sourceKind:'jrdb-preday-mark-derived-candidates',
+ lead:2,next:4,third:5,support:[1,3,6]});
+assert.equal(marks.races[11].race,12);
+assert.deepEqual(post(markRequest),marks);
+assert.equal(calendarSearches,beforeMarkSearch+1,'reference read is bounded by its own cache');
+for(const secret of ['架空特別','合成一','合成六','架空99.9','91.7','◎','△',token,'前日情報'])
+ assert.equal(JSON.stringify(marks).includes(secret),false);
+const plainNamed=post(predayRequest);
+assert.equal(plainNamed.races.length,24);
+assert.ok(plainNamed.races.every(r=>!Object.hasOwn(r,'reference')),'calendar contract unchanged');
+assert.equal(calendarSearches,beforeMarkSearch+2);
+assert.equal(db.has('ARC_PREDAY_MARK_REFERENCE_20261108'),false,'derived references never persist in script properties');
+calendarCache.clear();
+calendarMessages=[{...markA,getPlainBody:()=>markA.getPlainBody().replace('○▲△◎  2','○▲△◎  1')}];
+let broken=post(markRequest);
+assert.equal(broken.races.length,12);assert.equal(broken.referenceCount,11);
+assert.equal(broken.races[0].reference,null,'duplicate horse number rejects only the affected race');
+calendarCache.clear();
+calendarMessages=[{...markA,getPlainBody:()=>markA.getPlainBody().replace('△◎○○  4','△◎○◎  4')}];
+broken=post(markRequest);assert.equal(broken.referenceCount,11);
+assert.equal(broken.races[0].reference,null,'conflicting lead marks are not resolved by horse number');
+calendarCache.clear();
+calendarMessages=[{...markA,getPlainBody:()=>markA.getPlainBody().replace('騎情ID前','前騎情ID')}];
+broken=post(markRequest);assert.equal(broken.referenceCount,11,'unexpected mark header never guessed');
+calendarCache.clear();
+calendarMessages=[markA,{...markA,getPlainBody:()=>markA.getPlainBody().replace('○▲△◎  2','○▲△▲  2')}];
+assert.equal(post(markRequest).races.length,0,'same-time conflicting reference fails closed');
+calendarCache.clear();
+calendarMessages=[markA,markedPreday('京都','2026-11-07T07:00:00Z',11)];
+assert.equal(post(markRequest).referenceCount,11,'newest mail never backfills missing R from an older source');
+calendarCache.clear();calendarMessages=[];
+assert.equal(post(markRequest).referenceCount,0);
 function issuedPrestart(day, venues, racesPerVenue){
  const script=`
 import json, sys

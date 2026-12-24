@@ -2,8 +2,10 @@
  * KEIBA NINE - private JRDB mail summarizer (standalone Google Apps Script).
  *
  * Runs INSIDE the owner's Google account. No paid email text, provider metrics,
- * odds, credentials, rankings or raw mail is sent to Render. It stores only
- * venue/race/start, the email's timestamp, going and three paddock horse numbers.
+ * odds, credentials, indices, mark glyphs or raw mail is sent to Render.
+ * The authenticated owner-only reference can also read derived horse-number
+ * candidate groups from the explicitly identified preday mark column.
+ * No underlying mail, paid scores or actual bets are persisted.
  *
  * Requires a one-time Gmail authorization + Web app deployment by the owner.
  * Never publish KEIBA_BRIDGE_TOKEN, the deployment URL/token pair, or mail.
@@ -12,6 +14,7 @@
 const KEIBA_TZ = 'Asia/Tokyo';
 const KEIBA_SCHEMA = 'keiba-nine-mail-bridge-v1';
 const KEIBA_PREDAY_CALENDAR_SCHEMA = 'arc-owner-preday-mail-calendar-v1';
+const KEIBA_PREDAY_REFERENCE_SCHEMA = 'arc-owner-preday-mark-reference-v1';
 const ARC_ARCHIVE_SCHEMA = 'arc-race-google-archive-v1';
 const ARC_ARCHIVE_KINDS = ['prestart', 'research79'];
 const ARC_SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
@@ -395,14 +398,15 @@ function arcArchiveWrite_(kind, date, receipts) {
   } finally { lock.releaseLock(); }
 }
 
-/** Read only basic race coordinates from an already received 前情 email.
- * Never parse or transmit predictions, horse names, indices, odds or marks.
- * A message is NOT independent JRA confirmation or a forecast. */
+/** Read basic race coordinates from an already received 前情 email.
+ * Calendar mode stays unchanged; separate owner-only reference mode extracts
+ * derived candidate groups, never names, mark glyphs, indices, odds or raw mail.
+ * A message is NOT independent JRA confirmation or a formal forecast. */
 function keibaPredayDate_(year, month, day) {
   const value = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
   return arcArchiveDateValid_(value, false) ? value : null;
 }
-function keibaPredayCalendar_(message, requestedDay, now) {
+function keibaPredayCalendar_(message, requestedDay, now, includeReference = false) {
   const from = String(message.getFrom() || '').trim().toLowerCase();
   const address = from.match(/<([^<>]+)>$/);
   if ((address ? address[1] : from) !== 'jrdb@jrdb.com') return null;
@@ -421,13 +425,18 @@ function keibaPredayCalendar_(message, requestedDay, now) {
   const body = String(message.getPlainBody() || '');
   if (!body || body.length > 250000) return null;
   const headerPattern = new RegExp('^\\s*(20\\d{2})年\\s*(\\d{1,2})月\\s*(\\d{1,2})日[（(][月火水木金土日][）)]\\s*(\\d{1,2})回' + venue + '\\s*(\\d{1,2})日目\\s*([01]?\\d|2[0-3]):([0-5]\\d)\\s*発走\\s*$');
-  const lines = body.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  // Preserve full-width blanks in the four mark columns in reference mode.
+  const originalLines = body.split(/\r?\n/).filter(line => line.trim());
+  const lines = originalLines.map(line => line.trim());
+  const raceStarts = [];
   const races = [], seen = new Set();
   let lastTime = -1, lastRace = 0;
   for (let i = 0; i < lines.length; i++) {
     if (!/^20\d{2}年/.test(lines[i]) || !lines[i].includes('発走')) continue;
     const h = lines[i].match(headerPattern);
-    const r = (lines[i + 1] || '').match(/^([1-9]|1[0-2])[ＲR]$/);
+    // Named races have an optional title after the race number (e.g. 9Ｒ).
+    // Never retain the title or use it to infer an assessment.
+    const r = (lines[i + 1] || '').match(/^([1-9]|1[0-2])[ＲR](?:[ \t　]+[^\r\n]{1,80})?$/);
     const f = (lines[i + 2] || '').match(/(?:^|\s)([1-9]|1[0-8])頭立\s*$/);
     if (!h || !r || !f ||
         keibaPredayDate_(h[1], h[2], h[3]) !== day ||
@@ -437,12 +446,48 @@ function keibaPredayCalendar_(message, requestedDay, now) {
     const off = keibaMinutes_(time);
     if (seen.has(race) || race <= lastRace || off <= lastTime) return null;
     seen.add(race); lastRace = race; lastTime = off;
+    raceStarts.push(i);
     races.push({track: h[5], race, time, field: Number(f[1]),
                 receivedAt: received.toISOString()});
     i += 2;
   }
-  return races.length > 0 && races.length <= 12
-    ? {track: subject[5], receivedAt: received.getTime(), races} : null;
+  if (!races.length || races.length > 12) return null;
+  if (includeReference) {
+    for (let k = 0; k < races.length; k++) {
+      const block = originalLines.slice(raceStarts[k] + 3,
+        k + 1 < raceStarts.length ? raceStarts[k + 1] : originalLines.length);
+      races[k].reference = keibaPredayMarkReference_(block, races[k].field);
+    }
+  }
+  return {track: subject[5], receivedAt: received.getTime(), races};
+}
+/** The heading names four independent mark columns: 騎, 情, ID, 前.
+ * Select ONLY the fourth column (前日印). Keep equal support marks together;
+ * do not use odds, other marks, proprietary numbers or a horse's name.
+ * A malformed or partially read roster provides no candidate reference. */
+function keibaPredayMarkReference_(lines, field) {
+  if (!Number.isInteger(field) || field < 3 || field > 18) return null;
+  const headings = lines.map((line, i) =>
+    /^\s*騎情ID前\s+B?馬名(?:\s|$)/.test(line) ? i : -1).filter(i => i >= 0);
+  if (headings.length !== 1) return null;
+  // Each original mark occupies one character, including full-width blank.
+  // Do not trim or normalize the row until after extracting that column.
+  const pattern = /^[ 　◎○▲△注☆×]{3}([ 　◎○▲△注])[\t 　]+([1-9]|1[0-8])[\t 　]+\S+[\t 　]+(?:牡|牝|セ)[\t 　]*([0-9]{1,2})(?:[\t 　]+|$)/;
+  const seen = new Set(), groups = {'◎': [], '○': [], '▲': [], '△': [], '注': []};
+  for (const line of lines.slice(headings[0] + 1)) {
+    if (/^\s*(?:≪推奨買い目≫|大穴激走注目馬|All Rights Reserved|配\s*信\s*:)/.test(line)) break;
+    const row = pattern.exec(line);
+    if (!row) continue;
+    const number = Number(row[2]), age = Number(row[3]);
+    if (number > field || seen.has(number) || age < 2 || age > 15) return null;
+    seen.add(number);
+    if (Object.prototype.hasOwnProperty.call(groups, row[1])) groups[row[1]].push(number);
+  }
+  if (seen.size !== field || groups['◎'].length !== 1 ||
+      groups['○'].length !== 1 || groups['▲'].length !== 1) return null;
+  return {sourceKind: 'jrdb-preday-mark-derived-candidates',
+    lead: groups['◎'][0], next: groups['○'][0], third: groups['▲'][0],
+    support: [...groups['△'], ...groups['注']].sort((a,b) => a-b)};
 }
 function keibaPredayCalendarDayAllowed_(day, now) {
   if (!arcArchiveDateValid_(day, false)) return false;
@@ -451,11 +496,14 @@ function keibaPredayCalendarDayAllowed_(day, now) {
   return [0, 1, 2].includes(delta);
 }
 /** Authenticated, quota-bounded read of already received mail only.
- * Cache only the sanitized calendar, never message IDs or source bodies.
+ * Calendar and separate derived reference each have a private 15-minute
+ * in-memory cache; no raw rows, symbols, source bodies or message IDs.
  * No new time trigger, API calls to JRDB, or forecast/record writes. */
-function keibaReadPredayCalendar_(day, now) {
-  const empty = {ok: true, schema: KEIBA_PREDAY_CALENDAR_SCHEMA, date: day, races: []};
-  const key = 'ARC_PREDAY_CALENDAR_' + day.replace(/-/g, '');
+function keibaReadPredayCalendar_(day, now, includeReference = false) {
+  const empty = {ok: true, schema: includeReference ? KEIBA_PREDAY_REFERENCE_SCHEMA :
+    KEIBA_PREDAY_CALENDAR_SCHEMA, date: day, races: []};
+  const key = (includeReference ? 'ARC_PREDAY_MARK_REFERENCE_' :
+    'ARC_PREDAY_CALENDAR_') + day.replace(/-/g, '');
   const cache = CacheService.getScriptCache();
   const cached = cache.get(key);
   if (cached) return JSON.parse(cached);
@@ -470,7 +518,7 @@ function keibaReadPredayCalendar_(day, now) {
     for (const thread of threads) {
       for (const message of thread.getMessages()) {
         if (++inspected > 72) throw new Error('Calendar message limit');
-        const parsed = keibaPredayCalendar_(message, day, now);
+        const parsed = keibaPredayCalendar_(message, day, now, includeReference);
         if (!parsed) continue;
         const old = newest.get(parsed.track);
         if (!old || parsed.receivedAt > old.receivedAt) {
@@ -488,6 +536,7 @@ function keibaReadPredayCalendar_(day, now) {
     if (newest.size > 3 || races.length > 36) throw new Error('Calendar race limit');
     races.sort((a,b) => KEIBA_VENUES.indexOf(a.track) - KEIBA_VENUES.indexOf(b.track) || a.race - b.race);
     const result = {...empty, races};
+    if (includeReference) result.referenceCount = races.filter(r => r.reference !== null).length;
     cache.put(key, JSON.stringify(result), 900);
     return result;
   } finally { lock.releaseLock(); }
@@ -509,15 +558,16 @@ function doPost(e) {
     check = 'token_mismatch';
     if (!keibaSecureCompare_(body.token, token)) throw new Error('Unauthorized');
     check = 'action_invalid';
-    if (!['read', 'preday_calendar', 'archive_read', 'archive_write'].includes(body.action))
+    if (!['read', 'preday_calendar', 'preday_mark_reference', 'archive_read', 'archive_write'].includes(body.action))
       throw new Error('Unauthorized');
-    if (body.action === 'preday_calendar') {
+    if (body.action === 'preday_calendar' || body.action === 'preday_mark_reference') {
       check = 'preday_calendar_invalid';
       const now = new Date();
       if (Object.keys(body).sort().join(',') !== 'action,date,token' ||
           !keibaPredayCalendarDayAllowed_(body.date, now)) throw new Error('Bad calendar date');
       check = 'preday_calendar_read';
-      return ContentService.createTextOutput(JSON.stringify(keibaReadPredayCalendar_(body.date, now)))
+      return ContentService.createTextOutput(JSON.stringify(keibaReadPredayCalendar_(body.date, now,
+        body.action === 'preday_mark_reference')))
         .setMimeType(ContentService.MimeType.JSON);
     }
     if (body.action !== 'read') {
