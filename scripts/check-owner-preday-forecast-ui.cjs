@@ -29,7 +29,8 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
    if(url.startsWith('/api/owner-preday-mail-calendar?'))return {ok:!!predayCalendar,json:async()=>predayCalendar};
    if(url.startsWith('/api/owner-preday-mark-reference?')){
     if(markReference?.testReadGate)await markReference.testReadGate;
-    return {ok:!!markReference&&!markReference.testHttpError,json:async()=>markReference};
+    if(markReference?.testNetworkError)throw Error('synthetic network error');
+    return {ok:!!markReference&&!markReference.testHttpError,status:markReference?.testStatus,json:async()=>markReference};
    }
    if(url.startsWith('/api/owner-research79-archive-read?'))return {ok:true,json:async()=>research79||{version:'owner-research79-archive-read-1',date:url.slice(-8),archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],researchOnly:true,officialJraVerified:false,settlementReady:false,actualPurchase:false}};
    if(url==='/api/owner-live-notes'&&archiveLive)return {ok:archiveLive.testHttpError!==true,json:async()=>archiveLive};
@@ -408,6 +409,56 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.ok(markIndex>=0&&calendarIndex>markIndex&&archiveIndex>calendarIndex&&liveIndex>archiveIndex);
  assert.match(serialized.$('fpMarkStatus').textContent,/未配信の発走前暫定予想 24R/);
  assert.equal(serialized.writes.length,0);
+ // A transient failed refresh preserves only the previous verified,
+ // same-date preview for up to 30 minutes in this session. It is clearly
+ // marked as not current, never a new prediction or a fixed receipt.
+ const retryFeed={...markData};
+ const retryView=boot(false,null,data(),null,null,null,null,today,null,fullMail,null,retryFeed);
+ await tick();
+ retryFeed.testHttpError=true;retryFeed.testStatus=503;
+ retryView.poll(15*60*1000);await tick();
+ assert.match(retryView.$('fpMarkStatus').textContent,/通信不調.*前回確認.*最新未確認/);
+ assert.match(retryView.$('fpMarkStatus').textContent,/未配信の発走前暫定予想 24R/);
+ assert.match(retryView.$('fpMarkCard').children[0].children[4].textContent,/40点/);
+ assert.match(retryView.$('fpCloudStatus').textContent,/最新未確認/);
+ assert.doesNotMatch(retryView.$('fpPredayRecordCoverage').textContent,/別枠の前日印参考表示 24R/);
+ assert.deepEqual(retryView.navigations,[],'stale display should not auto-redirect while within bound');
+ assert.equal(retryView.writes.length,0);
+ retryView.poll(14*60*1000);await tick();
+ assert.match(retryView.$('fpMarkStatus').textContent,/最新未確認/);
+ retryView.poll(60*1000);await tick();
+ assert.equal(retryView.$('fpMarkCard').children.length,0,'30-minute bound is exclusive');
+ const cutoffFeed={...markData};
+ const cutoffView=boot(false,null,data(),null,null,null,null,null,null,null,null,cutoffFeed);
+ await tick();
+ cutoffView.poll(105*60*1000);await tick();
+ cutoffFeed.testHttpError=true;cutoffFeed.testStatus=503;
+ cutoffView.poll(15*60*1000);await tick();
+ assert.match(cutoffView.$('fpMarkStatus').textContent,/最新未確認/);
+ assert.match(cutoffView.$('fpMarkCard').children[0].children[1].textContent,/発走予定経過/);
+ assert.equal(cutoffView.$('fpMarkCard').children[0].children.length,2,'never display formation after off');
+ const recoveryFeed={...markData};
+ const recoveryView=boot(false,null,data(),null,null,null,null,null,null,null,null,recoveryFeed);
+ await tick();
+ recoveryFeed.testNetworkError=true;
+ recoveryView.poll(15*60*1000);await tick();
+ assert.match(recoveryView.$('fpMarkStatus').textContent,/通信不調.*最新未確認/);
+ recoveryFeed.testNetworkError=false;
+ recoveryView.poll(15*60*1000);await tick();
+ assert.doesNotMatch(recoveryView.$('fpMarkStatus').textContent,/最新未確認/);
+ assert.match(recoveryView.$('fpMarkStatus').textContent,/未配信の発走前暫定予想 24R/);
+ for(const failure of ['unauthorized','malformed','empty']){
+  const feed={...markData};
+  const view=boot(false,null,data(),null,null,null,null,null,null,null,null,feed);
+  await tick();
+  if(failure==='unauthorized'){feed.testHttpError=true;feed.testStatus=401;}
+  if(failure==='malformed')feed.reference={...markData.reference,previewCount:99};
+  if(failure==='empty'){feed.available=false;feed.reference={...markData.reference,available:false,races:[],raceCount:0,
+    venueCount:0,referenceCount:0,previewCount:0};}
+  view.poll(15*60*1000);await tick();
+  assert.equal(view.$('fpMarkCard').children.length,0,failure+' must clear last reference');
+  assert.equal(view.writes.length,0);
+ }
  const liveMarkNotes={available:true,notes:{date:today,sourceKind:'owner-edited-live-brief',
    officialJraVerified:false,predictionReady:false,races:[{track:'東京',race:1,time:'12:00',
     observedAt:'11:45',ground:'良',paddock:[2,5,9],note:'synthetic'}]}};
