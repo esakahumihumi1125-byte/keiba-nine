@@ -28,6 +28,38 @@ TOTAL_WEIGHT = sum(OWNER_FORMAL_FACTORS.values())
 assert (len(FACTORS) == len(OWNER_FORMAL_FACTORS) == 10
         and sum(FACTORS.values()) == TOTAL_WEIGHT == 100
         and set(FACTORS) == set(OWNER_FORMAL_FACTORS))
+# 2026-12-24 owner-approved raw allocation (105 -> 100). Research-6 remains
+# immutable for previous receipts and the legacy two-factor study.
+OWNER_APPROVED_POLICY_VERSION = 'owner-100-normalized-20261224-v1'
+OWNER_APPROVED_RAW_FACTORS = {
+    **OWNER_FORMAL_FACTORS, 'ground': 15, 'draw_weight': 5,
+}
+OWNER_APPROVED_RAW_TOTAL = sum(OWNER_APPROVED_RAW_FACTORS.values())
+assert OWNER_APPROVED_RAW_TOTAL == 105
+
+
+def formal_policy_weights(version):
+    """Explicit policy selection; no implicit re-evaluation of old records."""
+    if version == OWNER_FORMAL_POLICY_VERSION:
+        return dict(OWNER_FORMAL_FACTORS)
+    if version == OWNER_APPROVED_POLICY_VERSION:
+        return dict(OWNER_APPROVED_RAW_FACTORS)
+    raise ValueError('Unknown formal policy version')
+
+
+def approved_formal_policy():
+    """Non-personal, versioned future scoring specification."""
+    return {
+        'policyVersion': OWNER_APPROVED_POLICY_VERSION,
+        'rawWeights': dict(OWNER_APPROVED_RAW_FACTORS),
+        'rawWeightTotal': OWNER_APPROVED_RAW_TOTAL,
+        'totalWeight': 100,
+        'normalization': 'raw_weight_times_100_over_105',
+        'gradeThresholds': dict(SCORE_THRESHOLDS),
+        'acceptedOn': '2026-12-24',
+    }
+
+
 CORE = {'training', 'recent', 'course_distance', 'pace', 'ground'}
 WIN_FACTORS = {'training', 'recent', 'course_distance', 'pace'}
 # A lower-ranked winner deserves an extra review only when two independently
