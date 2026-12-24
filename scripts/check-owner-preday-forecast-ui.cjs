@@ -384,7 +384,18 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.match(markView.$('fpMarkStatus').textContent,/未配信の発走前暫定予想 24R/);
  assert.equal(markView.$('fpMarkVenues').children.length,2);
  assert.equal(markView.$('fpMarkRaces').children.length,12);
- assert.match(markView.$('fpMarkCard').children[0].children[4].textContent,/40点/);
+ assert.match(markView.$('fpMarkCard').children[0].children[3].children[4].children[0].textContent,/40点/);
+ const markCard=markView.$('fpMarkCard').children[0];
+ const markTable=markCard.children[2];
+ assert.equal(markTable.className,'arc-rank-table arc-mark-rank');
+ assert.deepEqual(markTable.children[0].children[0].children.map(n=>n.textContent),['候補','馬番','評価','前日点','直前点','変動']);
+ assert.equal(markTable.children[1].children.length,6);
+ for(const row of markTable.children[1].children){
+  assert.equal(row.children[2].textContent,'未評価');
+  assert.deepEqual(row.children.slice(3).map(n=>n.textContent),['—','—','—']);
+ }
+ assert.equal(markCard.children[3].children[0].textContent,'3連単 フォーメーション');
+ assert.match(markCard.children[3].children[5].textContent,/固定保存対象外/);
  assert.equal(markView.writes.length,0);
  assert.ok(!markView.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
  // GAS uses a shared lock; keep candidate, calendar, archive and live
@@ -419,7 +430,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  retryView.poll(15*60*1000);await tick();
  assert.match(retryView.$('fpMarkStatus').textContent,/通信不調.*前回確認.*最新未確認/);
  assert.match(retryView.$('fpMarkStatus').textContent,/未配信の発走前暫定予想 24R/);
- assert.match(retryView.$('fpMarkCard').children[0].children[4].textContent,/40点/);
+ assert.match(retryView.$('fpMarkCard').children[0].children[3].children[4].children[0].textContent,/40点/);
  assert.match(retryView.$('fpCloudStatus').textContent,/最新未確認/);
  assert.doesNotMatch(retryView.$('fpPredayRecordCoverage').textContent,/別枠の前日印参考表示 24R/);
  assert.deepEqual(retryView.navigations,[],'stale display should not auto-redirect while within bound');
@@ -464,13 +475,13 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
     observedAt:'11:45',ground:'良',paddock:[2,5,9],note:'synthetic'}]}};
  const liveMark=boot(false,null,data(),null,liveMarkNotes,null,null,null,null,null,null,markData);
  await tick();
- assert.equal(liveMark.$('fpMarkCard').children[0].children.length,5,'future mail hidden');
+ assert.equal(liveMark.$('fpMarkCard').children[0].children.length,4,'future mail hidden');
  liveMark.poll(110*60*1000);await tick();
  const liveCard=liveMark.$('fpMarkCard').children[0];
- assert.match(liveCard.children[5].children[0].textContent,/JRDB当日パドック参考/);
- assert.match(liveCard.children[5].children[3].textContent,/同点数の直前参考/);
- assert.equal(liveCard.children[5].children[4].children[1].children.map(n=>n.textContent).join(' '),'2 5');
- assert.match(liveCard.children[5].children[7].textContent,/40点/);
+ assert.match(liveCard.children[4].children[0].textContent,/JRDB当日パドック参考/);
+ assert.match(liveCard.children[4].children[3].textContent,/同点数の直前参考/);
+ assert.equal(liveCard.children[4].children[4].children[1].children.map(n=>n.textContent).join(' '),'2 5');
+ assert.match(liveCard.children[4].children[7].textContent,/40点/);
  assert.equal(liveMark.writes.length,0);
  liveMark.poll(10*60*1000);await tick();
  assert.match(liveMark.$('fpMarkCard').children[0].children[1].textContent,/発走予定経過/);
@@ -691,7 +702,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   const safe=boot(true,null,data(),null,null,null,'2026-11-07&track='+invalid);await tick();
   assert.equal(safe.$('fpRacePosition').textContent,'東京 1R');
  }
- assert.equal(se('arcForecastDate').textContent,'2026-11-07 開催');
+ assert.match(se('arcForecastDate').textContent,/11月7日.*土/);
  const firstCard=se('fpRaces').children[0];
  const ranking=firstCard.children.find(x=>x.className==='arc-rank-table');
  assert.ok(ranking,'reference-style ranking table appears');
