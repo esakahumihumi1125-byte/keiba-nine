@@ -2747,6 +2747,17 @@ function armAutomaticOffTimer(data,day){
   ...(data.tkyTrainingStudy?.races||[]),
   ...(data.tkyArrowFormationPreview?.races||[])
  ].map(r=>r.track+'|'+r.race));
+ // The numeric fallback is computed in this browser, not a server card.
+ // Revalidate the same source and use the same interval proof before
+ // arming its expiry timer. An invalid optional comparison adds no timer.
+ try{
+  const numeric=validateWorkoutNumericComparison(data,day,
+   validateWorkoutIndexOrder(data,day));
+  for(const race of data.races){
+   const key=race.track+'|'+race.race;
+   if(numericMissingRecentReference(race,numeric.get(key)))referenced.add(key);
+  }
+ }catch(_){}
  for(const race of data.races){
   if(!(race.status==='provisional_draft'||
        (race.status==='hold'&&referenced.has(race.track+'|'+race.race)))||
@@ -2777,7 +2788,67 @@ function armAutomaticOffTimer(data,day){
   armAutomaticOffTimer(data,day);
  },delay);
 }
-function renderUncertainRecent(data,day){
+// Alternate, uncalibrated research model: reuse only an independently
+// validated complete 30-point within-field workout comparison. A missing
+// recent grade contributes every possible value 0..3, never zero by fiat.
+// This is a separate reference, not a new factor grade or signed ticket.
+function numericMissingRecentReference(race,numeric){
+ if(!race||race.status!=='hold'||race.reason!=='missing_factors'||
+    !numeric||!Array.isArray(race.runners)||!Array.isArray(numeric.runners)||
+    race.runners.length<4||race.runners.length>18||
+    numeric.runnerCount!==race.runners.length||
+    numeric.runners.length!==race.runners.length)return null;
+ const values={S:3,A:2,B:1,C:0};
+ const points=new Map(numeric.runners.map(h=>[h.number,h.trainingResearch30]));
+ const numbers=new Set(race.runners.map(h=>h.number));
+ if(points.size!==numbers.size||numbers.size!==race.runners.length)return null;
+ const ordered=[];let missing=0;
+ for(const h of race.runners){
+  const t=points.get(h.number);
+  if(!Object.hasOwn(values,h.training)||
+     !(h.recent==='未評価'||Object.hasOwn(values,h.recent))||
+     !Number.isFinite(t)||t<0||t>30)return null;
+  const absent=h.recent==='未評価';
+  if(absent)missing++;
+  const floor=t+(absent?0:values[h.recent]);
+  ordered.push({number:h.number,floor,ceiling:floor+(absent?3:0)});
+ }
+ if(!missing)return null;
+ ordered.sort((a,b)=>b.floor-a.floor||b.ceiling-a.ceiling||a.number-b.number);
+ // The provider-derived relative scores are rounded to 4 decimals:
+ // require a gap larger than both possible rounding errors combined.
+ const n=ordered.length,minimum=n<=5?6:12;
+ const stable=k=>k===n||(k>0&&k<n&&
+  Math.min(...ordered.slice(0,k).map(h=>h.floor))-
+  Math.max(...ordered.slice(k).map(h=>h.ceiling))>0.00011);
+ const options=[];
+ const add=(a,b,c)=>{
+  const p=a*(b-1)*(c-2);
+  if(p>=minimum&&p<=48)options.push({a,b,c,p});
+ };
+ for(const a of [1,2,3]){
+  if(!stable(a))continue;
+  for(let b=a+1;b<=Math.min(8,n);b++){
+   if(!stable(b))continue;
+   for(let c=b;c<=n;c++)if(stable(c))add(a,b,c);
+  }
+ }
+ if(!options.length)for(const a of [2,3]){
+  if(!stable(a))continue;
+  for(let c=a+1;c<=n;c++)if(stable(c))add(a,a,c);
+ }
+ options.sort((x,y)=>
+  Number(30<=y.p&&y.p<=40)-Number(30<=x.p&&x.p<=40)||
+  Number(41<=y.p&&y.p<=48)-Number(41<=x.p&&x.p<=48)||
+  Number(y.a===2)-Number(x.a===2)||Number(y.a===1)-Number(x.a===1)||
+  y.p-x.p);
+ const best=options[0];
+ if(!best)return null;
+ const group=k=>ordered.slice(0,k).map(h=>h.number);
+ return {first:group(best.a),second:group(best.b),third:group(best.c),
+  points:best.p,missingRecentCount:missing};
+}
+function renderUncertainRecent(data,day,workoutNumeric=new Map()){
  const host=$('autoUncertainRecentRaces');
  const status=$('autoUncertainRecentStatus');
  const hint=$('autoUncertainRecentHint');
@@ -2951,11 +3022,35 @@ function renderUncertainRecent(data,day){
 
    cards.push(card);
   }
+  // Preserve the authoritative bounded-band preview whenever present.
+  // Only previously blank, prestart holds can use the separate numeric
+  // hypothesis. It remains read-only and does not enter any ledger.
+  let numericCount=0;
+  for(const [key,numeric] of workoutNumeric){
+   const race=original.get(key);
+   if(seen.has(key)||!race||draftExpiredOnDevice(day,race.postTime))continue;
+   const row=numericMissingRecentReference(race,numeric);
+   if(!row)continue;
+   const card=dom('details');
+   card.append(dom('summary',race.track+' '+race.race+
+    'R｜調教指数の相対比較・近走不足の参考 '+row.points+'通り'));
+   card.append(dom('p','1着候補 '+row.first.join('・')+
+    '／2着候補 '+row.second.join('・')+
+    '／3着候補 '+row.third.join('・'),'picks'));
+   card.append(dom('p','同一レースの調教指数相対点（研究用30点）と近走3点の全評価範囲で候補境界が不変。近走未評価 '+row.missingRecentCount+
+    '頭は未評価のまま。JRDB暫定発走 '+race.postTime+
+    '。別の未検証モデルによる署名なし参考で、正式採点・勝率・購入可能な馬券ではありません。JRA公式出走・取消・時刻は未検証。','muted'));
+   if(row.third.length===race.runners.length)card.append(dom('p',
+    '3着候補は全頭。全頭を高評価した意味ではありません。','muted'));
+   cards.push(card);numericCount++;
+  }
   host.replaceChildren(...cards);
   hint.textContent=cards.length?
    '近走不足からの追加参考 '+cards.length+'R（署名なし）。下の詳細に表示。':
    '近走不足からの追加参考0R。条件を満たさないレースは見送り。';
-  status.textContent=p.races.length
+  status.textContent=numericCount
+   ?'近走不足の参考 '+cards.length+'R（調教指数の相対比較による追加 '+numericCount+'R）。見送り・固定記録は変更しません。'
+   :p.races.length
    ?'近走不足の'+p.reviewedPrestartMissingFactorRaces+
     'Rを検討。参考グループ '+cards.length+'R'+
     (cards.length<p.races.length?'（発走予定時刻経過分は非表示）':'')+
@@ -3967,7 +4062,7 @@ function render(input,day){
  try{workoutNumeric=validateWorkoutNumericComparison(data,day,workoutOrder);}
  catch(_){workoutNumeric=new Map();}
 
- renderUncertainRecent(data,day);
+ renderUncertainRecent(data,day,workoutNumeric);
  renderHeldTie48(data,day);
  renderComparableFactorResearch(data,day);
  renderComparableFactorResearch(data,day,true);
