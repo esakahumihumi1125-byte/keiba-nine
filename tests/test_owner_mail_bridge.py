@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from owner_mail_bridge import (
     BRIDGE_SCHEMA, BRIDGE_URL, BRIDGE_TOKEN, BridgeUnavailable,
     bridge_enabled, fetch_mail_brief, validate_bridge_feed, load_owner_live_notes,
-    PREDAY_CALENDAR_SCHEMA, validate_preday_mail_calendar, fetch_preday_mail_calendar)
+    PREDAY_CALENDAR_SCHEMA, validate_preday_mail_calendar, fetch_preday_mail_calendar,
+    PREDAY_REFERENCE_SCHEMA, validate_preday_mark_reference, fetch_preday_mark_reference)
 from private_service import create_app
 from test_private_service import call, SETTINGS
 
@@ -115,6 +116,103 @@ class PredayCalendarTests(unittest.TestCase):
             bad = call(app, path, QUERY_STRING="date="+self.day)
             self.assertEqual(bad["status"], "503 Service Unavailable")
             self.assertNotIn(b"private old bridge", bad["body"])
+
+class PredayMarkReferenceTests(unittest.TestCase):
+    def setUp(self):
+        self.day = "2026-11-08"
+        self.now = datetime.fromisoformat("2026-11-07T17:00:00+09:00")
+        self.settings = {**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                         BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN}
+        self.reference = {"sourceKind": "jrdb-preday-mark-derived-candidates",
+                          "lead": 2, "next": 4, "third": 5, "support": [1, 3, 6]}
+        rows = [{"track": track, "race": race, "time": f"{9 + (race-1)//2:02}:{(race-1)%2*30:02}",
+                 "field": 12, "receivedAt": "2026-11-07T06:30:00.000Z",
+                 "reference": copy.deepcopy(self.reference)}
+                for track in ("東京", "京都") for race in range(1, 13)]
+        self.feed = {"ok": True, "schema": PREDAY_REFERENCE_SCHEMA, "date": self.day,
+                     "referenceCount": 24, "races": rows}
+
+    def test_full_two_venue_reference_no_points_inferred(self):
+        report = validate_preday_mark_reference(self.feed, self.day, now=self.now)
+        self.assertEqual((report["raceCount"], report["referenceCount"], report["previewCount"]),
+                         (24, 24, 24))
+        self.assertTrue(report["referenceOnly"])
+        self.assertFalse(report["formalScoreReady"])
+        self.assertFalse(report["predictionReady"])
+        self.assertFalse(report["actualPurchase"])
+        self.assertEqual(report["newJrdbApiRequests"], 0)
+        p = report["races"][0]["preview"]
+        self.assertEqual(p["first"], [2, 4])
+        self.assertEqual(p["second"], [2, 4, 5, 1, 3, 6])
+        self.assertEqual(p["third"], p["second"])
+        self.assertEqual(p["points"], 40)
+        self.assertNotIn("sourceKind", p)
+        self.assertEqual(self.feed["races"][0]["reference"], self.reference)
+
+    def test_bad_references_refused_and_missing_stays_missing(self):
+        for bad in (
+            {"lead": 4}, {"lead": True}, {"support": [1, 1]}, {"support": [3, 1]},
+            {"support": [13]}, {"odds": 3.1}, {"score": 100}):
+            feed = copy.deepcopy(self.feed)
+            feed["races"][0]["reference"].update(bad)
+            with self.subTest(bad=bad), self.assertRaises(BridgeUnavailable):
+                validate_preday_mark_reference(feed, self.day, now=self.now)
+        feed = copy.deepcopy(self.feed)
+        feed["races"][0]["reference"] = None
+        feed["referenceCount"] = 23
+        report = validate_preday_mark_reference(feed, self.day, now=self.now)
+        self.assertEqual(report["previewCount"], 23)
+        self.assertIsNone(report["races"][0]["preview"])
+        self.assertEqual(report["races"][0]["status"], "mark_reference_unavailable")
+        feed["referenceCount"] = 24
+        with self.assertRaises(BridgeUnavailable):
+            validate_preday_mark_reference(feed, self.day, now=self.now)
+
+    def test_cutoff_and_max_points(self):
+        feed = copy.deepcopy(self.feed)
+        feed["races"][0]["field"] = 18
+        feed["races"][0]["reference"]["support"] = [
+            n for n in range(1, 19) if n not in (2, 4, 5)]
+        report = validate_preday_mark_reference(feed, self.day, now=self.now)
+        p = report["races"][0]["preview"]
+        self.assertEqual(len(p["third"]), 18)
+        self.assertLessEqual(p["points"], 48)
+        off = validate_preday_mark_reference(feed, self.day,
+                now=datetime.fromisoformat("2026-11-08T09:00:00+09:00"))
+        self.assertIsNone(off["races"][0]["preview"])
+        self.assertEqual(off["races"][0]["status"], "scheduled_off_passed")
+        self.assertEqual(off["previewCount"], 22)
+
+    def test_private_transport_and_route(self):
+        def opener(request, timeout):
+            self.assertEqual(timeout, 5)
+            self.assertEqual(json.loads(request.data), {
+                "action": "preday_mark_reference", "token": TOKEN, "date": self.day})
+            return FakeResponse(self.feed)
+        report = fetch_preday_mark_reference(self.settings, self.day, now=self.now, opener=opener)
+        self.assertNotIn(TOKEN, str(report))
+        path = "/api/owner-preday-mark-reference"
+        app = create_app(self.settings)
+        with (patch("private_service._now_in_jst", return_value=self.now.isoformat()),
+              patch("private_service.fetch_preday_mark_reference", return_value=report) as bridge,
+              patch("private_service.fetch_race_program") as jrdb):
+            self.assertEqual(call(app, path, auth="", QUERY_STRING="date="+self.day)["status"],
+                             "401 Unauthorized")
+            self.assertEqual(call(app, path, QUERY_STRING="date=2026-12-01")["status"],
+                             "400 Bad Request")
+            self.assertEqual(call(create_app(SETTINGS), path, QUERY_STRING="date="+self.day)["status"],
+                             "404 Not Found")
+            bridge.assert_not_called()
+            good = call(app, path, QUERY_STRING="date="+self.day)
+            self.assertEqual(good["status"], "200 OK")
+            self.assertEqual(json.loads(good["body"])["reference"], report)
+            bridge.assert_called_once()
+            jrdb.assert_not_called()
+            bridge.side_effect = BridgeUnavailable("old bridge")
+            bad = call(app, path, QUERY_STRING="date="+self.day)
+            self.assertEqual(bad["status"], "503 Service Unavailable")
+            self.assertNotIn(b"old bridge", bad["body"])
+
 
 class BridgeTests(unittest.TestCase):
     def test_reject_invalid_destination_and_token(self):
