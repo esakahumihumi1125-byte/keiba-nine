@@ -214,6 +214,52 @@ class PredayMarkReferenceTests(unittest.TestCase):
             self.assertNotIn(b"old bridge", bad["body"])
 
 
+class LivePredayCalendarSupplementTests(unittest.TestCase):
+    def test_prestart_mini_mail_can_match_without_authored_or_fixed_forecast(self):
+        settings = {**SETTINGS, BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN}
+        now = datetime.fromisoformat("2026-11-08T09:30:00+09:00")
+        calendar = {"ok": True, "schema": PREDAY_CALENDAR_SCHEMA, "date": DATE,
+                    "races": [{"track": "福島", "race": 1, "time": "09:45",
+                               "field": 12, "receivedAt": "2026-11-07T06:30:00.000Z"},
+                              {"track": "東京", "race": 1, "time": "09:55",
+                               "field": 6, "receivedAt": "2026-11-07T06:30:00.000Z"}]}
+        message = feed()
+        # Bad number relative to the mail-only field must not suppress a good R.
+        message["races"].append(dict(message["races"][0], track="東京", time="09:55",
+                                     paddock=[7]))
+        calls = []
+        def opener(request, timeout):
+            action = json.loads(request.data)["action"]
+            calls.append(action)
+            return FakeResponse(calendar if action == "preday_calendar" else message)
+        with (patch("owner_mail_bridge._archived_race_times", return_value={}),
+              patch("owner_mail_bridge._research79_race_times", return_value={})):
+            notes, sync = load_owner_live_notes(settings, today=DATE, now=now, opener=opener)
+        self.assertEqual(calls, ["preday_calendar", "read"])
+        self.assertEqual(sync["calendarRaceCount"], 2)
+        self.assertEqual(sync["predayMailCalendarSupplementCount"], 2)
+        self.assertEqual(sync["matchedMailRaceCount"], 1)
+        self.assertEqual(notes["races"][0]["paddock"], [3, 4, 5])
+        self.assertFalse(notes["officialJraVerified"])
+        self.assertFalse(sync["autoChangesToPicks"])
+
+    def test_unupdated_gas_does_not_block_existing_verified_calendar(self):
+        now = datetime.fromisoformat("2026-11-08T09:30:00+09:00")
+        settings = {**SETTINGS, BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN}
+        calls = []
+        def opener(request, timeout):
+            action = json.loads(request.data)["action"]
+            calls.append(action)
+            return FakeResponse({"ok": False} if action == "preday_calendar" else feed())
+        with (patch("owner_mail_bridge._archived_race_times", return_value=TIMES),
+              patch("owner_mail_bridge._research79_race_times", return_value={})):
+            notes, sync = load_owner_live_notes(settings, today=DATE, now=now, opener=opener)
+        self.assertEqual(calls, ["preday_calendar", "read"])
+        self.assertEqual(sync["predayMailCalendarSupplementCount"], 0)
+        self.assertEqual(sync["matchedMailRaceCount"], 1)
+        self.assertEqual(notes["races"][0]["paddock"], [3, 4, 5])
+
+
 class BridgeTests(unittest.TestCase):
     def test_reject_invalid_destination_and_token(self):
         self.assertFalse(bridge_enabled(SETTINGS))

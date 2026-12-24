@@ -178,9 +178,20 @@ def _research79_race_times(settings, today):
         return {}
 
 
-def load_owner_live_notes(settings, *, today=None, opener=urlopen):
-    """Merge today-only manual and remote briefs, latest prestart mail wins."""
-    today = today or datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+def load_owner_live_notes(settings, *, today=None, opener=urlopen, now=None):
+    """Merge today-only briefs, supplementing missing calendar coordinates.
+
+    Only a live-day server read may consult the separate authenticated preday
+    calendar. Historical/test date requests never trigger that additional read
+    unless a matching explicit clock is supplied by the trusted caller.
+    """
+    use_mail_calendar = today is None or now is not None
+    current_clock = now or datetime.now(ZoneInfo("Asia/Tokyo"))
+    if not isinstance(current_clock, datetime) or current_clock.tzinfo is None or current_clock.utcoffset() is None:
+        raise BridgeUnavailable("Invalid live notes clock")
+    live_day = current_clock.astimezone(ZoneInfo("Asia/Tokyo")).date().isoformat()
+    today = today or live_day
+    use_mail_calendar = use_mail_calendar and today == live_day
     configured = bridge_enabled(settings)
     current = None
     raw = settings.get("KEIBA_OWNER_LIVE_NOTES_JSON", "")
@@ -194,6 +205,7 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
     status = "未設定"
     issue = None
     calendar_count = matched_count = None
+    mail_calendar_count = 0
     if configured:
         try:
             from owner_forecast_delivery import (decode_plain_owner_snapshot,
@@ -211,10 +223,10 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
                         if forecast and forecast["date"] == today else {})
             partial_calendar = len(authored) < 36
             times = dict(authored)
+            conflicts = set()
             if partial_calendar:
                 basic = _archived_race_times(settings, today)
                 research = _research79_race_times(settings, today)
-                conflicts = set()
                 for source in (basic, research):
                     for key, off in source.items():
                         if key in times and times[key] != off:
@@ -223,6 +235,30 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
                             times[key] = off
                 times = {key: off for key, off in times.items()
                          if key not in conflicts}
+            # A complete validation of the previous day's JRDB email supplies
+            # race coordinates for otherwise missing forecasts. It does NOT
+            # authenticate JRA, change a receipt or replace an authored time.
+            # Failure of the optional bridge action leaves older calendars
+            # usable (including installations still on the old GAS version).
+            mail_fields = {}
+            if use_mail_calendar and len(times) < 36:
+                try:
+                    calendar = fetch_preday_mail_calendar(
+                        settings, today, now=current_clock, opener=opener)
+                except (BridgeUnavailable, ValueError):
+                    calendar = None
+                if calendar:
+                    for row in calendar["races"]:
+                        key = (row["track"], row["race"])
+                        if key in conflicts:
+                            continue
+                        if key in times:
+                            # Preserve the stronger local/fixed calendar.
+                            # A conflicting mail time cannot supply a roster.
+                            continue
+                        times[key] = row["time"]
+                        mail_fields[key] = row["field"]
+                    mail_calendar_count = len(mail_fields)
             if len(times) > 36:
                 raise BridgeUnavailable("Invalid race calendar size")
             calendar_count = len(times)
@@ -230,6 +266,18 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
                 raise BridgeUnavailable("No matching race calendar")
             remote = fetch_mail_brief(settings, today, times, opener=opener,
                                      partial_calendar=partial_calendar)
+            # For the new mail-only coordinates, the preday headcount is the
+            # bounded same-race roster for validating the mini-mail numbers.
+            # Ignore a conflicting paddock record locally, not every other R.
+            if remote and mail_fields:
+                rows = [row for row in remote["races"]
+                        if (row["track"], row["race"]) not in mail_fields
+                        or all(n <= mail_fields[(row["track"], row["race"])]
+                               for n in row["paddock"])]
+                remote = (parse_live_notes(json.dumps({
+                    "schema": "keiba-nine-owner-live-notes-v1",
+                    "date": today, "races": rows}, ensure_ascii=False))
+                          if rows else None)
             matched_count = len(remote["races"]) if remote else 0
             if remote:
                 merged = {(r["track"], r["race"]): r for r in (
@@ -264,7 +312,8 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
     return current, {"configured": configured, "status": status,
                      "issue": issue, "autoChangesToPicks": False,
                      "calendarRaceCount": calendar_count,
-                     "matchedMailRaceCount": matched_count}
+                     "matchedMailRaceCount": matched_count,
+                     "predayMailCalendarSupplementCount": mail_calendar_count}
 
 
 

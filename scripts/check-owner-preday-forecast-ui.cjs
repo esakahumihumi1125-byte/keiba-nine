@@ -383,6 +383,21 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.match(markView.$('fpMarkCard').children[0].children[4].textContent,/40点/);
  assert.equal(markView.writes.length,0);
  assert.ok(!markView.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
+ const liveMarkNotes={available:true,notes:{date:today,sourceKind:'owner-edited-live-brief',
+   officialJraVerified:false,predictionReady:false,races:[{track:'東京',race:1,time:'12:00',
+    observedAt:'11:45',ground:'良',paddock:[2,5,9],note:'synthetic'}]}};
+ const liveMark=boot(false,null,data(),null,liveMarkNotes,null,null,null,null,null,null,markData);
+ await tick();
+ assert.equal(liveMark.$('fpMarkCard').children[0].children.length,5,'future mail hidden');
+ liveMark.poll(110*60*1000);await tick();
+ const liveCard=liveMark.$('fpMarkCard').children[0];
+ assert.match(liveCard.children[5].children[0].textContent,/JRDB当日パドック参考/);
+ assert.match(liveCard.children[5].children[3].textContent,/同点数の直前参考/);
+ assert.equal(liveCard.children[5].children[4].children[1].children.map(n=>n.textContent).join(' '),'2 5');
+ assert.match(liveCard.children[5].children[7].textContent,/40点/);
+ assert.equal(liveMark.writes.length,0);
+ liveMark.poll(10*60*1000);await tick();
+ assert.match(liveMark.$('fpMarkCard').children[0].children[1].textContent,/発走予定経過/);
  const markPartial=boot(true,partialCache,partialToday,null,null,null,null,null,null,fullMail,null,markData);
  await tick();
  assert.match(markPartial.$('fpMarkStatus').textContent,/未配信の発走前暫定予想 12R/);
