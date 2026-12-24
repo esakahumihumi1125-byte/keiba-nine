@@ -530,8 +530,9 @@ def _stored_preday_projection(settings, expected_date, *, now, reference):
 
 def _read_preday_projection(settings, expected_date, *, now, opener, reference):
     # Prefer authenticated GAS. The private delivery may also supply a
-    # strictly wider, nonconflicting complete projection; never splice
-    # different source records together or replace newer valid GAS data.
+    # strictly wider, nonconflicting complete projection. A wholly separate
+    # complete venue may also supplement GAS; never splice two editions of
+    # the same venue together or replace newer valid GAS data.
     _check_preday_window(expected_date, now)
     remote_error = None
     try:
@@ -563,6 +564,24 @@ def _read_preday_projection(settings, expected_date, *, now, opener, reference):
                      or (reference and stored["referenceCount"] > remote["referenceCount"]))
             if same_or_wider and wider:
                 return stored
+            # Both inputs have already passed the same date, timestamp,
+            # track, field and mark validators. A separately delivered whole
+            # venue can fill a missing meeting without mixing mail editions.
+            remote_tracks = {r["track"] for r in remote["races"]}
+            stored_tracks = {r["track"] for r in stored["races"]}
+            if (remote_tracks.isdisjoint(stored_tracks)
+                    and len(remote_tracks | stored_tracks) <= 3
+                    and all({r["race"] for r in stored["races"] if r["track"] == track}
+                            == set(range(1, 13)) for track in stored_tracks)):
+                rows = sorted(remote["races"] + stored["races"],
+                              key=lambda r: (TRACKS.index(r["track"]), r["race"]))
+                combined = {**remote, "races": rows, "raceCount": len(rows),
+                            "venueCount": len(remote_tracks | stored_tracks),
+                            "deliveryMode": "private_mail_combined_venues"}
+                if reference:
+                    combined.update(referenceCount=sum(r["referenceAvailable"] for r in rows),
+                                    previewCount=sum(r["preview"] is not None for r in rows))
+                return combined
         return remote
     if stored is not None:
         return stored

@@ -173,6 +173,48 @@ class PredayMarkReferenceTests(unittest.TestCase):
         self.assertEqual(read(conflict)["previewCount"], 12)
         self.assertNotIn("deliveryMode", read(conflict))
 
+    def test_disjoint_complete_venue_supplements_gas_without_replacing_it(self):
+        remote = {**self.feed, "referenceCount": 12, "races": self.feed["races"][:12]}
+        stored = {**self.feed, "referenceCount": 12, "races": self.feed["races"][12:]}
+        settings = {**self.settings, PREDAY_STORED_REFERENCE_PREFIX + "20261108":
+                    json.dumps(stored, ensure_ascii=False)}
+        report = fetch_preday_mark_reference(settings, self.day, now=self.now,
+                            opener=lambda *a, **k: FakeResponse(remote))
+        self.assertEqual((report["raceCount"], report["venueCount"],
+                          report["referenceCount"], report["previewCount"]), (24, 2, 24, 24))
+        self.assertEqual(report["deliveryMode"], "private_mail_combined_venues")
+        self.assertFalse(report["predictionReady"])
+        self.assertFalse(report["formalScoreReady"])
+        self.assertFalse(report["actualPurchase"])
+        self.assertFalse(report["officialJraVerified"])
+        calendar = {"ok": True, "schema": PREDAY_CALENDAR_SCHEMA, "date": self.day,
+                    "races": [{k: v for k, v in row.items() if k != "reference"}
+                              for row in remote["races"]]}
+        result = fetch_preday_mail_calendar(settings, self.day, now=self.now,
+                            opener=lambda *a, **k: FakeResponse(calendar))
+        self.assertEqual((result["raceCount"], result["venueCount"]), (24, 2))
+        self.assertNotIn("preview", repr(result))
+        # Re-evaluate the cutoff on the race day regardless of delivery mode.
+        off = fetch_preday_mark_reference(settings, self.day,
+                            now=datetime.fromisoformat("2026-11-08T09:00:00+09:00"),
+                            opener=lambda *a, **k: FakeResponse(remote))
+        self.assertEqual(off["previewCount"], 22)
+
+    def test_disjoint_incomplete_or_too_many_venues_preserves_gas(self):
+        remote = {**self.feed, "referenceCount": 12, "races": self.feed["races"][:12]}
+        missing = {**self.feed, "referenceCount": 11, "races": self.feed["races"][13:]}
+        base = self.feed["races"][12:]
+        many = {**self.feed, "referenceCount": 36, "races": [
+            {**row, "track": track} for track in ("京都", "阪神", "中山") for row in base]}
+        for stored in (missing, many):
+            with self.subTest(count=stored["referenceCount"]):
+                settings = {**self.settings, PREDAY_STORED_REFERENCE_PREFIX + "20261108":
+                            json.dumps(stored, ensure_ascii=False)}
+                report = fetch_preday_mark_reference(settings, self.day, now=self.now,
+                                    opener=lambda *a, **k: FakeResponse(remote))
+                self.assertEqual(report["raceCount"], 12)
+                self.assertNotIn("deliveryMode", report)
+
     def test_invalid_stored_reference_never_emits_raw_paid_fields(self):
         bad = copy.deepcopy(self.feed)
         bad["races"][0]["reference"]["raw"] = "NEVER"
