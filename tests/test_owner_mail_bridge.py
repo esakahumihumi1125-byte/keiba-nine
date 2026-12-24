@@ -12,7 +12,8 @@ from owner_mail_bridge import (
     BRIDGE_SCHEMA, BRIDGE_URL, BRIDGE_TOKEN, BridgeUnavailable,
     bridge_enabled, fetch_mail_brief, validate_bridge_feed, load_owner_live_notes,
     PREDAY_CALENDAR_SCHEMA, validate_preday_mail_calendar, fetch_preday_mail_calendar,
-    PREDAY_REFERENCE_SCHEMA, validate_preday_mark_reference, fetch_preday_mark_reference)
+    PREDAY_REFERENCE_SCHEMA, validate_preday_mark_reference, fetch_preday_mark_reference,
+    PREDAY_STORED_REFERENCE_PREFIX, stored_preday_reference_configured)
 from private_service import create_app
 from test_private_service import call, SETTINGS
 
@@ -131,6 +132,72 @@ class PredayMarkReferenceTests(unittest.TestCase):
                 for track in ("東京", "京都") for race in range(1, 13)]
         self.feed = {"ok": True, "schema": PREDAY_REFERENCE_SCHEMA, "date": self.day,
                      "referenceCount": 24, "races": rows}
+
+    def test_private_stored_reference_works_without_gas_or_new_provider_reads(self):
+        key = PREDAY_STORED_REFERENCE_PREFIX + "20261108"
+        settings = {**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                    key: json.dumps(self.feed, ensure_ascii=False)}
+        def fail(*args, **kwargs):
+            raise AssertionError("No remote request when bridge is absent")
+        self.assertTrue(stored_preday_reference_configured(settings))
+        r = fetch_preday_mark_reference(settings, self.day, now=self.now, opener=fail)
+        c = fetch_preday_mail_calendar(settings, self.day, now=self.now, opener=fail)
+        self.assertEqual(r["deliveryMode"], "private_mail_supplement")
+        self.assertEqual(r["previewCount"], 24)
+        self.assertEqual(c["raceCount"], 24)
+        self.assertNotIn("preview", repr(c))
+        self.assertFalse(r["officialJraVerified"])
+        self.assertFalse(r["predictionReady"])
+        self.assertNotIn(key, repr(r))
+        self.assertIsNone(fetch_preday_mark_reference(
+            settings, "2026-11-09", now=self.now, opener=fail))
+        self.assertIsNone(fetch_preday_mark_reference(
+            {**settings, "KEIBA_RENDER_PRIVATE_ONLY": "0"},
+            self.day, now=self.now, opener=fail))
+        off = fetch_preday_mark_reference(settings, self.day,
+            now=datetime.fromisoformat("2026-11-08T09:00:00+09:00"), opener=fail)
+        self.assertEqual(off["previewCount"], 22)
+
+    def test_old_or_partial_gas_uses_only_nonconflicting_stored_reference(self):
+        settings = {**self.settings, PREDAY_STORED_REFERENCE_PREFIX + "20261108":
+                    json.dumps(self.feed, ensure_ascii=False)}
+        def read(payload):
+            return fetch_preday_mark_reference(settings, self.day, now=self.now,
+                                              opener=lambda *a, **k: FakeResponse(payload))
+        self.assertEqual(read({"ok": False})["previewCount"], 24)
+        partial = {**self.feed, "referenceCount": 12, "races": self.feed["races"][:12]}
+        self.assertEqual(read(partial)["previewCount"], 24)
+        self.assertNotIn("deliveryMode", read(self.feed))
+        conflict = copy.deepcopy(partial)
+        conflict["races"][0]["reference"]["lead"] = 7
+        self.assertEqual(read(conflict)["previewCount"], 12)
+        self.assertNotIn("deliveryMode", read(conflict))
+
+    def test_invalid_stored_reference_never_emits_raw_paid_fields(self):
+        bad = copy.deepcopy(self.feed)
+        bad["races"][0]["reference"]["raw"] = "NEVER"
+        settings = {**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                    PREDAY_STORED_REFERENCE_PREFIX + "20261108": json.dumps(bad)}
+        with self.assertRaises(BridgeUnavailable):
+            fetch_preday_mark_reference(settings, self.day, now=self.now)
+        with self.assertRaises(BridgeUnavailable):
+            fetch_preday_mail_calendar(settings, self.day, now=self.now)
+
+    def test_authenticated_route_can_report_stored_reference_without_bridge(self):
+        key = PREDAY_STORED_REFERENCE_PREFIX + "20261108"
+        settings = {**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                    key: json.dumps(self.feed, ensure_ascii=False)}
+        app = create_app(settings)
+        with patch("private_service._now_in_jst", return_value=self.now.isoformat()):
+            path = "/api/owner-preday-mark-reference"
+            self.assertEqual(call(app, path, auth="", QUERY_STRING="date="+self.day)["status"],
+                             "401 Unauthorized")
+            good = call(app, path, QUERY_STRING="date="+self.day)
+            self.assertEqual(good["status"], "200 OK")
+            self.assertEqual(json.loads(good["body"])["reference"]["previewCount"], 24)
+            self.assertNotIn(key.encode(), good["body"])
+            forecast = call(app, "/api/owner-preday-forecast")
+            self.assertTrue(json.loads(forecast["body"])["predayMarkReferenceEnabled"])
 
     def test_full_two_venue_reference_no_points_inferred(self):
         report = validate_preday_mark_reference(self.feed, self.day, now=self.now)

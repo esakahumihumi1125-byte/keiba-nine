@@ -319,6 +319,9 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen, now=None):
 
 PREDAY_CALENDAR_SCHEMA = "arc-owner-preday-mail-calendar-v1"
 PREDAY_REFERENCE_SCHEMA = "arc-owner-preday-mark-reference-v1"
+# Date-specific, write-once operator fallback. Contains ONLY the same derived
+# reference coordinates accepted from GAS; never source messages or scores.
+PREDAY_STORED_REFERENCE_PREFIX = "KEIBA_OWNER_PREDAY_MARK_REFERENCE_"
 
 
 def validate_preday_mail_calendar(feed, expected_date, *, now):
@@ -469,21 +472,16 @@ def validate_preday_mark_reference(feed, expected_date, *, now):
             "actualPurchase": False, "existingReceiptsChanged": False}
 
 
-def fetch_preday_mail_calendar(settings, expected_date, *, now, opener=urlopen):
-    """One bounded private bridge request, not a JRDB API query or prediction."""
-    return _fetch_preday_bridge(settings, expected_date, now=now, opener=opener,
-                               reference=False)
+def stored_preday_reference_configured(settings):
+    """Coarse capability: never inspect values or expose variable names."""
+    return (settings.get("KEIBA_RENDER_PRIVATE_ONLY") == "1"
+            and settings.get("KEIBA_RENDER_PREVIEW_ONLY") != "1"
+            and any(isinstance(key, str) and re.fullmatch(
+                PREDAY_STORED_REFERENCE_PREFIX + r"20[0-9]{6}", key)
+                    for key in settings))
 
 
-def fetch_preday_mark_reference(settings, expected_date, *, now, opener=urlopen):
-    """Authenticated read of derived mail candidates with no new JRDB calls."""
-    return _fetch_preday_bridge(settings, expected_date, now=now, opener=opener,
-                               reference=True)
-
-
-def _fetch_preday_bridge(settings, expected_date, *, now, opener, reference):
-    if not bridge_enabled(settings):
-        return None
+def _check_preday_window(expected_date, now):
     try:
         selected = datetime.strptime(expected_date, "%Y-%m-%d").date()
         if (selected.isoformat() != expected_date
@@ -491,8 +489,104 @@ def _fetch_preday_bridge(settings, expected_date, *, now, opener, reference):
                 or now.utcoffset() is None
                 or (selected - now.astimezone(ZoneInfo("Asia/Tokyo")).date()).days not in (0, 1, 2)):
             raise ValueError()
-    except (ValueError, TypeError):
+    except (ValueError, TypeError) as exc:
         raise BridgeUnavailable("Invalid preday calendar date") from None
+    return selected
+
+
+def _stored_preday_projection(settings, expected_date, *, now, reference):
+    """Read only an exact-date, private, operator-delivered derived payload.
+
+    It has no HTTP write endpoint. The caller's authenticated owner workflow
+    may deliver the bounded JSON to a dedicated date-specific environment key
+    after permissions are confirmed. Malformed, stale, or raw inputs never
+    reach the client. Neither source proves JRA's final racecard or a score.
+    """
+    if not stored_preday_reference_configured(settings):
+        return None
+    selected = _check_preday_window(expected_date, now)
+    key = PREDAY_STORED_REFERENCE_PREFIX + selected.strftime("%Y%m%d")
+    if key not in settings:
+        return None
+    raw = settings[key]
+    if type(raw) is not str:
+        raise BridgeUnavailable("Invalid stored preday reference")
+    try:
+        if len(raw.encode("utf-8")) > 24000:
+            raise ValueError()
+        doc = json.loads(raw)
+    except (ValueError, TypeError, UnicodeError):
+        raise BridgeUnavailable("Invalid stored preday reference") from None
+    checked = validate_preday_mark_reference(doc, expected_date, now=now)
+    if reference:
+        return {**checked, "deliveryMode": "private_mail_supplement"}
+    basic = [{k: v for k, v in row.items() if k != "reference"}
+             for row in doc["races"]]
+    calendar = validate_preday_mail_calendar({
+        "ok": True, "schema": PREDAY_CALENDAR_SCHEMA, "date": expected_date,
+        "races": basic}, expected_date, now=now)
+    return {**calendar, "deliveryMode": "private_mail_supplement"}
+
+
+def _read_preday_projection(settings, expected_date, *, now, opener, reference):
+    # Prefer authenticated GAS. The private delivery may also supply a
+    # strictly wider, nonconflicting complete projection; never splice
+    # different source records together or replace newer valid GAS data.
+    _check_preday_window(expected_date, now)
+    remote_error = None
+    try:
+        remote = _fetch_preday_bridge(settings, expected_date, now=now,
+                                      opener=opener, reference=reference)
+    except BridgeUnavailable as exc:
+        remote, remote_error = None, exc
+    try:
+        stored = _stored_preday_projection(settings, expected_date, now=now,
+                                           reference=reference)
+    except BridgeUnavailable:
+        if remote_error is not None:
+            raise remote_error from None
+        if remote is not None:
+            return remote
+        raise
+    if remote and remote["available"]:
+        if stored and stored["available"]:
+            by_coordinate = {(r["track"], r["race"]): r for r in stored["races"]}
+            same_or_wider = all(
+                (r["track"], r["race"]) in by_coordinate
+                and all(r[k] == by_coordinate[(r["track"], r["race"])][k]
+                        for k in ("time", "field", "receivedAt"))
+                and (not reference or not r["referenceAvailable"]
+                     or (by_coordinate[(r["track"], r["race"])]["referenceAvailable"]
+                         and r["preview"] == by_coordinate[(r["track"], r["race"])]["preview"]))
+                for r in remote["races"])
+            wider = (stored["raceCount"] > remote["raceCount"]
+                     or (reference and stored["referenceCount"] > remote["referenceCount"]))
+            if same_or_wider and wider:
+                return stored
+        return remote
+    if stored is not None:
+        return stored
+    if remote_error is not None:
+        raise remote_error from None
+    return remote
+
+
+def fetch_preday_mail_calendar(settings, expected_date, *, now, opener=urlopen):
+    """One bounded private read, not a JRDB API query or prediction."""
+    return _read_preday_projection(settings, expected_date, now=now, opener=opener,
+                                   reference=False)
+
+
+def fetch_preday_mark_reference(settings, expected_date, *, now, opener=urlopen):
+    """Authenticated read of derived mail candidates with no new JRDB calls."""
+    return _read_preday_projection(settings, expected_date, now=now, opener=opener,
+                                   reference=True)
+
+
+def _fetch_preday_bridge(settings, expected_date, *, now, opener, reference):
+    if not bridge_enabled(settings):
+        return None
+    _check_preday_window(expected_date, now)
     request = Request(
         settings[BRIDGE_URL],
         data=json.dumps({"action": "preday_mark_reference" if reference else "preday_calendar",
