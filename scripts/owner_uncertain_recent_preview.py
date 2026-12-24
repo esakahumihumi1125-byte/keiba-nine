@@ -105,7 +105,22 @@ def _formation(race):
     # the third cutoff may safely extend through all 18 starters.
     options = options_with_limits(8, 18)
     if not options:
-        return None
+        # A second-place expansion can exceed 48 whenever the entire
+        # next training band is large. Only when the previous algorithm
+        # would show nothing, keep a strictly separated pair/trio in
+        # both slots and retain a complete third-place band. Every
+        # cutoff must still hold for ALL missing-recent assignments.
+        for first in (2, 3):
+            if not _cutoff_proven(ranked, first):
+                continue
+            for third in range(first + 1, count + 1):
+                if not _cutoff_proven(ranked, third):
+                    continue
+                n = first * (first - 1) * (third - 2)
+                if min_reference_points <= n <= 48:
+                    options.append((first, first, third, n))
+        if not options:
+            return None
     # A ONE-horse first tier is permitted only when its minimum score
     # exceeds every other candidate's maximum possible score, including
     # unknown recent form. This remains an UNSIGNED, ungraded hypothesis.

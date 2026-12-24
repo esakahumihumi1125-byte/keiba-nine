@@ -2849,7 +2849,8 @@ function renderUncertainRecent(data,day){
    // New wider second/third groups must be independently reconstructed
    // from each horse's *observed* workout and bounded missing-recent
    // interval; the UI must not trust a forged "stable" source flag.
-   if(row.second.length>5||row.third.length>10||base.runners.length<=5){
+   if(row.second.length>5||row.third.length>10||base.runners.length<=5||
+      row.first.length===row.second.length){
     const values={S:3,A:2,B:1,C:0};
     const ordered=base.runners.map(h=>{
      if(!h||!Number.isInteger(h.number)||
@@ -2890,7 +2891,21 @@ function renderUncertainRecent(data,day){
     // selecting 30-40 points. A narrow 12-24 point option must not reject
     // a better 30-40 point research reference with a wider complete tier.
     // Keep the same tie/unknown-grade safeguards and ordering as the server.
-    const wide=candidates(8,18).sort((a,b)=>
+    const wide=candidates(8,18);
+    // Only if no original shape is possible, prove the shared top tier
+    // independently. Do not accept a forged pair or a split tied tier.
+    if(!wide.length){
+     for(const first of [2,3]){
+      if(!stable(first))continue;
+      for(let third=first+1;third<=ordered.length;third++){
+       if(!stable(third))continue;
+       const points=first*(first-1)*(third-2);
+       if(points>=(ordered.length<=5?6:12)&&points<=48)
+        wide.push({first,second:first,third,points});
+      }
+     }
+    }
+    wide.sort((a,b)=>
        Number(30<=b.points&&b.points<=40)-
         Number(30<=a.points&&a.points<=40)||
        Number(41<=b.points&&b.points<=48)-
@@ -2927,6 +2942,8 @@ function renderUncertainRecent(data,day){
     'JRA公式出走・取消・馬場・時刻は未検証。','muted'));
    if(row.first.length===1)card.append(dom('p',
     '調教の暫定評価で単独トップが、近走の未評価S〜Cのどの場合でも入れ替わらないため、1頭軸の参考例を表示。正式な1着予想・購入指示ではありません。','muted'));
+   if(row.first.length===row.second.length)card.append(dom('p',
+    '従来の候補区切りでは48通り以内に収まらないため、近走評価の全可能性で上位に残る'+row.first.length+'頭を1・2着の両方に置いた研究用参考です。署名・購入・正式予想なし。','muted'));
    if(row.second.length>5||row.third.length>10)card.append(dom('p',
     '近走が欠けた馬を仮にCや最下位にせず、候補境界が不変な場合だけ2着・3着の同評価群を拡張。最大48点の署名なし参考。','muted'));
    if(row.third.length===base.runners.length)card.append(dom('p',
