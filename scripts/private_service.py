@@ -2390,6 +2390,7 @@ def create_app(settings=None):
                     and settings.get('GITHUB_ACTIONS') != 'true'
                     and bridge_enabled(settings)):
                 delivery['predayMailCalendarEnabled'] = True
+                delivery['predayMarkReferenceEnabled'] = True
             today = datetime.fromisoformat(_now_in_jst()).date()
             if (today.weekday() in (5, 6)
                     and settings.get('JRDB_PRIVATE_ENABLED') == '1'
