@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from urllib.parse import parse_qs
 from pathlib import Path
 from arc_race_track_motion import SCENE_HTML, SCENE_CSS
-from arc_owner_brand import horse_mark
+from arc_owner_brand import horse_mark, HORSE_MARK_PNG, HORSE_MARK_SOURCE
 from owner_session_auth import (owner_credentials_match, session_cookie, session_cookie_valid,
                                 new_login_form_csrf, login_form_csrf_valid)
 
@@ -1329,12 +1329,17 @@ def create_app(settings=None):
                     data = _owner_visual_shell(visual_path, data)
                 elif content_type.startswith('text/css') and visual_path in _OWNER_NAV_STYLES:
                     data += _OWNER_NAV_CSS
-            raw = json.dumps(data, ensure_ascii=False).encode() if content_type.startswith('application/json') else data.encode()
+            if content_type.startswith('application/json'):
+                raw = json.dumps(data, ensure_ascii=False).encode()
+            elif isinstance(data, bytes):
+                raw = data
+            else:
+                raw = data.encode()
             headers = [('Content-Type', content_type), ('Content-Length', str(len(raw))),
                        ('Cache-Control', 'no-store, private'), ('Pragma', 'no-cache'),
                        ('X-Content-Type-Options', 'nosniff'), ('X-Frame-Options', 'DENY'),
                        ('Referrer-Policy', 'no-referrer'),
-                       ('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")]
+                       ('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")]
             if environ.get('wsgi.url_scheme') == 'https':
                 headers.append(('Strict-Transport-Security', 'max-age=31536000'))
             start_response(code, headers + list(extra))
@@ -1453,7 +1458,7 @@ def create_app(settings=None):
             # anonymous stylesheet/script request misses a browser cookie.
             # Explicit Authorization headers are still accepted above.
             if method == 'GET' and path in (
-                '/app.js', '/app.css', '/my-tickets.js',
+                HORSE_MARK_SOURCE, '/app.js', '/app.css', '/my-tickets.js',
                 '/my-tickets.css', '/my-purchases.js', '/research-batch-demo.css',
                 '/day-pipeline.css', '/day-pipeline.js',
                 '/jrdb-mail-local.js', '/jrdb-mail-local.css', '/jrdb-manual-numbers.js', '/owner-backup.js', '/owner-backup.css', '/owner-scorecard.js', '/owner-scorecard.css', '/owner-race-workbench.js', '/owner-race-workbench.css', '/owner-preday-forecast.js', '/owner-preday-forecast.css', '/owner-win5.css', '/owner-jvlink-compare.js', '/owner-jvlink-compare.css', '/owner-decision-audit.js', '/owner-decision-audit.css', '/owner-gmail-setup.js', '/owner-gmail-setup.css', '/owner-jrdb-day-research.js', '/owner-jrdb-day-research.css', '/owner-auto-forecast.js', '/owner-auto-forecast.css', '/owner-review.js', '/owner-review.css', '/owner-daily-review.js', '/owner-daily-review.css', '/owner-100yen-review.js', '/owner-100yen-review.css', '/owner-auto-trial.js', '/owner-auto-trial.css', '/jra-official-pdf.js', '/jra-web-card.js', '/owner-update.js', '/ui-version'
@@ -1466,6 +1471,10 @@ def create_app(settings=None):
             # Custom header stops cross-origin form submissions; no CORS is granted.
             if environ.get('HTTP_X_KEIBA_REQUEST') != 'private' or environ.get('HTTP_SEC_FETCH_SITE') == 'cross-site':
                 return response('403 Forbidden', {'error': '本人用画面から操作してください。'})
+        if method == 'GET' and path == HORSE_MARK_SOURCE:
+            # Fixed local presentation asset, protected by the same owner auth.
+            # No user-supplied paths, data URIs or third-party network calls.
+            return response('200 OK', HORSE_MARK_PNG, 'image/png')
         if method == 'GET' and path == '/owner-update.js':
             return response('200 OK', OWNER_UPDATE_JS, 'text/javascript; charset=utf-8')
         if method == 'GET' and path in ('/', '/preview-v2', '/app.js', '/app.css'):

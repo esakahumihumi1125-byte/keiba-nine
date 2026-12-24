@@ -8,17 +8,64 @@ const screenshotDir = 'owner-mobile-screenshots';
 fs.mkdirSync(screenshotDir, {recursive:true});
 (async () => {
   const {html,css} = JSON.parse(execFileSync('python', ['-c', 'import json; from scripts.owner_preday_forecast_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'], {encoding:'utf8'}));
+  // Fetch real authenticated WSGI responses, including the actual CSP and PNG.
+  // setContent alone does not enforce production response headers.
+  const delivered=JSON.parse(execFileSync('python',['-c',`import base64,json,sys
+sys.path[:0]=["scripts","tests"]
+from private_service import create_app
+from test_private_service import SETTINGS,call
+app=create_app(dict(SETTINGS,KEIBA_RENDER_PRIVATE_ONLY="1",KEIBA_RENDER_PREVIEW_ONLY="0"))
+pages={}
+for path in ("/","/owner-preday-forecast","/owner-100yen-review","/owner-win5"):
+ p=call(app,path)
+ assert p["status"]=="200 OK"
+ pages[path]={"html":p["body"].decode(),"csp":p["headers"]["Content-Security-Policy"]}
+asset=call(app,"/owner-brand-horse.png")
+assert asset["status"]=="200 OK" and asset["headers"]["Content-Type"]=="image/png"
+print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode())))`],{encoding:'utf8'}));
+  const fixtureOrigin='https://arc-owner-fixture.invalid';
+  const logoPath='/owner-brand-horse.png';
+  const fulfillLogo=route=>route.fulfill({status:200,contentType:'image/png',body:Buffer.from(delivered.png,'base64')});
+  const fixtureRoute=(route,body)=>{
+    const url=new URL(route.request().url());
+    if(url.origin!==fixtureOrigin)return route.abort();
+    if(url.pathname===logoPath)return fulfillLogo(route);
+    if(route.request().isNavigationRequest())return route.fulfill({status:200,contentType:'text/html',body});
+    return route.abort();
+  };
   const browser = await chromium.launch({headless:true});
   try {
+    // Real production CSP test: do not inject CSS or JS and do not bypass CSP.
+    const cspPage=await browser.newPage({viewport:{width:390,height:844},isMobile:true});
+    await cspPage.route('**/*',route=>{
+      const url=new URL(route.request().url());
+      if(url.origin!==fixtureOrigin)return route.abort();
+      if(url.pathname===logoPath)return fulfillLogo(route);
+      const p=delivered.pages[url.pathname];
+      if(p&&route.request().isNavigationRequest())return route.fulfill({
+        status:200,contentType:'text/html; charset=utf-8',
+        headers:{'Content-Security-Policy':p.csp},body:p.html});
+      return route.abort();
+    });
+    for(const path of Object.keys(delivered.pages)){
+      await cspPage.goto(fixtureOrigin+path);
+      const imgs=cspPage.locator('img.arc-horse-mark,img.arc-brand-mark,img.arc-hero-horse');
+      assert.ok(await imgs.count()>0,'horse is present at '+path);
+      for(const img of await imgs.all()){
+        assert.equal(await img.getAttribute('src'),logoPath);
+        assert.equal(await img.evaluate(async el=>{await el.decode();return el.naturalWidth}),280,'CSP permits actual PNG at '+path);
+      }
+    }
+    await cspPage.close();
     for (const width of [320, 375, 390, 430]) {
       const page = await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
-      await page.route('**/*', route => route.abort());
-      await page.setContent(html);
+      await page.route('**/*', route => fixtureRoute(route,html));
+      await page.goto(fixtureOrigin+'/owner-preday-forecast');
       assert.deepEqual(await page.locator('.arc-owner-bottom a').allTextContents(), ['ホーム','予想','結果','設定']);
       assert.equal(await page.locator('.arc-owner-bottom a[aria-current=page]').textContent(), '予想');
       assert.equal(await page.locator('.arc-date-actions a[href="/owner-win5"]').count(), 1);
       const ownerHorse = await page.locator('img.arc-horse-mark').getAttribute('src');
-      assert.ok(ownerHorse.startsWith('data:image/webp;base64,'));
+      assert.equal(ownerHorse,logoPath);
       assert.equal(await page.locator('img.arc-horse-mark').evaluate(async img=>{await img.decode();return img.naturalWidth}),280);
       await page.evaluate(()=>{const tabs=document.querySelector('#fpRaceTabs');for(let i=1;i<=12;i++){const b=document.createElement('button');b.textContent=i+'R';tabs.append(b);}document.querySelector('#arcSaveArea').hidden=false;});
       await page.addStyleTag({content:css});
@@ -43,9 +90,7 @@ fs.mkdirSync(screenshotDir, {recursive:true});
         available:true,raceCount:24,venueCount:2,races:markRows,referenceCount:24,previewCount:24,
         referenceOnly:true,formalScoreReady:false,actualPurchase:false,existingReceiptsChanged:false,
         officialJraVerified:false,predictionReady:false,newJrdbApiRequests:0}};
-      await markPage.route('**/*',route=>route.request().isNavigationRequest()
-        &&route.request().url().startsWith('https://arc-owner-fixture.invalid/')
-        ?route.fulfill({status:200,contentType:'text/html',body:html}):route.abort());
+      await markPage.route('**/*',route=>fixtureRoute(route,html));
       await markPage.goto('https://arc-owner-fixture.invalid/owner-preday-forecast?date='+day);
       await markPage.addStyleTag({content:css});
       await markPage.evaluate(markData=>{
@@ -152,8 +197,8 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.screenshot({path:`${screenshotDir}/results-${width}.png`,fullPage:true});
       const win5=JSON.parse(execFileSync('python',['-c','import json; from scripts.owner_win5_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'],{encoding:'utf8'}));
       const win5Page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
-      await win5Page.route('**/*',route=>route.abort());
-      await win5Page.setContent(win5.html);
+      await win5Page.route('**/*',route=>fixtureRoute(route,win5.html));
+      await win5Page.goto(fixtureOrigin+'/owner-win5');
       await win5Page.addStyleTag({content:win5.css});
       assert.equal(await win5Page.locator('img.arc-horse-mark').getAttribute('src'),ownerHorse);
       assert.equal(await win5Page.locator('img.arc-horse-mark').evaluate(async img=>{await img.decode();return img.naturalWidth}),280);

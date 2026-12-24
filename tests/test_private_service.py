@@ -31,6 +31,23 @@ def call(app, path='/', method='GET', auth=AUTH, data=None, **changes):
 class PrivateServiceTests(unittest.TestCase):
     def setUp(self): self.app = create_app(SETTINGS)
 
+    def test_owner_racehorse_png_is_same_origin_csp_allowed_and_private(self):
+        page = call(self.app, '/owner-preday-forecast')
+        self.assertEqual(page['status'], '200 OK')
+        self.assertIn(b'src="/owner-brand-horse.png"', page['body'])
+        csp = page['headers']['Content-Security-Policy']
+        self.assertIn("img-src 'self'", csp)
+        self.assertNotIn("data:", csp)
+        logo = call(self.app, '/owner-brand-horse.png')
+        self.assertEqual(logo['status'], '200 OK')
+        self.assertEqual(logo['headers']['Content-Type'], 'image/png')
+        self.assertEqual(logo['body'][:8], b'\x89PNG\r\n\x1a\n')
+        self.assertEqual(int(logo['headers']['Content-Length']), len(logo['body']))
+        self.assertIn('no-store', logo['headers']['Cache-Control'])
+        denied = call(self.app, '/owner-brand-horse.png', auth='')
+        self.assertEqual(denied['status'], '401 Unauthorized')
+        self.assertNotIn('WWW-Authenticate', denied['headers'])
+
     def test_anonymous_live_revision_reports_only_public_build_identity(self):
         sha = "a" * 40
         app = create_app({
