@@ -481,13 +481,13 @@ def stored_preday_reference_configured(settings):
                     for key in settings))
 
 
-def _check_preday_window(expected_date, now):
+def _check_preday_window(expected_date, now, *, max_lead=2):
     try:
         selected = datetime.strptime(expected_date, "%Y-%m-%d").date()
         if (selected.isoformat() != expected_date
                 or not isinstance(now, datetime) or now.tzinfo is None
                 or now.utcoffset() is None
-                or (selected - now.astimezone(ZoneInfo("Asia/Tokyo")).date()).days not in (0, 1, 2)):
+                or (selected - now.astimezone(ZoneInfo("Asia/Tokyo")).date()).days not in range(max_lead + 1)):
             raise ValueError()
     except (ValueError, TypeError) as exc:
         raise BridgeUnavailable("Invalid preday calendar date") from None
@@ -671,7 +671,7 @@ def sokaku_calendar_configured(settings):
 
 def fetch_sokaku_calendar(settings, expected_date, *, now, opener=urlopen):
     """Private, bounded, read-only schedule; no paid API or scoring."""
-    selected = _check_preday_window(expected_date, now)
+    selected = _check_preday_window(expected_date, now, max_lead=3)
     if not sokaku_calendar_configured(settings):
         return None
     stored, remote, remote_error = None, None, None
