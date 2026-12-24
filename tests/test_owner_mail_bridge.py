@@ -13,7 +13,9 @@ from owner_mail_bridge import (
     bridge_enabled, fetch_mail_brief, validate_bridge_feed, load_owner_live_notes,
     PREDAY_CALENDAR_SCHEMA, validate_preday_mail_calendar, fetch_preday_mail_calendar,
     PREDAY_REFERENCE_SCHEMA, validate_preday_mark_reference, fetch_preday_mark_reference,
-    PREDAY_STORED_REFERENCE_PREFIX, stored_preday_reference_configured)
+    PREDAY_STORED_REFERENCE_PREFIX, stored_preday_reference_configured,
+    SOKAKU_CALENDAR_SCHEMA, SOKAKU_STORED_PREFIX, validate_sokaku_calendar,
+    fetch_sokaku_calendar, sokaku_calendar_configured)
 from private_service import create_app
 from test_private_service import call, SETTINGS
 
@@ -693,6 +695,74 @@ class BridgeTests(unittest.TestCase):
         notes, sync = load_owner_live_notes(settings, today=DATE, opener=opener)
         self.assertIsNone(notes)
         self.assertEqual(sync["status"], "要確認")
+
+
+
+class SokakuCalendarTests(unittest.TestCase):
+    def setUp(self):
+        self.day = "2026-11-08"
+        self.now = datetime.fromisoformat("2026-11-06T21:00:00+09:00")
+        self.feed = {"ok": True, "schema": SOKAKU_CALENDAR_SCHEMA, "date": self.day,
+                     "races": [{"track": track, "race": i + 1,
+                                "time": f"{9 + (i * 30 + 30) // 60:02d}:{(i * 30 + 30) % 60:02d}",
+                                "field": 12, "surface": "障害" if i == 4 else "芝",
+                                "distance": 2970 if i == 4 else 1600,
+                                "receivedAt": "2026-11-05T12:00:00.000Z"}
+                               for track in ("京都", "東京") for i in range(12)]}
+        self.settings = {**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                         BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN}
+
+    def test_only_complete_preparation_details_and_three_day_lead(self):
+        report = validate_sokaku_calendar(self.feed, self.day, now=self.now)
+        self.assertEqual(report["raceCount"], 24)
+        self.assertEqual(report["venueCount"], 2)
+        self.assertTrue(report["preparationOnly"])
+        self.assertFalse(report["predictionReady"])
+        self.assertFalse(report["officialJraVerified"])
+        self.assertEqual(report["newJrdbApiRequests"], 0)
+        for broken in (self.feed["races"][:-1],
+                       [{**self.feed["races"][0], "rank": [1, 2]}] + self.feed["races"][1:],
+                       [{**self.feed["races"][0], "surface": "不明"}] + self.feed["races"][1:]):
+            with self.assertRaises(BridgeUnavailable):
+                validate_sokaku_calendar({**self.feed, "races": broken}, self.day, now=self.now)
+        # The ordinary preday parser must still reject three-day-old editions.
+        with self.assertRaises(BridgeUnavailable):
+            validate_preday_mail_calendar({"ok": True, "schema": PREDAY_CALENDAR_SCHEMA,
+                "date": self.day, "races": [{k: v for k, v in row.items() if k not in ("surface", "distance")}
+                                           for row in self.feed["races"]]}, self.day, now=self.now)
+
+    def test_remote_action_and_private_fallback(self):
+        requests = []
+        def remote(req, timeout):
+            requests.append(json.loads(req.data))
+            return FakeResponse(self.feed)
+        report = fetch_sokaku_calendar(self.settings, self.day, now=self.now, opener=remote)
+        self.assertEqual(requests, [{"action": "sokaku_calendar", "date": self.day, "token": TOKEN}])
+        self.assertEqual(report["raceCount"], 24)
+        stored = {**self.settings, SOKAKU_STORED_PREFIX + "20261108": json.dumps(self.feed)}
+        self.assertTrue(sokaku_calendar_configured(stored))
+        report = fetch_sokaku_calendar(stored, self.day, now=self.now,
+                                       opener=lambda *_args, **_kwargs: FakeResponse({"ok": False}))
+        self.assertEqual(report["deliveryMode"], "private_mail_supplement")
+        self.assertEqual(report["raceCount"], 24)
+        self.assertIsNone(fetch_sokaku_calendar({**stored, "KEIBA_RENDER_PRIVATE_ONLY": "0"},
+                                               self.day, now=self.now, opener=remote))
+        self.assertNotIn("rank", repr(report))
+
+    def test_authenticated_route_read_only(self):
+        app = create_app(self.settings)
+        report = validate_sokaku_calendar(self.feed, self.day, now=self.now)
+        with (patch("private_service._now_in_jst", return_value=self.now.isoformat()),
+              patch("private_service.fetch_sokaku_calendar", return_value=report) as load):
+            path = "/api/owner-sokaku-calendar"
+            self.assertEqual(call(app, path, auth="", QUERY_STRING="date="+self.day)["status"], "401 Unauthorized")
+            self.assertEqual(call(app, path, HTTP_X_KEIBA_REQUEST="", QUERY_STRING="date="+self.day)["status"], "403 Forbidden")
+            self.assertEqual(call(app, path, method="POST", QUERY_STRING="date="+self.day)["status"], "404 Not Found")
+            out = call(app, path, QUERY_STRING="date="+self.day)
+            self.assertEqual(out["status"], "200 OK")
+            self.assertEqual(json.loads(out["body"])["calendar"]["raceCount"], 24)
+            load.assert_called_once()
+            self.assertTrue(json.loads(call(app, "/api/owner-preday-forecast")["body"])["sokakuCalendarEnabled"])
 
 
 if __name__ == "__main__":

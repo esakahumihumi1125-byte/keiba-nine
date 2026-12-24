@@ -8,7 +8,7 @@ class TestDate extends Date {
  static now(){return Date.parse(now);}
 }
 const db=new Map(),books=new Map(),calendarCache=new Map();
-let calendarMessages=[],calendarSearches=0;
+let calendarMessages=[],calendarSearches=0,sokakuMessages=[],sokakuSearches=0;
 const props={
  getProperty:k=>db.get(k)||null,
  setProperty:(k,v)=>db.set(k,v),
@@ -45,6 +45,7 @@ const ctx={
  CacheService:{getScriptCache:()=>({get:k=>calendarCache.get(k)||null,
   put:(k,v,ttl)=>{assert.equal(ttl,900);calendarCache.set(k,v);}})},
  GmailApp:{search:(q,start,count)=>{
+  if(q.includes('subject:想確')){assert.equal(start,0);assert.equal(count,24);sokakuSearches++;return [{getMessages:()=>sokakuMessages}];}
   if(q.includes('subject:前情')){
    assert.equal(start,0);assert.equal(count,24);calendarSearches++;
    return [{getMessages:()=>calendarMessages}];
@@ -137,6 +138,29 @@ function preday(venue, received='2026-11-07T06:00:00Z', count=12){
  return {getSubject:()=>subject,getPlainBody:()=>body,
   getFrom:()=>'"JRDB" <jrdb@jrdb.com>',getDate:()=>new Date(received)};
 }
+// Synthetic 想確 edition, not actual licensed records. Three-day lead allowed.
+function sokaku(venue,count=12){
+ const subject='[jrdb-news.123] 【想確】 2026年 11月 8日（日）　 2回'+venue+' 4日目';
+ const body=['■想定確定',...Array.from({length:count},(_,i)=>{
+  const mins=9*60+30+i*30,time=String(Math.floor(mins/60)).padStart(2,'0')+':'+String(mins%60).padStart(2,'0');
+  return '2026年11月8日（日）　2回'+venue+'4日目　'+time+'発走\n'+(i+1)+'Ｒ\n架空条件　'+(i===4?'障直ダ2970M':'芝・右外1600M')+'　14頭\n前評 B 馬名 性 齢 騎手 斤量 IDM 厩舎\n架空馬 牡 2 架空騎手 56';
+ })].join('\n\n');
+ return {getSubject:()=>subject,getPlainBody:()=>body,getFrom:()=>'JRDB <jrdb@jrdb.com>',getDate:()=>new Date('2026-11-05T10:00:00Z')};
+}
+sokakuMessages=[sokaku('京都'),sokaku('東京'),sokaku('福島',11)];
+const sokakuRequest={action:'sokaku_calendar',date:'2026-11-08',token};
+const planned=post(sokakuRequest);
+assert.equal(planned.schema,'arc-owner-sokaku-calendar-v1');
+assert.equal(planned.races.length,24);
+assert.equal(planned.races.find(r=>r.race===5).surface,'障害');
+assert.equal(planned.races.find(r=>r.race===5).distance,2970);
+assert.deepEqual(Object.keys(planned.races[0]).sort(),['distance','field','race','receivedAt','surface','time','track']);
+assert.equal(JSON.stringify(planned).includes('架空馬'),false);
+assert.equal(post({...sokakuRequest,token:'bad'}).ok,false);
+assert.equal(sokakuSearches,1);
+assert.deepEqual(post(sokakuRequest),planned);
+assert.equal(sokakuSearches,1);
+
 const a=preday('京都'),b=preday('東京'),c=preday('福島',undefined,10);
 calendarMessages=[a,b,c];
 const predayRequest={action:'preday_calendar',date:'2026-11-08',token};
