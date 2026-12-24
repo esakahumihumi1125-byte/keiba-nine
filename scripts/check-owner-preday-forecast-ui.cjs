@@ -217,6 +217,39 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   races:[mailCalendar.calendar.races[0],completedMail.calendar.races[0]]}};
  const acrossSources=boot(true,null,kyotoOnly,archive,null,null,null,today,null,bothMail);await tick();
  assert.deepEqual(acrossSources.navigations,[],'union of authored and signed records covers mail');
+ assert.equal(acrossSources.$('arcArchiveFallback').hidden,false,'missing authored race has a visible fixed record');
+ assert.match(acrossSources.$('arcArchiveSupplement').textContent,/固定済み 1R/);
+ assert.equal(acrossSources.$('arcArchiveRaces').children[0].hidden,false);
+ assert.equal(acrossSources.$('fpVenueTabs').children[0].textContent,'京都');
+ assert.equal(acrossSources.$('arcArchiveVenueTabs').children[0].textContent,'東京');
+ assert.match(acrossSources.$('arcArchiveRaces').children[0].children[3].children[1].textContent,/1 → 2 → 3/);
+ // A whole venue can arrive as fixed records after partial authored delivery.
+ // One overlapping coordinate must not duplicate the displayed coverage.
+ const mixedArchive=JSON.parse(JSON.stringify(archive));
+ mixedArchive.receipts.push(...Array.from({length:12},(_,i)=>{
+  const e=JSON.parse(JSON.stringify(archive.receipts[0]));
+  e.snapshot.track='京都';e.snapshot.race=i+1;return e;
+ }));
+ mixedArchive.raceCount=mixedArchive.receipts.length;
+ const immutable=JSON.stringify(mixedArchive);
+ const mixedReopen=boot(true,partialCache,partialToday,mixedArchive,null,null,null,today,today);await tick();
+ assert.deepEqual(mixedReopen.navigations,[],'reopening after auto route does not make a paid request');
+ assert.match(mixedReopen.$('arcArchiveSupplement').textContent,/固定済み 12R/);
+ assert.equal(mixedReopen.$('arcArchiveVenueTabs').children.length,1);
+ assert.equal(mixedReopen.$('arcArchiveVenueTabs').children[0].textContent,'京都');
+ assert.equal(mixedReopen.$('arcArchiveRaceTabs').children.length,12);
+ assert.equal(mixedReopen.$('arcArchiveRaces').children[0].hidden,true,'overlapping Tokyo fixed race stays out of supplemental display');
+ mixedReopen.$('arcArchiveRaceTabs').children[11].onclick();
+ assert.match(mixedReopen.$('arcArchiveRaces').children.filter(c=>!c.hidden)[0].children[0].textContent,/京都 12R/);
+ assert.equal(mixedReopen.store.get(KEY),partialCache);
+ assert.equal(JSON.stringify(mixedArchive),immutable);
+ assert.equal(mixedReopen.writes.length,0);
+ assert.ok(!mixedReopen.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
+ const overlapOnly=boot(true,null,partialToday,archive,null,null,null,today,today);await tick();
+ assert.equal(overlapOnly.$('arcArchiveFallback').hidden,true,'overlapping receipts do not create an extra race');
+ const selectedMixed=boot(true,null,kyotoOnly,archive,null,null,today,null,today);await tick();
+ assert.equal(selectedMixed.$('arcArchiveFallback').hidden,false,'explicit date also displays saved missing race');
+ assert.deepEqual(selectedMixed.navigations,[]);
  const invalidMissing=boot(true,null,partialToday,{...archive,raceCount:2},null,null,null,today,null,mailCalendar);
  await tick();
  assert.deepEqual(invalidMissing.navigations,[],'unverified archive blocks handoff');
@@ -378,6 +411,11 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(researchView.$('arcResearch79Races').children.length,1);
  assert.equal(researchView.$('fpRaces').children.length,0);
  assert.equal(researchView.writes.length,0);
+ const mixedResearch=boot(true,null,kyotoOnly,archive,null,research79,null,today,today);await tick();
+ assert.match(mixedResearch.$('arcArchiveSupplement').textContent,/固定済み 1R/,'two different research receipts count as one supplemental race');
+ assert.equal(mixedResearch.$('arcResearch79Races').children[0].hidden,false);
+ assert.equal(mixedResearch.$('arcArchiveRaces').children[0].hidden,false);
+ assert.equal(mixedResearch.writes.length,0);
  researchView.poll();await tick();
  assert.equal(researchView.calls.filter(x=>x.url.startsWith('/api/owner-research79-archive-read?')).length,1);
  archiveLive.sync={configured:true,status:'接続済み',calendarRaceCount:2,matchedMailRaceCount:1};
