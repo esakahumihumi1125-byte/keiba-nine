@@ -269,6 +269,7 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen):
 
 
 PREDAY_CALENDAR_SCHEMA = "arc-owner-preday-mail-calendar-v1"
+PREDAY_REFERENCE_SCHEMA = "arc-owner-preday-mark-reference-v1"
 
 
 def validate_preday_mail_calendar(feed, expected_date, *, now):
@@ -336,8 +337,102 @@ def validate_preday_mail_calendar(feed, expected_date, *, now):
     }
 
 
+def _mark_reference_formation(reference):
+    """A separate, unsigned reference based only on derived mark candidates.
+
+    Do not split the equal support group or manufacture a score. Prefer a
+    two-horse axis and 40 points for the usual six marked horses; when too
+    many marks are present, narrow second place to the three explicit leaders.
+    """
+    first = [reference["lead"], reference["next"]]
+    leaders = first + [reference["third"]]
+    third = leaders + reference["support"]
+    second = list(third)
+
+    def count():
+        return sum(len({a, b, c}) == 3 for a in first for b in second for c in third)
+
+    if count() > 48:
+        second = list(leaders)
+    if count() > 48:
+        first = first[:1]
+    points = count()
+    if not 1 <= points <= 48:
+        raise BridgeUnavailable("Invalid preday reference formation")
+    return {"first": first, "second": second, "third": third, "points": points,
+            "referenceOnly": True, "formalScoreReady": False, "actualPurchase": False}
+
+
+def validate_preday_mark_reference(feed, expected_date, *, now):
+    """Validate the separate owner-only projection; never accept raw marks,
+    source rows, inferred scores, odds or a reference recorded after off.
+    """
+    if (type(feed) is not dict
+            or set(feed) != {"ok", "schema", "date", "races", "referenceCount"}
+            or feed.get("schema") != PREDAY_REFERENCE_SCHEMA
+            or type(feed.get("referenceCount")) is not int
+            or not isinstance(feed.get("races"), list) or len(feed["races"]) > 36):
+        raise BridgeUnavailable("Invalid preday mark reference")
+    references, basic = {}, []
+    for row in feed["races"]:
+        if type(row) is not dict or set(row) != {
+                "track", "race", "time", "field", "receivedAt", "reference"}:
+            raise BridgeUnavailable("Invalid preday mark reference")
+        basic.append({k: v for k, v in row.items() if k != "reference"})
+    calendar = validate_preday_mail_calendar(
+        {"ok": feed["ok"], "schema": PREDAY_CALENDAR_SCHEMA,
+         "date": feed["date"], "races": basic}, expected_date, now=now)
+    for row in feed["races"]:
+        reference = row["reference"]
+        if reference is not None:
+            if (type(reference) is not dict or set(reference) != {
+                    "sourceKind", "lead", "next", "third", "support"}
+                    or reference["sourceKind"] != "jrdb-preday-mark-derived-candidates"
+                    or not isinstance(reference["support"], list)
+                    or len(reference["support"]) > 15):
+                raise BridgeUnavailable("Invalid preday mark reference")
+            numbers = [reference["lead"], reference["next"], reference["third"],
+                       *reference["support"]]
+            if (any(type(n) is not int or not 1 <= n <= row["field"] for n in numbers)
+                    or len(set(numbers)) != len(numbers)
+                    or reference["support"] != sorted(reference["support"])):
+                raise BridgeUnavailable("Invalid preday mark reference")
+            references[(row["track"], row["race"])] = reference
+    if feed["referenceCount"] != len(references):
+        raise BridgeUnavailable("Invalid preday reference count")
+    now_jst = now.astimezone(ZoneInfo("Asia/Tokyo"))
+    races = []
+    for row in calendar["races"]:
+        reference = references.get((row["track"], row["race"]))
+        off = datetime.fromisoformat(expected_date + "T" + row["time"] + ":00+09:00")
+        preview = (_mark_reference_formation(reference)
+                   if reference is not None and now_jst < off else None)
+        races.append({**row, "referenceAvailable": reference is not None,
+                      "preview": preview,
+                      "status": ("prestart_reference" if preview is not None
+                                 else "scheduled_off_passed" if now_jst >= off
+                                 else "mark_reference_unavailable")})
+    return {**calendar, "schema": PREDAY_REFERENCE_SCHEMA,
+            "sourceKind": "owner-private-preday-mark-reference",
+            "races": races, "referenceCount": len(references),
+            "previewCount": sum(r["preview"] is not None for r in races),
+            "referenceOnly": True, "formalScoreReady": False,
+            "actualPurchase": False, "existingReceiptsChanged": False}
+
+
 def fetch_preday_mail_calendar(settings, expected_date, *, now, opener=urlopen):
     """One bounded private bridge request, not a JRDB API query or prediction."""
+    return _fetch_preday_bridge(settings, expected_date, now=now, opener=opener,
+                               reference=False)
+
+
+def fetch_preday_mark_reference(settings, expected_date, *, now, opener=urlopen):
+    """Authenticated read of derived mail candidates with no new JRDB calls."""
+    return _fetch_preday_bridge(settings, expected_date, now=now, opener=opener,
+                               reference=True)
+
+
+def _fetch_preday_bridge(settings, expected_date, *, now, opener, reference):
     if not bridge_enabled(settings):
         return None
     try:
@@ -351,17 +446,19 @@ def fetch_preday_mail_calendar(settings, expected_date, *, now, opener=urlopen):
         raise BridgeUnavailable("Invalid preday calendar date") from None
     request = Request(
         settings[BRIDGE_URL],
-        data=json.dumps({"action": "preday_calendar", "token": settings[BRIDGE_TOKEN],
+        data=json.dumps({"action": "preday_mark_reference" if reference else "preday_calendar",
+                         "token": settings[BRIDGE_TOKEN],
                          "date": expected_date}).encode("utf-8"),
         headers={"Content-Type": "text/plain; charset=utf-8", "Accept": "application/json"},
         method="POST",
     )
     try:
+        limit = 24000 if reference else 12000
         with opener(request, timeout=5) as response:
-            raw = response.read(12001)
-        if len(raw) > 12000:
+            raw = response.read(limit + 1)
+        if len(raw) > limit:
             raise BridgeUnavailable("Remote preday payload too large")
-        return validate_preday_mail_calendar(json.loads(raw.decode("utf-8")),
-                                             expected_date, now=now)
+        validator = validate_preday_mark_reference if reference else validate_preday_mail_calendar
+        return validator(json.loads(raw.decode("utf-8")), expected_date, now=now)
     except (HTTPError, URLError, TimeoutError, OSError, UnicodeError, json.JSONDecodeError):
         raise BridgeUnavailable("Remote preday source unavailable") from None
