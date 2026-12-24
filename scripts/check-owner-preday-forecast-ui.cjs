@@ -216,13 +216,13 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   'existing fixed record stays intact');
  const completedMail={...mailCalendar,calendar:{...mailCalendar.calendar,
   races:[{...mailCalendar.calendar.races[0],track:'東京'}]}};
- const coveredPartial=boot(true,null,partialToday,null,null,null,null,today,null,completedMail);
+ const coveredPartial=boot(true,null,partialToday,null,null,null,null,today,null,completedMail,false);
  await tick();
- assert.deepEqual(coveredPartial.navigations,[],'all observed mail races already covered');
+ assert.deepEqual(coveredPartial.navigations,[],'covered mail without a verified public schedule cannot prove more races');
  const kyotoOnly=data();kyotoOnly.races=kyotoOnly.races.filter(r=>r.track==='京都'&&r.race===1);
  const bothMail={...mailCalendar,calendar:{...mailCalendar.calendar,raceCount:2,venueCount:2,
   races:[mailCalendar.calendar.races[0],completedMail.calendar.races[0]]}};
- const acrossSources=boot(true,null,kyotoOnly,archive,null,null,null,today,null,bothMail);await tick();
+ const acrossSources=boot(true,null,kyotoOnly,archive,null,null,null,today,null,bothMail,false);await tick();
  assert.deepEqual(acrossSources.navigations,[],'union of authored and signed records covers mail');
  assert.equal(acrossSources.$('arcArchiveFallback').hidden,false,'missing authored race has a visible fixed record');
  assert.match(acrossSources.$('arcArchiveSupplement').textContent,/固定済み 1R/);
@@ -315,6 +315,34 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  await tick();assert.deepEqual(completePublic.navigations,[]);
  for(let i=0;i<6;i++){completePublic.poll();await tick();}
  assert.equal(publicReads(completePublic),1,'complete programme uses cached public read');
+ // All 12 received races can be covered while the second venue is absent.
+ const oneVenueMail={...fullMail,calendar:{...fullMail.calendar,raceCount:12,venueCount:1,
+  races:fullMail.calendar.races.filter(r=>r.track==='東京')}};
+ const coveredOneVenue=boot(true,partialCache,partialToday,null,null,null,null,today,null,oneVenueMail,publicSchedule);
+ await tick();
+ assert.deepEqual(coveredOneVenue.navigations,['/owner-auto-forecast'],'covered partial mail must not hide a missing venue');
+ assert.match(coveredOneVenue.$('fpCloudStatus').textContent,/JRA事前番組/);
+ assert.deepEqual(coveredOneVenue.writes,[marker]);
+ assert.equal(coveredOneVenue.store.get(KEY),partialCache);
+ assert.ok(!coveredOneVenue.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
+ for(let i=0;i<6;i++){coveredOneVenue.poll();await tick();}
+ assert.equal(publicReads(coveredOneVenue),1);
+ assert.equal(coveredOneVenue.navigations.length,1);
+ const mailAndPublicComplete=boot(true,null,fullTwoVenues,null,null,null,null,today,null,fullMail,publicSchedule);
+ await tick();assert.deepEqual(mailAndPublicComplete.navigations,[]);
+ assert.equal(mailAndPublicComplete.writes.length,0);
+ for(let i=0;i<6;i++){mailAndPublicComplete.poll();await tick();}
+ assert.equal(publicReads(mailAndPublicComplete),1);
+ const conflictMail={...oneVenueMail,calendar:{...oneVenueMail.calendar,
+  races:oneVenueMail.calendar.races.map((r,i)=>i===0?{...r,time:'12:01'}:r)}};
+ const conflictTime=boot(true,null,partialToday,null,null,null,null,today,null,conflictMail,publicSchedule);
+ await tick();assert.deepEqual(conflictTime.navigations,[]);
+ assert.equal(conflictTime.writes.length,0);
+ const conflictVenue=boot(true,null,partialToday,null,null,null,null,today,null,oneVenueMail,
+  {...publicSchedule,races:publicRaces.map(r=>r.track==='東京'?{...r,track:'阪神'}:r)});
+ await tick();assert.deepEqual(conflictVenue.navigations,[]);
+ assert.equal(conflictVenue.writes.length,0);
+ assert.equal(publicReads(startedMissing),0,'known missing race already off remains fail-closed');
  const dropped=boot(true,null,partialToday,null,null,null,null,today,null,null,false);
  await tick();assert.deepEqual(dropped.navigations,[]);
  for(let i=0;i<6;i++){dropped.poll();await tick();}
