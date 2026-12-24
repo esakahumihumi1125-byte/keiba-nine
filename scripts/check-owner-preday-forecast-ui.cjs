@@ -11,7 +11,7 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[],navigations=[];
  let clock=TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
@@ -26,6 +26,7 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
    calls.push({url,options});
+   if(url.startsWith('/api/owner-chat-alpha?'))return {ok:!!chatAlpha,json:async()=>chatAlpha};
    if(url.startsWith('/api/owner-sokaku-calendar?'))return {ok:!!sokakuCalendar,json:async()=>sokakuCalendar};
    if(url.startsWith('/api/owner-preday-mail-calendar?'))return {ok:!!predayCalendar,json:async()=>predayCalendar};
    if(url.startsWith('/api/owner-preday-mark-reference?')){
@@ -99,8 +100,8 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
       time:'12:00',observedAt:'11:45',ground:'稍重',paddock:[5,6],note:'試験用の短い観察メモ'}]}
    }:{available:false,notes:null}):(serverReady?{
     available:true,forecast:{...serverData,sourceKind:'owner-private-authored-preday',
-      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar
-   }:{available:false,forecast:null,existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar})};
+      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha
+   }:{available:false,forecast:null,existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha})};
   },
   localStorage:{getItem:k=>store.get(k)||null,
    setItem(k,v){writes.push(k);store.set(k,v)},
@@ -500,12 +501,36 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   assert.equal(view.$('fpMarkCard').children.length,0,failure+' must clear last reference');
   assert.equal(view.writes.length,0);
  }
+ // ChatGPT is a separate same-budget preview, never a change to the source.
+ const basis={first:[2,4],second:[2,4,5,1,3,6],third:[2,4,5,1,3,6],points:40};
+ const note={track:'東京',race:1,time:'12:00',field:9,stage:'preday',observedAt:null,
+   authoredAt:'2026-11-06T17:00:00+09:00',basis,promote:5,demote:4,factor:'pace',
+   reason:'試験用根拠',reviewThrough:'2026-11-01',lesson:'試験用反省',
+   alternative:{...basis,first:[2,5]},changedTickets:20};
+ const alphaData={available:true,comparison:{schema:'arc-owner-chat-alpha-v1',date:today,
+   referenceOnly:true,pastLessonVerified:false,predictionReady:false,formalScoreReady:false,
+   resultComparisonReady:false,actualPurchase:false,existingReceiptsChanged:false,raceCount:1,races:[note]}};
+ const alphaView=boot(false,null,data(),null,null,null,null,null,null,null,null,markData,null,alphaData);
+ await tick();
+ const alpha=()=>alphaView.$('fpMarkCard').children[0].children.find(x=>x.className==='paddock-formation-preview arc-chat-alpha');
+ assert.match(alpha().children[2].textContent,/4 → 5/);
+ assert.match(alpha().children[6].textContent,/40点/);
+ assert.equal(alphaView.writes.length,0);
+ assert.deepEqual(markRows[0].preview.first,[2,4]);
+ // Mismatched date/race/basis/observation must not use a stale adjustment.
+ const badNote={...note,basis:{...basis,first:[2,5]}};
+ const badAlpha={...alphaData,comparison:{...alphaData.comparison,races:[badNote]}};
+ const mismatch=boot(false,null,data(),null,null,null,null,null,null,null,null,markData,null,badAlpha);
+ await tick();
+ const box=mismatch.$('fpMarkCard').children[0].children.find(x=>x.className.includes('arc-chat-alpha'));
+ assert.match(box.children[1].textContent,/分析待ち/);
+ assert.equal(mismatch.writes.length,0);
  const liveMarkNotes={available:true,notes:{date:today,sourceKind:'owner-edited-live-brief',
    officialJraVerified:false,predictionReady:false,races:[{track:'東京',race:1,time:'12:00',
     observedAt:'11:45',ground:'良',paddock:[2,5,9],note:'synthetic'}]}};
  const liveMark=boot(false,null,data(),null,liveMarkNotes,null,null,null,null,null,null,markData);
  await tick();
- assert.equal(liveMark.$('fpMarkCard').children[0].children.length,4,'future mail hidden');
+ assert.ok(!liveMark.$('fpMarkCard').children[0].children.some(x=>x.className==='paddock-formation-preview'),'future mail hidden');
  liveMark.poll(110*60*1000);await tick();
  const liveCard=liveMark.$('fpMarkCard').children[0];
  assert.match(liveCard.children[4].children[0].textContent,/JRDB当日パドック参考/);
