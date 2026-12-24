@@ -6611,6 +6611,36 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.equal(forged18View.get('autoUncertainRecentRaces').children.length,0,
   'cannot omit one tied B horse from an all-runner tier');
  assert.equal(forged18View.storage.has(STORAGE),false);
+ // Only when all old shapes fail: a separated two-horse axis and
+ // full lower band yield 32 unsigned possibilities for 18 runners.
+ const sharedPair=structuredClone(wide18);
+ sharedPair.races[0].runners.forEach((h,i)=>{h.training=i<2?'S':'A';});
+ Object.assign(sharedPair.uncertainRecentResearch.races[0],{
+  first:[1,2],second:[1,2],third:Array.from({length:18},(_,i)=>i+1),points:32
+ });
+ withTenPreview(sharedPair);withSourcePassport(sharedPair);
+ const sharedView=boot({initialServerRaw:sharedPair});
+ await new Promise(r=>setImmediate(r));
+ const pairCards=sharedView.get('autoUncertainRecentRaces').children;
+ assert.equal(pairCards.length,1);
+ assert.match(pairCards[0].children[0].textContent,/参考32通り/);
+ assert.match(pairCards[0].children[1].textContent,/1着候補 1・2／2着候補 1・2/);
+ assert.equal(sharedView.storage.has(STORAGE),false);
+ assert.equal(sharedView.requests.length,1);
+ const splitPair=structuredClone(sharedPair);
+ splitPair.uncertainRecentResearch.races[0].first=[1,3];
+ splitPair.uncertainRecentResearch.races[0].second=[1,3];
+ const splitPairView=boot({initialServerRaw:splitPair});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(splitPairView.get('autoUncertainRecentRaces').children.length,0,
+  'the client independently refuses a pair that excludes an observed top horse');
+ const splitThird=structuredClone(sharedPair);
+ splitThird.uncertainRecentResearch.races[0].third.pop();
+ splitThird.uncertainRecentResearch.races[0].points=30;
+ const splitThirdView=boot({initialServerRaw:splitThird});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(splitThirdView.get('autoUncertainRecentRaces').children.length,0,
+  'a complete tied lower band may not be split to get 30 points');
  const alteredWide=structuredClone(wider);
  alteredWide.uncertainRecentResearch.races[0].second=[1,2,3,4,5,7];
  alteredWide.uncertainRecentResearch.races[0].third=[1,2,3,4,5,7];
