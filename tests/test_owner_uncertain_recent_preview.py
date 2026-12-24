@@ -256,6 +256,38 @@ class UncertainRecentResearchTests(unittest.TestCase):
         self.assertEqual(preview["races"], [])
         self.assertEqual(report, before)
 
+    def test_two_top_horses_keep_entire_third_tier_without_recent_grades(self):
+        pairs = [("S", "未評価")] * 2 + [("A", "未評価")] * 16
+        source = build(pairs)
+        before = copy.deepcopy(source)
+        preview = preview_missing_recent_holds(source, DAY, now=PRESTART)
+        self.assertEqual(preview["safeResearchPreviewCount"], 1)
+        row = preview["races"][0]
+        self.assertEqual((row["first"], row["second"], row["third"]),
+                         ([1, 2], [1, 2], list(range(1, 19))))
+        self.assertEqual(row["points"], 32)
+        self.assertEqual(row["missingRecentCount"], 18)
+        self.assertFalse(row["receiptIssued"])
+        self.assertFalse(row["predictionReady"])
+        self.assertFalse(row["bettingReady"])
+        self.assertEqual(preview["ticketsIssued"], 0)
+        self.assertEqual(preview["newProviderRequests"], 0)
+        self.assertEqual(source, before)
+
+    def test_three_top_horses_keep_whole_tier_without_recent_grades(self):
+        pairs = [("S", "未評価")] * 3 + [("A", "未評価")] * 5
+        row = preview_missing_recent_holds(build(pairs), DAY, now=PRESTART)["races"][0]
+        self.assertEqual(row["first"], [1, 2, 3])
+        self.assertEqual(row["second"], row["first"])
+        self.assertEqual(row["third"], list(range(1, 9)))
+        self.assertEqual(row["points"], 36)
+        self.assertFalse(row["receiptIssued"])
+
+    def test_shared_axis_cannot_split_four_tied_top_horses(self):
+        pairs = [("S", "未評価")] * 4 + [("A", "未評価")] * 6
+        preview = preview_missing_recent_holds(build(pairs), DAY, now=PRESTART)
+        self.assertEqual(preview["races"], [])
+
     def test_oversized_tied_second_group_does_not_exceed_48(self):
         pairs = ([("S", "未評価")]
                  + [("A", "未評価")] * 8
