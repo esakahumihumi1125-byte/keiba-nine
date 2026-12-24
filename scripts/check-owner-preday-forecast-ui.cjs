@@ -11,7 +11,7 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null,stage=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[],navigations=[];
  let clock=TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
@@ -26,6 +26,7 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
    calls.push({url,options});
+   if(url.startsWith('/api/owner-stage-forecast?'))return {ok:!!stage,json:async()=>stage};
    if(url.startsWith('/api/owner-chat-alpha?'))return {ok:!!chatAlpha,json:async()=>chatAlpha};
    if(url.startsWith('/api/owner-sokaku-calendar?'))return {ok:!!sokakuCalendar,json:async()=>sokakuCalendar};
    if(url.startsWith('/api/owner-preday-mail-calendar?'))return {ok:!!predayCalendar,json:async()=>predayCalendar};
@@ -100,8 +101,8 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
       time:'12:00',observedAt:'11:45',ground:'稍重',paddock:[5,6],note:'試験用の短い観察メモ'}]}
    }:{available:false,notes:null}):(serverReady?{
     available:true,forecast:{...serverData,sourceKind:'owner-private-authored-preday',
-      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha
-   }:{available:false,forecast:null,existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha})};
+      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha,stageForecastEnabled:!!stage
+   }:{available:false,forecast:null,existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha,stageForecastEnabled:!!stage})};
   },
   localStorage:{getItem:k=>store.get(k)||null,
    setItem(k,v){writes.push(k);store.set(k,v)},
@@ -409,6 +410,33 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.match(plannedView.$('fpMarkCard').children[0].children[0].textContent,/11R/);
  assert.equal(plannedView.writes.length,0);
 
+ // Stage data with synthetic names and final marks. Never write records.
+ const initial={available:true,stage:{schema:'arc-owner-stage-forecast-v1',date:today,
+   early:[{track:'東京',race:1,time:'12:00',field:9,receivedAt:'2026-11-06T06:30:00.000Z',
+    formation:{first:['テストア','テストイ'],second:['テストア','テストイ','テストウ'],
+      third:['テストア','テストイ','テストウ'],points:4}}],
+    final:[],earlyCount:1,finalCount:0,referenceOnly:true,formalScoreReady:false,
+    officialJraVerified:false,actualPurchase:false,existingReceiptsChanged:false,newJrdbApiRequests:0}};
+ const stageCalendar={...plannedData,calendar:{...plannedData.calendar,
+   races:plannedData.calendar.races.map(r=>r.track==='東京'&&r.race===1?{...r,time:'12:00'}:r)}};
+ // Use the whole genuine-format synthetic planned calendar to avoid invalid order.
+ const earlyData={...initial,stage:{...initial.stage,early:[{...initial.stage.early[0],race:5,time:'11:00'}]}};
+ const earlyView=boot(false,null,data(),null,null,null,null,null,null,null,null,
+   {...markData,testHttpError:true},plannedData,null,earlyData);
+ await tick();
+ earlyView.$('fpMarkRaces').children[4].onclick();
+ const earlyCard=earlyView.$('fpMarkCard').children[0];
+ assert.ok(earlyCard.children.some(x=>x.className==='bet arc-stage-forecast'));
+ assert.equal(earlyView.writes.length,0);
+ const finalData={available:true,stage:{...initial.stage,early:[],earlyCount:0,final:[{
+   track:'東京',race:1,time:'12:00',receivedAt:'2026-11-07T02:45:00.000Z',observedAt:'11:45',
+   paddock:[5,4,2],formation:{first:[5,4],second:[5,4,2,1,3,6],third:[5,4,2,1,3,6],points:40}}],finalCount:1}};
+ const finalView=boot(false,null,data(),null,null,null,null,null,null,null,null,markData,null,null,finalData);
+ await tick();finalView.poll(110*60000);await tick();
+ const finalCard=finalView.$('fpMarkCard').children[0];
+ assert.match(finalCard.children[1].children[0].textContent,/最終予想/);
+ assert.match(finalCard.children[2].children[0].textContent,/前日予想との比較/);
+ assert.equal(finalView.writes.length,0);
  const markView=boot(false,null,data(),null,null,null,null,null,null,null,null,markData);
  await tick();
  assert.equal(markView.$('fpMarkPanel').hidden,false);
@@ -573,9 +601,9 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  await tick();assert.match(markFailed.$('fpMarkStatus').textContent,/Gmail連携の更新/);
  assert.equal(markFailed.writes.length,0);
  for(let i=0;i<14;i++){markView.poll();await tick();}
- assert.equal(markView.calls.filter(x=>x.url.startsWith('/api/owner-preday-mark-reference?')).length,1);
+ assert.equal(markView.calls.filter(x=>x.url.startsWith('/api/owner-preday-mark-reference?')).length,15);
  markView.poll();await tick();
- assert.equal(markView.calls.filter(x=>x.url.startsWith('/api/owner-preday-mark-reference?')).length,2);
+ assert.equal(markView.calls.filter(x=>x.url.startsWith('/api/owner-preday-mark-reference?')).length,16);
  markView.poll(7200000);await tick();
  assert.match(markView.$('fpMarkCard').children[0].children[1].textContent,/発走予定経過/);
  const archived=boot(false,null,data(),archive);await tick();
