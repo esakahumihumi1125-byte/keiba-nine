@@ -5834,6 +5834,66 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   assert.ok(panel);
   assert.equal(panel.children.some(x=>x.textContent==='1番：30.00 / 30点'),false);
  }
+ // All horses are in the same workout band, and all recent marks are
+ // unknown: the old band-based model cannot separate them. The distinct
+ // observed workout ranks in the complete, validated alternate model can.
+ const numericSparse=boundedRecentFixture();
+ const ns=numericSparse.races[0];
+ ns.runners=ns.runners.map(h=>({...h,training:'S',recent:'未評価',
+  missingReasons:['no_usable_history']}));
+ numericSparse.uncertainRecentResearch.races=[];
+ numericSparse.uncertainRecentResearch.safeResearchPreviewCount=0;
+ numericSparse.workoutIndexOrder=structuredClone(indexOrder.workoutIndexOrder);
+ Object.assign(numericSparse.workoutIndexOrder.races[0],{
+  differentIndexPairsWithinBand:21,exactTiePairsWithinBand:0,
+  runners:ns.runners.map((h,i)=>({number:h.number,trainingBand:'S',withinBandRank:i+1}))
+ });
+ numericSparse.workoutNumericComparison=structuredClone(numericOrder.workoutNumericComparison);
+ numericSparse.workoutNumericComparison.races[0].runners=ns.runners.map(
+  (h,i)=>({number:h.number,trainingResearch30:30-5*i}));
+ withSourcePassport(withTenPreview(numericSparse));
+ const numericSparseView=boot({simulateTimers:true,initialServerRaw:numericSparse});
+ await new Promise(r=>setImmediate(r));
+ const numericSparseCards=numericSparseView.get('autoUncertainRecentRaces').children;
+ assert.equal(numericSparseCards.length,1);
+ assert.match(numericSparseCards[0].children[0].textContent,/調教指数の相対比較・近走不足の参考 40通り/);
+ assert.match(numericSparseCards[0].children[1].textContent,
+  /1着候補 1・2／2着候補 1・2・3・4・5／3着候補 1・2・3・4・5・6・7/);
+ assert.match(numericSparseCards[0].children[2].textContent,/署名なし参考/);
+ assert.equal(numericSparseView.storage.has(STORAGE),false);
+ assert.equal(numericSparseView.storage.has('keiba-nine-owner-real-purchases-v1'),false);
+ assert.equal(numericSparseView.timerCount(),1);
+ const reads=numericSparseView.requests.length;
+ numericSparseView.advanceClock('2099-01-01T03:00:01Z');
+ numericSparseView.fireTimer();
+ assert.equal(numericSparseView.get('autoUncertainRecentRaces').children.length,0);
+ assert.equal(numericSparseView.requests.length,reads);
+ assert.equal(numericSparseView.storage.has(STORAGE),false);
+ // Tampered numeric source or tied actual ranks must not create a fallback.
+ const badNumericSparse=structuredClone(numericSparse);
+ badNumericSparse.workoutNumericComparison.races[0].runners[0].trainingResearch30=29;
+ const invalidSparseNumeric=boot({initialServerRaw:badNumericSparse});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(invalidSparseNumeric.get('autoUncertainRecentRaces').children.length,0);
+ const numericTied=structuredClone(numericSparse);
+ Object.assign(numericTied.workoutIndexOrder.races[0],{
+  differentIndexPairsWithinBand:0,exactTiePairsWithinBand:21,
+  runners:ns.runners.map(h=>({number:h.number,trainingBand:'S',withinBandRank:1}))
+ });
+ numericTied.workoutNumericComparison.races[0].runners=ns.runners.map(
+  h=>({number:h.number,trainingResearch30:15}));
+ const tiedNumeric=boot({initialServerRaw:numericTied});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(tiedNumeric.get('autoUncertainRecentRaces').children.length,0);
+ // The primary bounded-band preview must never be replaced by an alternate.
+ const preserved=boundedRecentFixture();
+ preserved.workoutIndexOrder=structuredClone(indexOrder.workoutIndexOrder);
+ preserved.workoutNumericComparison=structuredClone(numericOrder.workoutNumericComparison);
+ const preservedView=boot({initialServerRaw:preserved});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(preservedView.get('autoUncertainRecentRaces').children.length,1);
+ assert.match(preservedView.get('autoUncertainRecentRaces').children[0].children[0].textContent,
+  /不足近走でも候補範囲が不変/);
  const numericAfter=boot({initialServerRaw:numericOrder,initialClock:'2099-01-01T03:00:00Z'});
  await new Promise(r=>setImmediate(r));
  assert.equal(numericAfter.get('autoRaces').children[0].children[0].children
