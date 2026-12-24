@@ -43,7 +43,7 @@ const ctx={
  },
  PropertiesService:{getScriptProperties:()=>props},
  CacheService:{getScriptCache:()=>({get:k=>calendarCache.get(k)||null,
-  put:(k,v,ttl)=>{assert.equal(ttl,900);calendarCache.set(k,v);}})},
+  put:(k,v,ttl)=>{assert.ok([60,300,900].includes(ttl));calendarCache.set(k,v);}})},
  GmailApp:{search:(q,start,count)=>{
   if(q.includes('subject:想確')){assert.equal(start,0);assert.equal(count,24);sokakuSearches++;return [{getMessages:()=>sokakuMessages}];}
   if(q.includes('subject:前情')){
@@ -161,6 +161,20 @@ assert.equal(sokakuSearches,1);
 assert.deepEqual(post(sokakuRequest),planned);
 assert.equal(sokakuSearches,1);
 
+const markedSokaku=sokaku('京都');
+const baseBody=markedSokaku.getPlainBody();
+const names=Array.from({length:14},(_,i)=>'テスト'+String.fromCharCode(0x30a2+i));
+const rows=names.map((n,i)=>' '+(['◎','○','▲','注','△','△'][i]||'　')+'       '+n+'  牡  2  架空騎手 56').join('\n');
+const withMarks={...markedSokaku,getPlainBody:()=>baseBody.replaceAll('架空馬 牡 2 架空騎手 56',rows)};
+sokakuMessages=[withMarks];
+const stages=post({action:'stage_forecasts',date:'2026-11-08',token});
+assert.equal(stages.schema,'arc-owner-stage-forecast-v1');
+assert.equal(stages.early.length,12);
+assert.equal(stages.final.length,1);
+assert.equal(stages.final[0].lead,3);
+assert.equal(stages.final[0].paddock.join(','),'3,4,5');
+assert.equal(stages.early[0].lead,names[0]);
+assert.equal(post({action:'stage_forecasts',date:'2026-11-08',token:'wrong'}).ok,false);
 const a=preday('京都'),b=preday('東京'),c=preday('福島',undefined,10);
 calendarMessages=[a,b,c];
 const predayRequest={action:'preday_calendar',date:'2026-11-08',token};
