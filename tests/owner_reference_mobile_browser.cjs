@@ -17,7 +17,9 @@ fs.mkdirSync(screenshotDir, {recursive:true});
       assert.deepEqual(await page.locator('.arc-owner-bottom a').allTextContents(), ['ホーム','予想','結果','設定']);
       assert.equal(await page.locator('.arc-owner-bottom a[aria-current=page]').textContent(), '予想');
       assert.equal(await page.locator('.arc-date-actions a[href="/owner-win5"]').count(), 1);
-      assert.ok(await page.locator('.arc-horse-mark path').count() > 0);
+      const ownerHorse = await page.locator('img.arc-horse-mark').getAttribute('src');
+      assert.ok(ownerHorse.startsWith('data:image/webp;base64,'));
+      assert.equal(await page.locator('img.arc-horse-mark').evaluate(async img=>{await img.decode();return img.naturalWidth}),280);
       await page.evaluate(()=>{const tabs=document.querySelector('#fpRaceTabs');for(let i=1;i<=12;i++){const b=document.createElement('button');b.textContent=i+'R';tabs.append(b);}document.querySelector('#arcSaveArea').hidden=false;});
       await page.addStyleTag({content:css});
       const metrics = await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,raceRows:new Set([...document.querySelectorAll('#fpRaceTabs button')].map(e=>Math.round(e.getBoundingClientRect().top))).size,targets:[...document.querySelectorAll('.race-tabs button,.arc-owner-bottom a,#fpFreezeAll')].map(e=>e.getBoundingClientRect().height)}));
@@ -88,6 +90,8 @@ fs.mkdirSync(screenshotDir, {recursive:true});
       const home = JSON.parse(execFileSync('python', ['-c', 'import sys,json; sys.path[:0]=["scripts","tests"]; from private_service import create_app; from test_private_service import SETTINGS,call; app=create_app(dict(SETTINGS,KEIBA_RENDER_PRIVATE_ONLY="1",KEIBA_RENDER_PREVIEW_ONLY="0")); print(json.dumps(dict(html=call(app,"/")["body"].decode(),css=call(app,"/app.css")["body"].decode())))'], {encoding:'utf8'}));
       await page.setContent(home.html);
       await page.addStyleTag({content:home.css});
+      assert.equal(await page.locator('img.arc-brand-mark').getAttribute('src'),ownerHorse);
+      assert.equal(await page.locator('img.arc-brand-mark').evaluate(async img=>{await img.decode();return img.naturalWidth}),280);
       assert.deepEqual(await page.locator('.arc-owner-unified-nav a').allTextContents(), ['ホーム','予想','結果','設定']);
       assert.equal(await page.locator('.arc-owner-unified-nav a[aria-current=page]').textContent(), 'ホーム');
       const homeMetrics = await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,targets:[...document.querySelectorAll('.arc-owner-unified-nav a,.arc-owner-win5-shortcut')].map(e=>e.getBoundingClientRect().height),position:getComputedStyle(document.querySelector('.arc-owner-unified-nav')).position}));
@@ -113,7 +117,9 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.addScriptTag({content:resultPage.js});
       await page.evaluate(async()=>{document.getElementById('day').value='2099-01-02';await document.getElementById('load').onclick();});
       assert.equal(await page.locator('#summary .stat').count(),5);
-      assert.equal(await page.locator('.arc-hero-horse').count(),1);
+      assert.equal(await page.locator('img.arc-horse-mark').getAttribute('src'),ownerHorse);
+      assert.equal(await page.locator('img.arc-hero-horse').getAttribute('src'),ownerHorse);
+      assert.equal(await page.locator('img.arc-hero-horse').evaluate(async img=>{await img.decode();return img.naturalWidth}),280);
       assert.equal(await page.locator('.arc-review-admin .weekend-actions').count(),1);
       assert.deepEqual(await page.locator('.arc-paddock-row strong').allTextContents(),['未集計','未集計']);
       assert.equal(await page.locator('.arc-paddock-track[aria-hidden=true]').count(),2);
@@ -144,6 +150,15 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.equal(await page.locator('#arcResultForecastLink').getAttribute('href'),'/owner-preday-forecast?date=2099-01-02');
       await page.getByRole('button',{name:'京都',exact:true}).click();
       await page.screenshot({path:`${screenshotDir}/results-${width}.png`,fullPage:true});
+      const win5=JSON.parse(execFileSync('python',['-c','import json; from scripts.owner_win5_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'],{encoding:'utf8'}));
+      const win5Page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
+      await win5Page.route('**/*',route=>route.abort());
+      await win5Page.setContent(win5.html);
+      await win5Page.addStyleTag({content:win5.css});
+      assert.equal(await win5Page.locator('img.arc-horse-mark').getAttribute('src'),ownerHorse);
+      assert.equal(await win5Page.locator('img.arc-horse-mark').evaluate(async img=>{await img.decode();return img.naturalWidth}),280);
+      assert.ok(await win5Page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+      await win5Page.close();
       await page.close();
     }
   } finally { await browser.close(); }
