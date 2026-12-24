@@ -1494,11 +1494,18 @@ def create_app(settings=None):
                                 preday_day_label = '明日'
                     except (OwnerForecastError, ValueError, TypeError):
                         preday_day_label = None
-                primary_route = ('/owner-preday-forecast' if preday_day_label else
+                # Configuration is not proof of a received forecast. It is
+                # enough to choose the owner landing screen that checks both
+                # sources, rather than bypassing the new mark/paddock panel.
+                preday_mail_configured = private_owner and (
+                    bridge_enabled(settings) or stored_preday_reference_configured(settings))
+                primary_route = ('/owner-preday-forecast'
+                                 if preday_day_label or preday_mail_configured else
                                  '/owner-auto-forecast' if private_owner else
                                  '/owner-auto-trial')
                 primary_label = (preday_day_label + 'の前日参考予想（研究用）'
                                  if preday_day_label else
+                                 '全R前日・直前の参考予想' if preday_mail_configured else
                                  'JRDB2項目の暫定研究予想を見る' if private_owner else
                                  '暫定予想の研究画面（プレビュー）')
                 text = (text.replace('__OWNER_FORECAST_ROUTE__', primary_route)
