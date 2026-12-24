@@ -192,6 +192,7 @@ from owner_race_evidence import decode_evidence, EvidenceError, ENV_KEY as OWNER
 from owner_result_review import HTML as REVIEW_HTML, JS as REVIEW_JS, CSS as REVIEW_CSS
 from owner_daily_review_snapshot import decode_review, ReviewError, ENV_KEY as OWNER_DAILY_REVIEW_ENV_KEY
 from owner_chat_alpha import load_chat_alpha, configured as chat_alpha_configured, ChatAlphaError
+from owner_stage_forecast import fetch_stage_forecasts, configured as stage_forecast_configured
 from owner_daily_review_ui import HTML as DAILY_REVIEW_HTML, JS as DAILY_REVIEW_JS, CSS as DAILY_REVIEW_CSS
 from owner_100yen_review_ui import HTML as YEN_REVIEW_HTML, JS as YEN_REVIEW_JS, CSS as YEN_REVIEW_CSS
 from owner_100yen_snapshot import decode_frozen_snapshots, FrozenSnapshotError
@@ -2300,10 +2301,10 @@ def create_app(settings=None):
             try:
                 selected = datetime.strptime(day, '%Y-%m-%d').date()
                 if (selected.isoformat() != day
-                        or (selected - now.date()).days not in (0, 1, 2)):
+                        or (selected - now.date()).days not in range(4 if sokaku else 3)):
                     raise ValueError()
             except ValueError:
-                return response('400 Bad Request', {'error': '前日メールは本日から2日後まで確認できます。'})
+                return response('400 Bad Request', {'error': '対象の開催日を確認してください。'})
             try:
                 projection = read_projection(settings, day, now=now)
             except BridgeUnavailable:
@@ -2400,6 +2401,21 @@ def create_app(settings=None):
                 return response('400 Bad Request', {
                     'error': '発走前の判断記録を安全に確認できません。'
                              '古い記録は書き換えていません。'})
+        if method == 'GET' and path == '/api/owner-stage-forecast':
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
+                    or settings.get('GITHUB_ACTIONS') == 'true'):
+                return response('404 Not Found', {'error': '本人専用です。'})
+            query = parse_qs(environ.get('QUERY_STRING', ''), keep_blank_values=True)
+            if set(query) != {'date'} or len(query['date']) != 1:
+                return response('400 Bad Request', {'error': '開催日を指定してください。'})
+            try:
+                report = fetch_stage_forecasts(settings, query['date'][0],
+                    now=datetime.fromisoformat(_now_in_jst()))
+            except BridgeUnavailable:
+                return response('503 Service Unavailable', {'error': '段階別メール未確認。'})
+            return response('200 OK', {'available': bool(report and (report['earlyCount'] or report['finalCount'])),
+                                       'stage': report})
         if method == 'GET' and path == '/api/owner-chat-alpha':
             # Separate, exact-date owner-authored comparison; no model/provider
             # requests, official result assertions, score or receipt mutations.
@@ -2435,6 +2451,8 @@ def create_app(settings=None):
                     and (bridge_enabled(settings) or stored_preday_reference_configured(settings))):
                 delivery['predayMailCalendarEnabled'] = True
                 delivery['predayMarkReferenceEnabled'] = True
+            if stage_forecast_configured(settings):
+                delivery['stageForecastEnabled'] = True
             if chat_alpha_configured(settings):
                 delivery['chatAlphaEnabled'] = True
             if settings.get('GITHUB_ACTIONS') != 'true' and sokaku_calendar_configured(settings):
