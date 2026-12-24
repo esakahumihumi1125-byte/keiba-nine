@@ -398,6 +398,23 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(liveMark.writes.length,0);
  liveMark.poll(10*60*1000);await tick();
  assert.match(liveMark.$('fpMarkCard').children[0].children[1].textContent,/発走予定経過/);
+ // A default Saturday open must not auto-redirect away from available marks.
+ const markDefault=boot(false,null,data(),null,null,null,null,today,null,fullMail,null,markData);
+ await tick();
+ assert.deepEqual(markDefault.navigations,[]);
+ assert.equal(markDefault.writes.length,0);
+ assert.match(markDefault.$('fpCloudStatus').textContent,/前日印の参考予想 24R/);
+ assert.match(markDefault.$('fpPredayRecordCoverage').textContent,/別枠の前日印参考表示 24R/);
+ const markPartDefault=boot(true,partialCache,partialToday,null,null,null,null,today,null,fullMail,null,markData);
+ await tick();
+ assert.deepEqual(markPartDefault.navigations,[]);
+ assert.equal(markPartDefault.writes.length,0);
+ assert.match(markPartDefault.$('fpCloudStatus').textContent,/前日印の参考予想 12R/);
+ assert.match(markPartDefault.$('fpPredayRecordCoverage').textContent,/別枠の前日印参考表示 12R/);
+ // If the mark endpoint fails the old route still runs, without changing records.
+ const markOldRoute=boot(false,null,data(),null,null,null,null,today,null,fullMail,null,{testHttpError:true});
+ await tick();assert.deepEqual(markOldRoute.navigations,['/owner-auto-forecast']);
+ assert.deepEqual(markOldRoute.writes,[marker]);
  const markPartial=boot(true,partialCache,partialToday,null,null,null,null,null,null,fullMail,null,markData);
  await tick();
  assert.match(markPartial.$('fpMarkStatus').textContent,/未配信の発走前暫定予想 12R/);
