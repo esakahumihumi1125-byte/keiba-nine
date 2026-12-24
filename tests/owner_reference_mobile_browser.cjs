@@ -65,6 +65,7 @@ fs.mkdirSync(screenshotDir, {recursive:true});
         targets:[...document.querySelectorAll('#fpMarkRaces button')].map(e=>e.getBoundingClientRect().height)}));
       assert.ok(markMetrics.scroll<=markMetrics.width,'mark-reference horizontal overflow at '+width);
       assert.equal(markMetrics.raceRows,1);
+      assert.ok(await markPage.locator('#fpMarkPanel').evaluate(p=>Boolean(p.compareDocumentPosition(document.querySelector('#fpArchiveDisplay')) & Node.DOCUMENT_POSITION_FOLLOWING)), 'current candidates appear before the research archive');
       assert.equal(markMetrics.targets.length,12);
       assert.ok(markMetrics.targets.every(h=>h>=44));
       await markPage.locator('#fpMarkRaces button').nth(10).click();
