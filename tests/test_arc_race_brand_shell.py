@@ -22,17 +22,17 @@ class ArcRaceBrandShellTests(unittest.TestCase):
                 if label == "home":
                     self.assertIn('class="arc-brand-engine"><strong>OWNER</strong>', page)
                     self.assertNotIn("Powered by", page.split("</header>", 1)[0])
-                    self.assertIn('id="arc-brand-blue"', page)
-                    self.assertIn('stop-color="#f0faff"', page)
+                    self.assertIn('class="arc-brand-mark" src="data:image/webp;base64,', page)
+                    self.assertIn('alt="疾走する競走馬"', page)
                 else:
                     self.assertIn("Powered by", page)
                     self.assertIn("UMETRIC", page)
                 self.assertIn("アークレース", page)
                 self.assertEqual(page.count('class="arc-brand"'), 1)
-                self.assertIn('aria-label="円弧と競走馬の横顔"', page)
-                self.assertIn('stroke="#3d97ce"', page)
-                gradient = "blue" if label == "home" else "gold"
-                self.assertIn(f'stroke="url(#arc-brand-{gradient})"', page)
+                if label != "home":
+                    self.assertIn('aria-label="円弧と競走馬の横顔"', page)
+                    self.assertIn('stroke="#3d97ce"', page)
+                    self.assertIn('stroke="url(#arc-brand-gold)"', page)
                 self.assertIn(".arc-brand-mark{", css)
                 self.assertIn(".arc-brand-copy h1{", css)
                 self.assertIn("@media(max-width:360px)", css)
