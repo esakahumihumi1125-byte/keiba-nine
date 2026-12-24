@@ -27,6 +27,52 @@ fs.mkdirSync(screenshotDir, {recursive:true});
       assert.ok(metrics.targets.every(h=>h>=44), 'touch target too small at '+width);
 
       await page.screenshot({path:`${screenshotDir}/forecast-${width}.png`,fullPage:true});
+      // Load the actual JS with an offline, validated preday mark fixture.
+      // Browser check includes the real candidate table and formation, not only empty tabs.
+      const markPage = await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
+      const day='2026-11-07';
+      const markRows=['東京','京都'].flatMap(track=>Array.from({length:12},(_,i)=>({
+        track,race:i+1,field:9,time:'12:00',receivedAt:'2026-11-06T06:30:00.000Z',
+        referenceAvailable:true,status:'prestart_reference',
+        preview:{first:[2,4],second:[2,4,5,1,3,6],third:[2,4,5,1,3,6],points:40,
+          referenceOnly:true,formalScoreReady:false,actualPurchase:false}})));
+      const markData={configured:true,available:true,reference:{
+        schema:'arc-owner-preday-mark-reference-v1',date:day,sourceKind:'owner-private-preday-mark-reference',
+        available:true,raceCount:24,venueCount:2,races:markRows,referenceCount:24,previewCount:24,
+        referenceOnly:true,formalScoreReady:false,actualPurchase:false,existingReceiptsChanged:false,
+        officialJraVerified:false,predictionReady:false,newJrdbApiRequests:0}};
+      await markPage.route('**/*',route=>route.request().isNavigationRequest()
+        &&route.request().url().startsWith('https://arc-owner-fixture.invalid/')
+        ?route.fulfill({status:200,contentType:'text/html',body:html}):route.abort());
+      await markPage.goto('https://arc-owner-fixture.invalid/owner-preday-forecast?date='+day);
+      await markPage.addStyleTag({content:css});
+      await markPage.evaluate(markData=>{
+        const RealDate=Date;
+        window.Date=class extends RealDate {
+          constructor(...args){super(...(args.length?args:['2026-11-07T01:00:00Z']));}
+          static now(){return RealDate.parse('2026-11-07T01:00:00Z');}
+        };
+        window.fetch=async url=>({ok:true,json:async()=>url.startsWith('/api/owner-preday-forecast')
+          ?{available:false,forecast:null,predayMarkReferenceEnabled:true,predayMailCalendarEnabled:false}
+          :url.startsWith('/api/owner-preday-mark-reference?')?markData:{available:false}});
+      },markData);
+      const forecastJS=execFileSync('python',['-c','from scripts.owner_preday_forecast_ui import JS; print(JS)'],{encoding:'utf8'});
+      await markPage.addScriptTag({content:forecastJS});
+      await markPage.locator('.arc-mark-rank').waitFor({timeout:10000});
+      const markMetrics=await markPage.evaluate(()=>({
+        width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,
+        raceRows:new Set([...document.querySelectorAll('#fpMarkRaces button')].map(e=>Math.round(e.getBoundingClientRect().top))).size,
+        targets:[...document.querySelectorAll('#fpMarkRaces button')].map(e=>e.getBoundingClientRect().height)}));
+      assert.ok(markMetrics.scroll<=markMetrics.width,'mark-reference horizontal overflow at '+width);
+      assert.equal(markMetrics.raceRows,1);
+      assert.equal(markMetrics.targets.length,12);
+      assert.ok(markMetrics.targets.every(h=>h>=44));
+      await markPage.locator('#fpMarkRaces button').nth(10).click();
+      assert.match(await markPage.locator('.arc-mark-race-heading').textContent(),/11R/);
+      assert.deepEqual(await markPage.locator('.arc-mark-rank tbody tr').first().locator('td').allTextContents(),['1着','2','未評価','—','—','—']);
+      assert.match(await markPage.locator('.arc-mark-bet').textContent(),/40点.*4,000円/);
+      await markPage.screenshot({path:`${screenshotDir}/forecast-mark-${width}.png`,fullPage:true});
+      await markPage.close();
       const settings = JSON.parse(execFileSync('python', ['-c', 'import json; from scripts.owner_gmail_setup_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'], {encoding:'utf8'}));
       await page.setContent(settings.html);
       await page.addStyleTag({content:settings.css});
