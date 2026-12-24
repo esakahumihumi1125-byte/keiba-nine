@@ -27,7 +27,10 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
   fetch:async(url,options)=>{
    calls.push({url,options});
    if(url.startsWith('/api/owner-preday-mail-calendar?'))return {ok:!!predayCalendar,json:async()=>predayCalendar};
-   if(url.startsWith('/api/owner-preday-mark-reference?'))return {ok:!!markReference&&!markReference.testHttpError,json:async()=>markReference};
+   if(url.startsWith('/api/owner-preday-mark-reference?')){
+    if(markReference?.testReadGate)await markReference.testReadGate;
+    return {ok:!!markReference&&!markReference.testHttpError,json:async()=>markReference};
+   }
    if(url.startsWith('/api/owner-research79-archive-read?'))return {ok:true,json:async()=>research79||{version:'owner-research79-archive-read-1',date:url.slice(-8),archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],researchOnly:true,officialJraVerified:false,settlementReady:false,actualPurchase:false}};
    if(url==='/api/owner-live-notes'&&archiveLive)return {ok:archiveLive.testHttpError!==true,json:async()=>archiveLive};
    if(url.startsWith('/api/owner-archive-read?'))return {ok:true,json:async()=>archive||{archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],actualPurchase:false,officialScheduleVerified:false,captureAuditVerified:false,officialFeedConnected:false}};
@@ -383,6 +386,28 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.match(markView.$('fpMarkCard').children[0].children[4].textContent,/40点/);
  assert.equal(markView.writes.length,0);
  assert.ok(!markView.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
+ // GAS uses a shared lock; keep candidate, calendar, archive and live
+ // reads serialized even without a same-day automatic route.
+ let releaseMark;
+ const markGate=new Promise(resolve=>{releaseMark=resolve;});
+ const serialized=boot(false,null,data(),null,null,null,null,null,null,fullMail,null,
+   {...markData,testReadGate:markGate});
+ await tick();
+ const mailRoute='/api/owner-preday-mail-calendar?',markRoute='/api/owner-preday-mark-reference?';
+ const reads=()=>serialized.calls.map(x=>x.url);
+ assert.equal(reads().filter(x=>x.startsWith(markRoute)).length,1);
+ assert.ok(!reads().some(x=>x.startsWith(mailRoute)||x.startsWith('/api/owner-archive-read?')||
+   x==='/api/owner-live-notes'),'no competing bridge calls while mark read awaits');
+ serialized.$('fpRefresh').onclick();serialized.poll();await tick();
+ assert.equal(reads().filter(x=>x.startsWith(markRoute)).length,1,'manual refresh or timer cannot overlap a bridge read');
+ releaseMark();await tick();
+ const markIndex=reads().findIndex(x=>x.startsWith(markRoute));
+ const calendarIndex=reads().findIndex(x=>x.startsWith(mailRoute));
+ const archiveIndex=reads().findIndex(x=>x.startsWith('/api/owner-archive-read?'));
+ const liveIndex=reads().indexOf('/api/owner-live-notes');
+ assert.ok(markIndex>=0&&calendarIndex>markIndex&&archiveIndex>calendarIndex&&liveIndex>archiveIndex);
+ assert.match(serialized.$('fpMarkStatus').textContent,/未配信の発走前暫定予想 24R/);
+ assert.equal(serialized.writes.length,0);
  const liveMarkNotes={available:true,notes:{date:today,sourceKind:'owner-edited-live-brief',
    officialJraVerified:false,predictionReady:false,races:[{track:'東京',race:1,time:'12:00',
     observedAt:'11:45',ground:'良',paddock:[2,5,9],note:'synthetic'}]}};
@@ -726,12 +751,12 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.ok(server.calls.some(x=>x.url==='/api/jra/advance-programme?date=2026-11-07'));
  assert.equal(server.writes.length,0,'one public reference read never mutates tickets or frozen records');
 
- assert.equal(server.calls[2].url,'/api/owner-race-evidence');
- assert.equal(server.calls[2].options.headers['X-Keiba-Request'],'private');
+ assert.equal(server.calls[1].url,'/api/owner-race-evidence');
+ assert.equal(server.calls[1].options.headers['X-Keiba-Request'],'private');
  assert.ok(se('fpRaces').children[0].children.some(x=>x.className==='race-evidence'));
  assert.equal(server.writes.length,0,'evidence is not written to purchase storage');
- assert.equal(server.calls[1].url,'/api/owner-live-notes');
- assert.equal(server.calls[1].options.headers['X-Keiba-Request'],'private');
+ assert.equal(server.calls[2].url,'/api/owner-live-notes');
+ assert.equal(server.calls[2].options.headers['X-Keiba-Request'],'private');
  assert.equal(se('fpRaces').children[0].children.some(x=>x.className==='live-brief'),true,
   'only matching private prestart note shown on selected race');
  assert.equal(server.calls[0].url,'/api/owner-preday-forecast');
