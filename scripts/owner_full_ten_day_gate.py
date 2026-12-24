@@ -9,7 +9,7 @@ import re
 from datetime import date, timedelta, timezone
 
 from jrdb_coverage import CoverageError
-from evaluation_policy import OWNER_FORMAL_FACTORS as FACTORS
+from evaluation_policy import (OWNER_FORMAL_POLICY_VERSION, formal_policy_weights)
 from jrdb_program_preview import TRACKS
 from owner_full_ten_factor import full_ten_factor_preview, _clock, _empty
 from owner_formal_assessment_input import validate_formal_assessment_snapshot, OFFICIAL_FLAGS
@@ -32,7 +32,8 @@ def _day(value):
     return value
 
 
-def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None):
+def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None,
+                          policy_version=OWNER_FORMAL_POLICY_VERSION):
     """Fail closed per race, with a strict unambiguous venue/R index.
 
     The result is PRIVATE RESEARCH. Flags inside a passed snapshot do not
@@ -44,6 +45,9 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
     """
     _day(day)
     _clock(now)
+    weights = formal_policy_weights(policy_version)
+    def empty(status):
+        return _empty(status, policy_version=policy_version)
     if not isinstance(race_snapshots, list) or len(race_snapshots) > MAX_RACES:
         raise CoverageError("Invalid full-ten day race list")
     seen = set()
@@ -94,7 +98,7 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
                 assessment, expected_track=row["track"],
                 expected_race=row["race"], day=day,
             )
-            preview = full_ten_factor_preview(assessment, now=now)
+            preview = full_ten_factor_preview(assessment, now=now, policy_version=policy_version)
             if preview["status"] != "outside_prestart_window":
                 official = assessment["independentJra"]
                 expected_numbers = {h["number"] for h in assessment["horses"]}
@@ -108,13 +112,13 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
                     flags[k] = assessment[k] is True
                 prerequisites_by_race[(row["track"], row["race"])] = flags
         except (CoverageError, ValueError, TypeError, KeyError, OverflowError):
-            preview = _empty("invalid_internal_snapshot")
+            preview = empty("invalid_internal_snapshot")
         points = preview["trifecta"]["points"]
         if (type(points) is not int or not 0 <= points <= 48
                 or not isinstance(preview.get("ranking"), list)
                 or (points > 0 and preview["trifecta"]["status"] != "review_only")):
             # A broken internal engine contract is not a betting signal.
-            preview = _empty("invalid_internal_snapshot")
+            preview = empty("invalid_internal_snapshot")
             points = 0
         flags = prerequisites_by_race.pop((row["track"],row["race"]), None)
         if preview["status"] == "invalid_internal_snapshot":
@@ -144,7 +148,7 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
             "fullTenResearchRankReady": False,
             "reviewOnlyTicketCount": 0,
             "unassessedHorseCount": 0,
-            "preview": _empty("missing_internal_snapshot"),
+            "preview": empty("missing_internal_snapshot"),
             "researchOnly": True, "bettingReady": False,
             "purchaseReady": False, "autoPurchase": False,
         })
@@ -155,7 +159,7 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
         key: {"weight": weight, "traceableRunnerCount": 0,
               "unassessedRunnerCount": 0, "affectedRaceCount": 0,
               "missingReasonCounts": {}}
-        for key, weight in FACTORS.items()
+        for key, weight in weights.items()
     }
     checked_runners, checked_races = 0, 0
     for row in output:
@@ -183,8 +187,8 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
     priority = sorted(
         (key for key, item in factor_coverage.items()
          if item["unassessedRunnerCount"]),
-        key=lambda key: (-FACTORS[key] * factor_coverage[key]["unassessedRunnerCount"],
-                         -FACTORS[key], key),
+        key=lambda key: (-weights[key] * factor_coverage[key]["unassessedRunnerCount"],
+                         -weights[key], key),
     )
     status_counts = {}
     for row in output:
@@ -194,6 +198,8 @@ def full_ten_day_research(day, race_snapshots, *, now, expected_coordinates=None
     tickets = sum(r["reviewOnlyTicketCount"] > 0 for r in output)
     return {
         "version": VERSION, "date": day, "raceCount": len(output),
+        "policyVersion": policy_version, "rawWeightTotal": sum(weights.values()),
+        "totalWeight": 100,
         "races": output, "fullTenResearchRankRaces": ready,
         "expectedScheduleProvided": expected is not None,
         "expectedRaceCount": len(expected) if expected is not None else None,

@@ -13,7 +13,7 @@ PREFERRED_LOW, PREFERRED_HIGH = 30, 40
 MIN_RUNNERS, MAX_RUNNERS = 4, 18
 
 
-def formal_formation_sizes(ranked):
+def formal_formation_sizes(ranked, *, raw_weight_total=100):
     """Choose whole tied-score groups, prefer 30..40, never exceed 48.
 
     Normally prefer two first-place horses when that boundary can be
@@ -31,10 +31,12 @@ def formal_formation_sizes(ranked):
     """
     if not isinstance(ranked, list) or not MIN_RUNNERS <= len(ranked) <= MAX_RUNNERS:
         raise CoverageError("Invalid formal ranking length")
+    if type(raw_weight_total) is not int or raw_weight_total not in (100, 105):
+        raise CoverageError("Invalid formal raw weight total")
     scores = []
     for row in ranked:
         value = row.get("weightedPoints") if isinstance(row, dict) else None
-        if type(value) is not int or not 0 <= value <= 300:
+        if type(value) is not int or not 0 <= value <= 3 * raw_weight_total:
             raise CoverageError("Invalid formal weighted score")
         scores.append(value)
     if any(a < b for a, b in zip(scores, scores[1:])):
@@ -92,8 +94,9 @@ def formal_formation_sizes(ranked):
     # 36pt/single-winner reference would conceal material first-place risk.
     strong_single = (
         one is not None and two is not None
-        and scores[0] >= 255 and scores[1] < 255
-        and scores[0] - scores[1] >= 30
+        and 100 * scores[0] >= 85 * 3 * raw_weight_total
+        and 100 * scores[1] < 85 * 3 * raw_weight_total
+        and 100 * (scores[0] - scores[1]) >= 10 * 3 * raw_weight_total
         and PREFERRED_LOW <= one[0] <= PREFERRED_HIGH
         and not PREFERRED_LOW <= two[0] <= PREFERRED_HIGH
     )

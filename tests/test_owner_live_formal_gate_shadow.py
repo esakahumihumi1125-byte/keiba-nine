@@ -52,6 +52,9 @@ class LiveFormalShadowTests(unittest.TestCase):
         self.assertEqual(coverage["checkedRaceCount"], 1)
         self.assertEqual(coverage["uncheckedRaceCount"], 0)
         self.assertEqual(len(coverage["byFactor"]), 10)
+        self.assertEqual(out["approvedFormalPolicy"]["rawWeightTotal"], 105)
+        self.assertEqual(coverage["byFactor"]["ground"]["weight"], 15)
+        self.assertEqual(coverage["byFactor"]["draw_weight"]["weight"], 5)
         self.assertEqual(coverage["missingEvidencePriority"][0], "training")
         self.assertTrue(all(x["unassessedRunnerCount"] == n
                             and x["traceableRunnerCount"] == 0

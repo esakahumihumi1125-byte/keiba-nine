@@ -9,7 +9,7 @@ from datetime import datetime
 
 from evaluation_policy import (OWNER_FORMAL_FACTORS as FACTORS,
     OWNER_FORMAL_POLICY_VERSION as POLICY_VERSION, POINTS, SCORE_THRESHOLDS,
-    supported, timestamp)
+    supported, timestamp, formal_policy_weights, OWNER_APPROVED_POLICY_VERSION)
 from jrdb_coverage import CoverageError
 from owner_formal_formation import formal_formation_sizes
 from keiba_trifecta_builder import REQUIRED_EVIDENCE, build_trifecta
@@ -33,13 +33,13 @@ def _clock(value):
     return dt
 
 
-def _grade(weighted):
+def _grade(weighted, raw_total=100):
     # Compare integers, not the rounded display score.
-    if 100 * weighted >= 300 * SCORE_THRESHOLDS["S"]:
+    if 100 * weighted >= 3 * raw_total * SCORE_THRESHOLDS["S"]:
         return "S"
-    if 100 * weighted >= 300 * SCORE_THRESHOLDS["A"]:
+    if 100 * weighted >= 3 * raw_total * SCORE_THRESHOLDS["A"]:
         return "A"
-    if 100 * weighted >= 300 * SCORE_THRESHOLDS["B"]:
+    if 100 * weighted >= 3 * raw_total * SCORE_THRESHOLDS["B"]:
         return "B"
     return "C"
 
@@ -100,9 +100,9 @@ def _evidence_blocker(item, cutoff):
 
 
 def _empty(status, *, missing=None, missing_reasons=None, evidence=None,
-           factor_readiness=None):
-    return {
-        "version": VERSION, "policyVersion": POLICY_VERSION,
+           factor_readiness=None, policy_version=POLICY_VERSION):
+    result = {
+        "version": VERSION, "policyVersion": policy_version,
         "status": status, "researchOnly": True, "publishable": False,
         "bettingReady": False, "autoPurchase": False, "overallReady": False,
         "ranking": [], "missingByNumber": missing or {},
@@ -112,15 +112,27 @@ def _empty(status, *, missing=None, missing_reasons=None, evidence=None,
         "upsetAlternative": hold_upset("full_ten_not_ready"),
         "trifecta": build_trifecta([1, 2, 3, 4], evidence=evidence),
     }
+    if policy_version == OWNER_APPROVED_POLICY_VERSION:
+        result.update(rawWeightTotal=sum(formal_policy_weights(policy_version).values()), totalWeight=100)
+    return result
 
 
-def full_ten_factor_preview(snapshot, *, now):
+def full_ten_factor_preview(snapshot, *, now, policy_version=POLICY_VERSION):
     """Compute a private research ranking and conditionally gated 3連単 draft.
 
     Expected input is a verified *internal* assessment snapshot, not an HTTP
     request or provider payload. Both each S/A/B/C and each official approval
     must have been independently checked by the upstream private service.
     """
+    # Legacy callers keep research-6. The trusted live-day adapter explicitly
+    # selects the owner-approved 105-raw-weight version.
+    weights = formal_policy_weights(policy_version)
+    raw_total = sum(weights.values())
+    updated = policy_version == OWNER_APPROVED_POLICY_VERSION
+
+    def empty(status, **kwargs):
+        return _empty(status, policy_version=policy_version, **kwargs)
+
     if not isinstance(snapshot, dict) or snapshot.get("mode") != "owner_verified_prestart_v1":
         raise CoverageError("Invalid full-factor input")
     as_of, off = timestamp(snapshot.get("asOf")), timestamp(snapshot.get("offAt"))
@@ -129,7 +141,7 @@ def full_ten_factor_preview(snapshot, *, now):
         raise CoverageError("Prediction timestamp is not before the race")
     # Never recalculate a horse ranking after its expected off-time.
     if current >= off or current < as_of:
-        return _empty("outside_prestart_window")
+        return empty("outside_prestart_window")
 
     horses = snapshot.get("horses")
     if not isinstance(horses, list) or not 4 <= len(horses) <= 18:
@@ -152,7 +164,7 @@ def full_ten_factor_preview(snapshot, *, now):
         if not isinstance(a, dict) or set(a) - set(FACTORS):
             raise CoverageError("Invalid factor names")
         weighted, absent, reason_codes, grades, contributions = 0, [], {}, {}, {}
-        for key, weight in FACTORS.items():
+        for key, weight in weights.items():
             item = a.get(key)
             if item is not None and (
                 not isinstance(item, dict) or item.get("grade") not in (*POINTS, UNASSESSED)
@@ -172,9 +184,11 @@ def full_ten_factor_preview(snapshot, *, now):
             weighted += numerator
             contributions[key] = {
                 "grade": item["grade"], "weight": weight,
-                "earned100": round(numerator / 3, 2),
+                "earned100": round(100 * numerator / (3 * raw_total), 2),
                 "rawThirdPoints": numerator,
             }
+            if updated:
+                contributions[key]["normalizedWeight100"] = round(100 * weight / raw_total, 6)
         if absent:
             missing[n] = absent
             missing_reasons[n] = reason_codes
@@ -182,15 +196,22 @@ def full_ten_factor_preview(snapshot, *, now):
         # C is an observed grade with zero earned points and MUST count
         # toward coverage. Unassessed/late inputs never count. No grade,
         # score or provider reference is emitted in this diagnostic.
-        traced_weight = sum(FACTORS[k] for k in contributions)
+        traced_raw_weight = sum(weights[k] for k in contributions)
+        traced_weight = (round(100 * traced_raw_weight / raw_total, 6)
+                         if updated else traced_raw_weight)
         readiness_by_number[n] = {
             "traceableFactorCount": len(contributions),
             "traceableWeight": traced_weight,
             "unassessedFactorCount": len(FACTORS) - len(contributions),
-            "unassessedWeight": 100 - traced_weight,
+            "unassessedWeight": (round(100 * (raw_total - traced_raw_weight) / raw_total, 6)
+                                 if updated else 100 - traced_weight),
             "allTenEvidenceTraceable": not absent,
             "coverageIsNotAbilityScore": True,
         }
+
+        if updated:
+            readiness_by_number[n]["traceableRawWeight"] = traced_raw_weight
+            readiness_by_number[n]["unassessedRawWeight"] = raw_total - traced_raw_weight
 
         # These flags do NOT create a win pick. They only make a horse
         # eligible for a separate, explicitly reviewed lower-rank hypothesis.
@@ -231,7 +252,7 @@ def full_ten_factor_preview(snapshot, *, now):
 
     # Do not extrapolate or sort partial 2-factor material into a full ranking.
     if missing:
-        return _empty("missing_evidence", missing=missing,
+        return empty("missing_evidence", missing=missing,
                       missing_reasons=missing_reasons,
                       factor_readiness=readiness_by_number)
 
@@ -248,12 +269,12 @@ def full_ten_factor_preview(snapshot, *, now):
                     and len(set(confirmed)) == len(confirmed)
                     and set(confirmed) == numbers)
     if not roster_valid:
-        return _empty("unverified_starter_roster",
+        return empty("unverified_starter_roster",
                       factor_readiness=readiness_by_number)
 
     ranking.sort(key=lambda h: (-h["weightedPoints"], h["number"]))
     for pos, horse in enumerate(ranking):
-        horse["score100"] = round(horse["weightedPoints"] / 3, 2)
+        horse["score100"] = round(100 * horse["weightedPoints"] / (3 * raw_total), 2)
         # With all ten factors, the exact contribution sum MUST equal the
         # unrounded total used for S/A/B/C and finishing order.
         assert (len(horse["factorContributions"]) == len(FACTORS)
@@ -261,8 +282,8 @@ def full_ten_factor_preview(snapshot, *, now):
                         for row in horse["factorContributions"].values())
                 == horse["weightedPoints"]
                 and sum(row["weight"]
-                        for row in horse["factorContributions"].values()) == 100)
-        horse["overallGrade"] = _grade(horse["weightedPoints"])
+                        for row in horse["factorContributions"].values()) == raw_total)
+        horse["overallGrade"] = _grade(horse["weightedPoints"], raw_total)
         horse["rank"] = (ranking[pos - 1]["rank"]
                          if pos and ranking[pos - 1]["weightedPoints"] == horse["weightedPoints"]
                          else pos + 1)
@@ -297,7 +318,7 @@ def full_ten_factor_preview(snapshot, *, now):
     })
     # Keep the official check and ranking even when generation is blocked.
     response = {
-        "version": VERSION, "policyVersion": POLICY_VERSION,
+        "version": VERSION, "policyVersion": policy_version,
         "status": "research_only", "researchOnly": True,
         "publishable": False, "bettingReady": False,
         "autoPurchase": False, "overallReady": True,
@@ -308,6 +329,8 @@ def full_ten_factor_preview(snapshot, *, now):
         "independentJraVerified": all(valid_official.values()),
         "blockedRunnerCount": len(blocked_numbers),
     }
+    if updated:
+        response.update(rawWeightTotal=raw_total, totalWeight=100)
     # Even perfect 100-point evidence cannot override an unresolved
     # scratched/uncertain runner. Do not build or display a formation while
     # any horse still has a race-level blocking concern.
@@ -322,7 +345,7 @@ def full_ten_factor_preview(snapshot, *, now):
     # The formal ten-factor gate has a separate up-to-48 selector.
     # Older two-factor signed 40-point drafts remain unchanged.
     # Exact equal-score groups are never cut just to fill a point target.
-    sizes = formal_formation_sizes(ranking)
+    sizes = formal_formation_sizes(ranking, raw_weight_total=raw_total)
     if sizes is None:
         response["status"] = "ambiguous_score_cutoff"
         response["upsetAlternative"] = hold_upset("ambiguous_score_cutoff")

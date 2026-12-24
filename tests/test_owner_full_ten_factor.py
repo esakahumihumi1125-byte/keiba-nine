@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from evaluation_policy import OWNER_FORMAL_FACTORS as FACTORS
+from evaluation_policy import (OWNER_FORMAL_FACTORS as FACTORS,
+    OWNER_APPROVED_POLICY_VERSION, approved_formal_policy)
 from jrdb_coverage import CoverageError
 from owner_full_ten_factor import full_ten_factor_preview
 
@@ -50,6 +51,62 @@ def fixture():
         "assessmentValidated": True, "predictionValidated": True,
         "horses": [horse(i + 1, change) for i, change in enumerate(CHANGES)],
     }
+
+
+class OwnerApprovedPolicyTests(unittest.TestCase):
+    def test_approved_raw_weights_are_exact_and_total_is_100(self):
+        policy = approved_formal_policy()
+        self.assertEqual(policy["rawWeights"], {
+            "training": 30, "recent": 3, "course_distance": 17,
+            "pace": 17, "ground": 15, "pedigree": 6, "draw_weight": 5,
+            "jockey_stable": 10, "rotation": 1, "body_condition": 1,
+        })
+        self.assertEqual(policy["rawWeightTotal"], 105)
+        self.assertEqual(policy["totalWeight"], 100)
+        snapshot = fixture()
+        before = copy.deepcopy(snapshot)
+        legacy = full_ten_factor_preview(snapshot, now=NOW)
+        result = full_ten_factor_preview(snapshot, now=NOW,
+                                         policy_version=OWNER_APPROVED_POLICY_VERSION)
+        self.assertEqual(before, snapshot)
+        self.assertEqual(legacy["policyVersion"], "research-6")
+        self.assertEqual(result["policyVersion"], OWNER_APPROVED_POLICY_VERSION)
+        self.assertEqual(result["rawWeightTotal"], 105)
+        self.assertEqual(result["ranking"][0]["weightedPoints"], 315)
+        self.assertEqual(result["ranking"][0]["score100"], 100)
+        self.assertEqual(result["ranking"][0]["overallGrade"], "S")
+        self.assertEqual(result["ranking"][0]["factorContributions"]["ground"]["weight"], 15)
+        self.assertEqual(result["ranking"][0]["factorContributions"]["draw_weight"]["weight"], 5)
+        self.assertEqual(result["trifecta"]["points"], 40)
+        self.assertFalse(result["autoPurchase"])
+
+    def test_normalized_scores_grade_cutoffs_and_missing_are_exact(self):
+        snapshot = fixture()
+        snapshot["horses"][0]["assessments"]["ground"]["grade"] = "C"
+        snapshot["horses"][0]["assessments"]["draw_weight"]["grade"] = "C"
+        out = full_ten_factor_preview(snapshot, now=NOW, policy_version=OWNER_APPROVED_POLICY_VERSION)
+        first = next(h for h in out["ranking"] if h["number"] == 1)
+        self.assertEqual(first["weightedPoints"], 255)
+        self.assertEqual(first["score100"], 80.95)
+        self.assertEqual(first["overallGrade"], "A")
+        # Raw third-points 268/315 is >=85, while 267/315 is below.
+        from owner_full_ten_factor import _grade
+        self.assertEqual(_grade(268, 105), "S")
+        self.assertEqual(_grade(267, 105), "A")
+        del snapshot["horses"][0]["assessments"]["ground"]
+        missing = full_ten_factor_preview(snapshot, now=NOW, policy_version=OWNER_APPROVED_POLICY_VERSION)
+        self.assertFalse(missing["overallReady"])
+        self.assertEqual(missing["ranking"], [])
+        self.assertEqual(missing["trifecta"]["points"], 0)
+        self.assertEqual(missing["factorReadinessByNumber"][1]["traceableRawWeight"], 90)
+        self.assertEqual(missing["factorReadinessByNumber"][1]["unassessedWeight"], 14.285714)
+        late = full_ten_factor_preview(snapshot, now=OFF, policy_version=OWNER_APPROVED_POLICY_VERSION)
+        self.assertEqual(late["status"], "outside_prestart_window")
+        self.assertEqual(late["ranking"], [])
+
+    def test_unknown_version_never_defaults_to_legacy(self):
+        with self.assertRaises(ValueError):
+            full_ten_factor_preview(fixture(), now=NOW, policy_version="unknown")
 
 
 class FullTenFactorGateTests(unittest.TestCase):

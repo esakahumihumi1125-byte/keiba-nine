@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from jrdb_coverage import CoverageError
+from evaluation_policy import OWNER_APPROVED_POLICY_VERSION
 from owner_full_ten_day_gate import full_ten_day_research, VERSION
 from test_owner_full_ten_factor import fixture, horse, NOW, OFF
 
@@ -25,6 +26,25 @@ def batch():
 
 
 class FullTenDayGateTests(unittest.TestCase):
+    def test_approved_policy_runs_all_36_without_changing_legacy(self):
+        snapshots = batch()
+        original = copy.deepcopy(snapshots)
+        newest = full_ten_day_research(DATE, snapshots, now=NOW,
+                                      policy_version=OWNER_APPROVED_POLICY_VERSION)
+        self.assertEqual(newest["policyVersion"], OWNER_APPROVED_POLICY_VERSION)
+        self.assertEqual(newest["rawWeightTotal"], 105)
+        self.assertEqual(newest["totalWeight"], 100)
+        self.assertEqual(newest["fullTenResearchRankRaces"], 36)
+        self.assertEqual(newest["researchFormationRaces"], 36)
+        self.assertTrue(all(r["preview"]["ranking"][0]["score100"] == 100
+                            and r["reviewOnlyTicketCount"] == 40
+                            for r in newest["races"]))
+        self.assertEqual(newest["factorEvidenceCoverage"]["byFactor"]["ground"]["weight"], 15)
+        self.assertEqual(original, snapshots)
+        self.assertEqual(full_ten_day_research(DATE, snapshots, now=NOW)["rawWeightTotal"], 100)
+        self.assertFalse(newest["productionPredictionReady"])
+
+
     def test_synthetic_36r_gated_preview_remains_private_and_not_live(self):
         snapshots = batch()
         before = copy.deepcopy(snapshots)
