@@ -324,7 +324,7 @@ PREDAY_REFERENCE_SCHEMA = "arc-owner-preday-mark-reference-v1"
 PREDAY_STORED_REFERENCE_PREFIX = "KEIBA_OWNER_PREDAY_MARK_REFERENCE_"
 
 
-def validate_preday_mail_calendar(feed, expected_date, *, now):
+def validate_preday_mail_calendar(feed, expected_date, *, now, lead_days=(1, 2)):
     """Return only basic race coordinates, never raw mail/marks/odds.
     Empty mail coverage does not prove the absence of a scheduled meeting.
     """
@@ -364,7 +364,7 @@ def validate_preday_mail_calendar(feed, expected_date, *, now):
             received_day = received.astimezone(ZoneInfo("Asia/Tokyo")).date()
         except ValueError:
             raise BridgeUnavailable("Invalid preday mail timestamp") from None
-        if received > now or (race_day - received_day).days not in (1, 2):
+        if received > now or (race_day - received_day).days not in lead_days:
             raise BridgeUnavailable("Invalid preday mail timestamp")
         venues.setdefault(row["track"], []).append(row)
         checked.append(dict(row))
@@ -624,3 +624,96 @@ def _fetch_preday_bridge(settings, expected_date, *, now, opener, reference):
         return validator(json.loads(raw.decode("utf-8")), expected_date, now=now)
     except (HTTPError, URLError, TimeoutError, OSError, UnicodeError, json.JSONDecodeError):
         raise BridgeUnavailable("Remote preday source unavailable") from None
+
+
+# Separate preparation-only projection; never treat 想確 as 前情 or horse numbers.
+SOKAKU_CALENDAR_SCHEMA = "arc-owner-sokaku-calendar-v1"
+SOKAKU_STORED_PREFIX = "KEIBA_OWNER_SOKAKU_CALENDAR_"
+
+
+def validate_sokaku_calendar(feed, expected_date, *, now):
+    if (type(feed) is not dict or set(feed) != {"ok", "schema", "date", "races"}
+            or feed.get("ok") is not True or feed.get("schema") != SOKAKU_CALENDAR_SCHEMA
+            or not isinstance(feed.get("races"), list) or len(feed["races"]) > 36):
+        raise BridgeUnavailable("Invalid sokaku calendar")
+    basic, course = [], {}
+    for row in feed["races"]:
+        if (type(row) is not dict or set(row) != {
+                "track", "race", "time", "field", "receivedAt", "surface", "distance"}
+                or row["surface"] not in ("芝", "ダ", "障害")
+                or type(row["distance"]) is not int or not 800 <= row["distance"] <= 5000):
+            raise BridgeUnavailable("Invalid sokaku course")
+        basic.append({k: v for k, v in row.items() if k not in ("surface", "distance")})
+        # Coordinates are validated before they are used as dictionary keys.
+    checked = validate_preday_mail_calendar(
+        {"ok": True, "schema": PREDAY_CALENDAR_SCHEMA,
+         "date": feed["date"], "races": basic}, expected_date, now=now, lead_days=(1, 2, 3))
+    for row in feed["races"]:
+        course[(row["track"], row["race"])] = (row["surface"], row["distance"])
+    # A complete edition only; truncated/equal-date conflicting editions must
+    # never look like a full schedule or change a confirmed preday record.
+    for track in {r["track"] for r in checked["races"]}:
+        if {r["race"] for r in checked["races"] if r["track"] == track} != set(range(1, 13)):
+            raise BridgeUnavailable("Incomplete sokaku meeting")
+    rows = [{**r, "surface": course[(r["track"], r["race"])][0],
+             "distance": course[(r["track"], r["race"])][1]} for r in checked["races"]]
+    return {**checked, "schema": SOKAKU_CALENDAR_SCHEMA,
+            "sourceKind": "owner-private-sokaku-calendar", "races": rows,
+            "preparationOnly": True, "actualPurchase": False, "existingReceiptsChanged": False}
+
+
+def sokaku_calendar_configured(settings):
+    return (settings.get("KEIBA_RENDER_PRIVATE_ONLY") == "1"
+            and settings.get("KEIBA_RENDER_PREVIEW_ONLY") != "1"
+            and (bridge_enabled(settings) or any(isinstance(key, str) and re.fullmatch(
+                SOKAKU_STORED_PREFIX + r"20[0-9]{6}", key) for key in settings)))
+
+
+def fetch_sokaku_calendar(settings, expected_date, *, now, opener=urlopen):
+    """Private, bounded, read-only schedule; no paid API or scoring."""
+    selected = _check_preday_window(expected_date, now)
+    if not sokaku_calendar_configured(settings):
+        return None
+    stored, remote, remote_error = None, None, None
+    key = SOKAKU_STORED_PREFIX + selected.strftime("%Y%m%d")
+    if key in settings:
+        try:
+            raw = settings[key]
+            if not isinstance(raw, str) or len(raw.encode("utf-8")) > 16000:
+                raise ValueError()
+            stored = validate_sokaku_calendar(json.loads(raw), expected_date, now=now)
+        except (BridgeUnavailable, ValueError, TypeError, UnicodeError):
+            # An invalid fallback may not poison a valid remote result.
+            stored = None
+    if bridge_enabled(settings):
+        request = Request(settings[BRIDGE_URL], data=json.dumps({
+            "action": "sokaku_calendar", "token": settings[BRIDGE_TOKEN],
+            "date": expected_date}).encode("utf-8"),
+            headers={"Content-Type": "text/plain; charset=utf-8", "Accept": "application/json"},
+            method="POST")
+        try:
+            with opener(request, timeout=5) as response:
+                raw = response.read(16001)
+            if len(raw) > 16000:
+                raise BridgeUnavailable("Oversized sokaku calendar")
+            remote = validate_sokaku_calendar(json.loads(raw.decode("utf-8")), expected_date, now=now)
+        except (BridgeUnavailable, HTTPError, URLError, OSError, ValueError, TypeError, UnicodeError):
+            remote_error = True
+    if remote and remote["available"]:
+        # Prefer newer live GAS editions for overlapping venues.
+        if stored and stored["available"]:
+            tracks = {r["track"] for r in remote["races"]}
+            extra = [r for r in stored["races"] if r["track"] not in tracks]
+            if extra and len(tracks | {r["track"] for r in extra}) <= 3:
+                rows = sorted(remote["races"] + extra,
+                              key=lambda r: (TRACKS.index(r["track"]), r["race"]))
+                return {**remote, "races": rows, "raceCount": len(rows),
+                        "venueCount": len({r["track"] for r in rows})}
+        return remote
+    if stored is not None and stored["available"]:
+        return {**stored, "deliveryMode": "private_mail_supplement"}
+    if remote is not None:
+        return remote
+    if remote_error or key in settings:
+        raise BridgeUnavailable("Sokaku calendar unavailable")
+    return None
