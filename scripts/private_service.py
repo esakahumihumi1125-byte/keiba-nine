@@ -191,6 +191,7 @@ from owner_mail_bridge import (load_owner_live_notes, BridgeUnavailable, bridge_
 from owner_race_evidence import decode_evidence, EvidenceError, ENV_KEY as OWNER_EVIDENCE_ENV_KEY
 from owner_result_review import HTML as REVIEW_HTML, JS as REVIEW_JS, CSS as REVIEW_CSS
 from owner_daily_review_snapshot import decode_review, ReviewError, ENV_KEY as OWNER_DAILY_REVIEW_ENV_KEY
+from owner_chat_alpha import load_chat_alpha, configured as chat_alpha_configured, ChatAlphaError
 from owner_daily_review_ui import HTML as DAILY_REVIEW_HTML, JS as DAILY_REVIEW_JS, CSS as DAILY_REVIEW_CSS
 from owner_100yen_review_ui import HTML as YEN_REVIEW_HTML, JS as YEN_REVIEW_JS, CSS as YEN_REVIEW_CSS
 from owner_100yen_snapshot import decode_frozen_snapshots, FrozenSnapshotError
@@ -2399,6 +2400,24 @@ def create_app(settings=None):
                 return response('400 Bad Request', {
                     'error': '発走前の判断記録を安全に確認できません。'
                              '古い記録は書き換えていません。'})
+        if method == 'GET' and path == '/api/owner-chat-alpha':
+            # Separate, exact-date owner-authored comparison; no model/provider
+            # requests, official result assertions, score or receipt mutations.
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
+                    or settings.get('GITHUB_ACTIONS') == 'true'):
+                return response('404 Not Found', {'error': '本人専用です。'})
+            query = parse_qs(environ.get('QUERY_STRING', ''), keep_blank_values=True)
+            if set(query) != {'date'} or len(query['date']) != 1:
+                return response('400 Bad Request', {'error': '開催日を指定してください。'})
+            try:
+                report = load_chat_alpha(settings, query['date'][0],
+                                         now=datetime.fromisoformat(_now_in_jst()))
+            except ChatAlphaError:
+                return response('503 Service Unavailable',
+                                {'error': 'ChatGPT補正の資料を確認できません。'})
+            return response('200 OK', {'available': bool(report and report['raceCount']),
+                                       'comparison': report})
         if method == 'GET' and path == '/api/owner-preday-forecast':
             # Only owner-authenticated, same-origin requests reach this endpoint.
             # Render's private env holds a compressed editorial forecast, not
@@ -2416,6 +2435,8 @@ def create_app(settings=None):
                     and (bridge_enabled(settings) or stored_preday_reference_configured(settings))):
                 delivery['predayMailCalendarEnabled'] = True
                 delivery['predayMarkReferenceEnabled'] = True
+            if chat_alpha_configured(settings):
+                delivery['chatAlphaEnabled'] = True
             if settings.get('GITHUB_ACTIONS') != 'true' and sokaku_calendar_configured(settings):
                 delivery['sokakuCalendarEnabled'] = True
             today = datetime.fromisoformat(_now_in_jst()).date()
