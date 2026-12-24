@@ -2108,7 +2108,7 @@ function renderTenHeader(p){
  }
  $('autoTenStatus').textContent=p.approvedFormalPolicy?
   '正式配点100点／10項目：承認済み原配点105を100/105倍して換算。旧研究点（調教30＋近走3など）は比較・保存記録用に維持し、新しい正式点とは別表示です。正式10項目の実データ採点は未完成です。':
-  '旧研究用配点100点／10項目。調教30点＋近走3点は仮説ランクから自動採点（最大33点）。総合100点の採点は未完成です。';
+  '旧研究用配点100点／10項目。調教30点＋近走3点は仮説ランクから自動採点（最大33点）、距離適性17・馬場12（稍重以上のみ）・展開17・騎手厩舎10・ローテ1は資料が揃った馬を追加参考採点。各馬の欄に得点と理由を表示します。総合100点の採点は未完成です。';
 }
 // Grades on a racecard are observations from the existing two-factor
 // source, not a horse ranking or a predicted winner. Never substitute 0 for
