@@ -180,6 +180,8 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.match(mailView.$('fpPredayMailCoverage').textContent,/予想完成ではありません/);
  assert.equal(mailView.writes.length,0);
  assert.equal(mailView.$('fpRaces').children.length,0,'mail calendar alone cannot create a forecast');
+ assert.match(mailView.$('fpPredayRecordCoverage').textContent,/一致 0\/1R。配信・固定記録で未確認 1R（京都 1R）/);
+ assert.match(mailView.$('fpPredayRecordCoverage').textContent,/開催全体の網羅・正式採点は未確認/);
  for(let i=0;i<14;i++){mailView.poll();await tick();}
  assert.equal(mailView.calls.filter(x=>x.url.startsWith('/api/owner-preday-mail-calendar?')).length,1);
  mailView.poll();await tick();
@@ -187,6 +189,11 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  const badMail=boot(false,null,data(),null,null,null,null,null,null,{
   ...mailCalendar,calendar:{...mailCalendar.calendar,predictionReady:true}});await tick();
  assert.match(badMail.$('fpPredayMailCoverage').textContent,/未確認/);
+ assert.match(badMail.$('fpPredayRecordCoverage').textContent,/前日メール未確認/);
+ assert.doesNotMatch(badMail.$('fpPredayRecordCoverage').textContent,/一致 \d+\//);
+ const emptyMail=boot(false,null,data(),null,null,null,null,null,null,{
+  ...mailCalendar,available:false,calendar:{...mailCalendar.calendar,raceCount:0,venueCount:0,available:false,races:[]}});
+ await tick();assert.match(emptyMail.$('fpPredayRecordCoverage').textContent,/受信確認0R。開催全体の受信・出走状況は未確認/);
  assert.equal(badMail.$('fpRaces').children.length,0);
  // A verified partial schedule can trigger the existing route once.
  // The forecast and both signed archive projections remain immutable.
@@ -219,6 +226,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.deepEqual(acrossSources.navigations,[],'union of authored and signed records covers mail');
  assert.equal(acrossSources.$('arcArchiveFallback').hidden,false,'missing authored race has a visible fixed record');
  assert.match(acrossSources.$('arcArchiveSupplement').textContent,/固定済み 1R/);
+ assert.match(acrossSources.$('fpPredayRecordCoverage').textContent,/一致 2\/2R。受信分の開催場・Rはすべて一致/);
  assert.equal(acrossSources.$('arcArchiveRaces').children[0].hidden,false);
  assert.equal(acrossSources.$('fpVenueTabs').children[0].textContent,'京都');
  assert.equal(acrossSources.$('arcArchiveVenueTabs').children[0].textContent,'東京');
@@ -243,6 +251,18 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.match(mixedReopen.$('arcArchiveRaces').children.filter(c=>!c.hidden)[0].children[0].textContent,/京都 12R/);
  assert.equal(mixedReopen.store.get(KEY),partialCache);
  assert.equal(JSON.stringify(mixedArchive),immutable);
+ const fullMail={...mailCalendar,calendar:{...mailCalendar.calendar,raceCount:24,venueCount:2,
+  races:['東京','京都'].flatMap(track=>Array.from({length:12},(_,i)=>({...mailCalendar.calendar.races[0],track,race:i+1})))}};
+ const fullCoverage=boot(true,partialCache,partialToday,mixedArchive,null,null,null,today,today,fullMail);await tick();
+ assert.match(fullCoverage.$('fpPredayRecordCoverage').textContent,/一致 24\/24R。受信分の開催場・Rはすべて一致/);
+ assert.equal(fullCoverage.writes.length,0);
+ assert.ok(!fullCoverage.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
+ const twelveMissing=boot(true,partialCache,partialToday,null,null,null,null,today,today,fullMail);await tick();
+ assert.match(twelveMissing.$('fpPredayRecordCoverage').textContent,/一致 12\/24R。配信・固定記録で未確認 12R（京都 1R・2R/);
+ assert.match(twelveMissing.$('fpPredayRecordCoverage').textContent,/11R・12R）/);
+ assert.equal(twelveMissing.writes.length,0);
+ const staleMail=boot(true,null,partialToday,null,null,null,'2026-11-08',null,null,fullMail);await tick();
+ assert.match(staleMail.$('fpPredayRecordCoverage').textContent,/2026-11-08｜受信分と表示記録の照合：前日メール未確認/);
  assert.equal(mixedReopen.writes.length,0);
  assert.ok(!mixedReopen.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
  const overlapOnly=boot(true,null,partialToday,archive,null,null,null,today,today);await tick();
@@ -253,6 +273,8 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  const invalidMissing=boot(true,null,partialToday,{...archive,raceCount:2},null,null,null,today,null,mailCalendar);
  await tick();
  assert.deepEqual(invalidMissing.navigations,[],'unverified archive blocks handoff');
+ assert.match(invalidMissing.$('fpPredayRecordCoverage').textContent,/一致 0\/1R。固定記録の確認未完了・前日表示なし 1R/);
+ assert.doesNotMatch(invalidMissing.$('fpPredayRecordCoverage').textContent,/配信・固定記録で未確認/);
  const oldMail={...mailCalendar,calendar:{...mailCalendar.calendar,races:[
   {...mailCalendar.calendar.races[0],time:'09:59'}]}};
  const startedMissing=boot(true,null,partialToday,null,null,null,null,today,null,oldMail);await tick();
