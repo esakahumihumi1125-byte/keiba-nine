@@ -74,6 +74,31 @@ class OwnerHomePredayNavigationTests(unittest.TestCase):
                     '<a class="owner-main-action" href="/owner-auto-forecast">'
                     '🐎 JRDB2項目の暫定研究予想を見る</a>', html)
 
+    def test_private_mail_route_does_not_need_a_saved_authored_forecast(self):
+        from owner_mail_bridge import BRIDGE_URL, BRIDGE_TOKEN, PREDAY_STORED_REFERENCE_PREFIX
+        private = {**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1"}
+        for config in (
+            {BRIDGE_URL: "https://script.google.com/macros/s/SyntheticTestABCDEFGHIJKLMNOP/exec",
+             BRIDGE_TOKEN: "synthetic-private-token-0123456789"},
+            {PREDAY_STORED_REFERENCE_PREFIX + "20261107": "{}"},
+        ):
+            with self.subTest(configured_keys=list(config)):
+                # The home screen selects a route, not a provider request.
+                with patch("private_service.fetch_preday_mark_reference") as provider:
+                    html = self.page({**private, **config})
+                provider.assert_not_called()
+                self.assertIn(
+                    '<a class="owner-main-action" href="/owner-preday-forecast">'
+                    '🐎 全R前日・直前の参考予想</a>', html)
+                self.assertNotIn(
+                    '<a class="owner-main-action" href="/owner-auto-forecast">', html)
+                self.assertIn(
+                    '<a class="owner-sub-action" href="/owner-auto-forecast">', html)
+                self.assertNotIn("synthetic-private-token", html)
+                preview = self.page({**SETTINGS, **config})
+                self.assertIn('<a class="owner-main-action" href="/owner-auto-trial">',
+                              preview)
+
     def test_preview_never_mistaken_for_owner_server(self):
         data = forecast()
         html = self.page({
