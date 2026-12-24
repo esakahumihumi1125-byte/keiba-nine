@@ -960,6 +960,17 @@ function validateTen(data){
     !Array.isArray(p.factors)||p.factors.length!==10||
     !Array.isArray(p.races)||p.races.length!==data.raceCount)
   throw Error('10項目データの形式不正');
+ if(p.approvedFormalPolicy!==undefined){
+  const policy=p.approvedFormalPolicy;
+  const expected={training:30,recent:3,course_distance:17,pace:17,ground:15,
+   pedigree:6,draw_weight:5,jockey_stable:10,rotation:1,body_condition:1};
+  if(policy?.policyVersion!=='owner-100-normalized-20261224-v1'||
+     policy.rawWeightTotal!==105||policy.totalWeight!==100||
+     policy.normalization!=='raw_weight_times_100_over_105'||
+     Object.keys(policy.rawWeights||{}).length!==10||
+     Object.entries(expected).some(([k,w])=>policy.rawWeights[k]!==w))
+   throw Error('承認済み正式配点の不一致');
+ }
  for(let i=0;i<10;i++){
   const f=p.factors[i],expected=TEN[i];
   if(!f||f.key!==expected[0]||f.label!==expected[1]||
@@ -2022,6 +2033,15 @@ function formalGateShadowStatus(data,day){
  if(coverage!==undefined){
   const weights={training:30,recent:3,course_distance:17,pace:17,ground:12,
    pedigree:6,draw_weight:3,jockey_stable:10,rotation:1,body_condition:1};
+  const policy=p.approvedFormalPolicy;
+  if(policy!==undefined){
+   weights.ground=15;weights.draw_weight=5;
+   if(policy?.policyVersion!=='owner-100-normalized-20261224-v1'||
+      policy.rawWeightTotal!==105||policy.totalWeight!==100||
+      policy.normalization!=='raw_weight_times_100_over_105'||
+      Object.keys(policy.rawWeights||{}).length!==10||
+      Object.entries(weights).some(([k,w])=>policy.rawWeights[k]!==w))return unavailable;
+  }
   const n=coverage?.checkedRunnerCount;
   let expectedRunners=0;
   for(const row of p.races){
@@ -2083,9 +2103,12 @@ function renderTenHeader(p){
  const host=$('autoTenWeights');host.replaceChildren();
  for(const f of p.factors){
   const el=dom('div',undefined,'ten-weight');
-  el.append(dom('span',f.label),dom('b',f.weight+'点'));host.append(el);
+  const weight=p.approvedFormalPolicy?.rawWeights?.[f.key];
+  el.append(dom('span',f.label),dom('b',weight===undefined?f.weight+'点':weight+'（原配点）'));host.append(el);
  }
- $('autoTenStatus').textContent='正式配点100点／10項目。調教30点＋近走3点は仮説ランクから自動採点（最大33点）、距離適性17・馬場12（稍重以上のみ）・展開17・騎手厩舎10・ローテ1は資料が揃った馬を追加参考採点。各馬の欄に得点と理由を表示します。総合100点の採点は未完成です。';
+ $('autoTenStatus').textContent=p.approvedFormalPolicy?
+  '正式配点100点／10項目：承認済み原配点105を100/105倍して換算。旧研究点（調教30＋近走3など）は比較・保存記録用に維持し、新しい正式点とは別表示です。正式10項目の実データ採点は未完成です。':
+  '旧研究用配点100点／10項目。調教30点＋近走3点は仮説ランクから自動採点（最大33点）。総合100点の採点は未完成です。';
 }
 // Grades on a racecard are observations from the existing two-factor
 // source, not a horse ranking or a predicted winner. Never substitute 0 for
