@@ -186,7 +186,8 @@ from owner_forecast_delivery import decode_forecast, decode_plain_owner_snapshot
 from owner_live_notes import parse_live_notes, LiveNoteError, ENV_KEY as OWNER_LIVE_ENV_KEY
 from owner_mail_bridge import (load_owner_live_notes, BridgeUnavailable, bridge_enabled,
                                fetch_preday_mail_calendar, fetch_preday_mark_reference,
-                               stored_preday_reference_configured)
+                               stored_preday_reference_configured, fetch_sokaku_calendar,
+                               sokaku_calendar_configured)
 from owner_race_evidence import decode_evidence, EvidenceError, ENV_KEY as OWNER_EVIDENCE_ENV_KEY
 from owner_result_review import HTML as REVIEW_HTML, JS as REVIEW_JS, CSS as REVIEW_CSS
 from owner_daily_review_snapshot import decode_review, ReviewError, ENV_KEY as OWNER_DAILY_REVIEW_ENV_KEY
@@ -2277,12 +2278,15 @@ def create_app(settings=None):
                 'available': bool(report['races']), 'review': report if report['races'] else None,
                 'captureAuditVerified': False, 'officialFeedConnected': False})
         if method == 'GET' and path in (
-                '/api/owner-preday-mail-calendar', '/api/owner-preday-mark-reference'):
+                '/api/owner-preday-mail-calendar', '/api/owner-preday-mark-reference',
+                '/api/owner-sokaku-calendar'):
             # The derived candidate reference is separately authenticated and
             # not a formal forecast, score or write. No raw paid source rows.
             mark_reference = path == '/api/owner-preday-mark-reference'
+            sokaku = path == '/api/owner-sokaku-calendar'
             projection_key = 'reference' if mark_reference else 'calendar'
-            read_projection = fetch_preday_mark_reference if mark_reference else fetch_preday_mail_calendar
+            read_projection = (fetch_sokaku_calendar if sokaku else
+                               fetch_preday_mark_reference if mark_reference else fetch_preday_mail_calendar)
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
                     or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
                     or settings.get('GITHUB_ACTIONS') == 'true'):
@@ -2303,9 +2307,11 @@ def create_app(settings=None):
                 projection = read_projection(settings, day, now=now)
             except BridgeUnavailable:
                 return response('503 Service Unavailable', {
-                    'available': False, 'code': ('preday_mark_bridge_unverified' if mark_reference
+                    'available': False, 'code': ('sokaku_bridge_unverified' if sokaku else
+                                                'preday_mark_bridge_unverified' if mark_reference
                                                 else 'preday_mail_bridge_unverified'),
-                    'error': '前日メールの受信状況を確認できません。'})
+                    'error': ('想確メールの受信状況を確認できません。' if sokaku
+                              else '前日メールの受信状況を確認できません。')})
             if projection is None:
                 return response('200 OK', {'available': False, 'configured': False,
                                            projection_key: None})
@@ -2410,6 +2416,8 @@ def create_app(settings=None):
                     and (bridge_enabled(settings) or stored_preday_reference_configured(settings))):
                 delivery['predayMailCalendarEnabled'] = True
                 delivery['predayMarkReferenceEnabled'] = True
+            if settings.get('GITHUB_ACTIONS') != 'true' and sokaku_calendar_configured(settings):
+                delivery['sokakuCalendarEnabled'] = True
             today = datetime.fromisoformat(_now_in_jst()).date()
             if (today.weekday() in (5, 6)
                     and settings.get('JRDB_PRIVATE_ENABLED') == '1'
