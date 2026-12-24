@@ -20,9 +20,10 @@ fs.mkdirSync(screenshotDir, {recursive:true});
       assert.ok(await page.locator('.arc-horse-mark path').count() > 0);
       await page.evaluate(()=>{const tabs=document.querySelector('#fpRaceTabs');for(let i=1;i<=12;i++){const b=document.createElement('button');b.textContent=i+'R';tabs.append(b);}document.querySelector('#arcSaveArea').hidden=false;});
       await page.addStyleTag({content:css});
-      const metrics = await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,targets:[...document.querySelectorAll('.race-tabs button,.arc-owner-bottom a,#fpFreezeAll')].map(e=>e.getBoundingClientRect().height)}));
+      const metrics = await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,raceRows:new Set([...document.querySelectorAll('#fpRaceTabs button')].map(e=>Math.round(e.getBoundingClientRect().top))).size,targets:[...document.querySelectorAll('.race-tabs button,.arc-owner-bottom a,#fpFreezeAll')].map(e=>e.getBoundingClientRect().height)}));
       assert.ok(metrics.scroll <= metrics.width, 'horizontal overflow at '+width);
       assert.equal(metrics.targets.length,17);
+      assert.equal(metrics.raceRows,1,'1R–12R in a single row at '+width);
       assert.ok(metrics.targets.every(h=>h>=44), 'touch target too small at '+width);
 
       await page.screenshot({path:`${screenshotDir}/forecast-${width}.png`,fullPage:true});
@@ -65,6 +66,8 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.addScriptTag({content:resultPage.js});
       await page.evaluate(async()=>{document.getElementById('day').value='2099-01-02';await document.getElementById('load').onclick();});
       assert.equal(await page.locator('#summary .stat').count(),5);
+      assert.equal(await page.locator('.arc-hero-horse').count(),1);
+      assert.equal(await page.locator('.arc-review-admin .weekend-actions').count(),1);
       assert.deepEqual(await page.locator('.arc-paddock-row strong').allTextContents(),['未集計','未集計']);
       assert.equal(await page.locator('.arc-paddock-track[aria-hidden=true]').count(),2);
       const comparison=await page.locator('.arc-paddock-track').evaluateAll(nodes=>nodes.map(n=>({width:n.getBoundingClientRect().width,children:n.children.length})));
