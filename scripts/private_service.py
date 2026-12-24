@@ -184,7 +184,8 @@ from owner_win5_schedule import announced_schedules as win5_announced_schedules
 from owner_forecast_delivery import decode_forecast, decode_plain_owner_snapshot, OwnerForecastError, ENV_KEY as OWNER_FORECAST_ENV_KEY
 from owner_live_notes import parse_live_notes, LiveNoteError, ENV_KEY as OWNER_LIVE_ENV_KEY
 from owner_mail_bridge import (load_owner_live_notes, BridgeUnavailable, bridge_enabled,
-                               fetch_preday_mail_calendar, fetch_preday_mark_reference)
+                               fetch_preday_mail_calendar, fetch_preday_mark_reference,
+                               stored_preday_reference_configured)
 from owner_race_evidence import decode_evidence, EvidenceError, ENV_KEY as OWNER_EVIDENCE_ENV_KEY
 from owner_result_review import HTML as REVIEW_HTML, JS as REVIEW_JS, CSS as REVIEW_CSS
 from owner_daily_review_snapshot import decode_review, ReviewError, ENV_KEY as OWNER_DAILY_REVIEW_ENV_KEY
@@ -2388,7 +2389,7 @@ def create_app(settings=None):
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
                     and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'
                     and settings.get('GITHUB_ACTIONS') != 'true'
-                    and bridge_enabled(settings)):
+                    and (bridge_enabled(settings) or stored_preday_reference_configured(settings))):
                 delivery['predayMailCalendarEnabled'] = True
                 delivery['predayMarkReferenceEnabled'] = True
             today = datetime.fromisoformat(_now_in_jst()).date()
