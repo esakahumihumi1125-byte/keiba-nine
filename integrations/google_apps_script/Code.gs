@@ -530,11 +530,11 @@ function keibaSokakuCalendar_(message, requestedDay, now) {
   return races.length===12?{track:subject[5],receivedAt:received.getTime(),races}:null;
 }
 
-function keibaPredayCalendarDayAllowed_(day, now) {
+function keibaPredayCalendarDayAllowed_(day, now, maxLead=2) {
   if (!arcArchiveDateValid_(day, false)) return false;
   const delta = (Date.parse(day + 'T00:00:00Z') -
     Date.parse(keibaDate_(now) + 'T00:00:00Z')) / 86400000;
-  return [0, 1, 2].includes(delta);
+  return Number.isInteger(delta)&&delta>=0&&delta<=maxLead;
 }
 /** Authenticated, quota-bounded read of already received mail only.
  * Calendar and separate derived reference each have a private 15-minute
@@ -578,9 +578,103 @@ function keibaReadPredayCalendar_(day, now, includeReference = false, includeSok
     races.sort((a,b) => KEIBA_VENUES.indexOf(a.track) - KEIBA_VENUES.indexOf(b.track) || a.race - b.race);
     const result = {...empty, races};
     if (includeReference) result.referenceCount = races.filter(r => r.reference !== null).length;
-    cache.put(key, JSON.stringify(result), 900);
+    cache.put(key, JSON.stringify(result), (includeReference||includeSokaku)?60:900);
     return result;
   } finally { lock.releaseLock(); }
+}
+
+
+/** Early candidate names and final mini-mail total marks, private only. */
+const KEIBA_STAGE_SCHEMA='arc-owner-stage-forecast-v1';
+function keibaEarlyNames_(message, day, now) {
+  const edition=keibaSokakuCalendar_(message,day,now);
+  if(!edition)return null;
+  const rows=String(message.getPlainBody()||'').split(/\r?\n/).filter(l=>l.trim());
+  const starts=rows.map((l,i)=>/^20\d{2}年.*発走\s*$/.test(l.trim())?i:-1).filter(i=>i>=0);
+  if(starts.length!==12)return null;
+  const out=[];
+  for(let i=0;i<12;i++){
+    const r=edition.races[i], block=rows.slice(starts[i]+3, starts[i+1]??rows.length);
+    const h=block.findIndex(l=>/^\s*前評\s+B\s+馬名\s+性\s+齢\s+騎手\s+斤量\s+IDM\s+厩舎\s*$/.test(l));
+    if(h<0)continue;
+    const seen=new Set(), groups={'◎':[],'○':[],'▲':[],'△':[],'注':[]};
+    const pattern=/^[\t 　]*([◎○▲注△])?[\t 　]+(?:(\d{1,2})[\t 　]+)?(?:B[\t 　]+)?([ァ-ヶー・]{1,24})[\t 　]+(?:牡|牝|セ|騙)[\t 　]+(\d{1,2})(?:[\t 　]+|$)/;
+    let invalid=false;
+    for(const l of block.slice(h+1)){
+      const m=pattern.exec(l);
+      if(!m)continue;
+      if(seen.has(m[3])||Number(m[4])<2||Number(m[4])>15){invalid=true;break;}
+      seen.add(m[3]);
+      if(m[1])groups[m[1]].push(m[3]);
+    }
+    if(invalid||seen.size!==r.field||['◎','○','▲'].some(k=>groups[k].length!==1))continue;
+    out.push({track:r.track,race:r.race,time:r.time,field:r.field,receivedAt:r.receivedAt,
+      lead:groups['◎'][0],next:groups['○'][0],third:groups['▲'][0],
+      support:[...groups['注'],...groups['△']].sort()});
+  }
+  return {track:edition.track,receivedAt:edition.receivedAt,rows:out};
+}
+function keibaFinalMini_(message,day,now){
+  const sender=String(message.getFrom()||'').trim().toLowerCase(),addr=sender.match(/<([^<>]+)>$/);
+  if((addr?addr[1]:sender)!=='jrdb-minig2@mailman.jrdb.com')return null;
+  const subject=String(message.getSubject()||'').match(/^\[Jrdb-minig2\s+\d+\]\s+(?:\d+回)?(札幌|函館|福島|新潟|東京|中山|中京|京都|阪神|小倉)\d+日([1-9]|1[0-2])R$/i);
+  if(!subject)return null;
+  const stamp=message.getDate();
+  if(!stamp||!Number.isFinite(stamp.getTime())||stamp>now||keibaDate_(stamp)!==day)return null;
+  const body=String(message.getPlainBody()||'');
+  if(body.length>30000)return null;
+  const lines=body.split(/\r?\n/);
+  const head=lines[0].trim().match(/^(札幌|函館|福島|新潟|東京|中山|中京|京都|阪神|小倉)\s+([1-9]|1[0-2])R$/);
+  const clock=body.match(/([01]?\d|2[0-3]):([0-5]\d)\s*発走/);
+  if(!head||head[1]!==subject[1]||head[2]!==subject[2]||!clock)return null;
+  const time=clock[1].padStart(2,'0')+':'+clock[2],delta=keibaMinutes_(time)-keibaMinutes_(keibaClock_(stamp));
+  if(delta<2||delta>30||keibaMinutes_(keibaClock_(now))>=keibaMinutes_(time))return null;
+  const hs=lines.map((l,i)=>/^\s*総合\s+パドック点\s*$/.test(l)?i:-1).filter(i=>i>=0);
+  if(hs.length!==1)return null;
+  const a={'◎':[],'○':[],'▲':[],'注':[],'△':[]},b={'◎':[],'○':[],'▲':[]};
+  const seenA=new Set(),seenB=new Set();
+  for(const l of lines.slice(hs[0]+1)){
+    if(/^\s*(?:パドック☆|激走[：:]|馬具変[：:]|番変)/.test(l))break;
+    if(!l.trim())continue;
+    const m=l.match(/^\s*([◎○▲注△])\s*([1-9]|1[0-8])[\t 　]+([◎○▲注△])\s*([1-9]|1[0-8])(?:\s|\(|$)/);
+    if(!m)return null;
+    const x=Number(m[2]),y=Number(m[4]);
+    if(seenA.has(x)||seenB.has(y))return null;
+    seenA.add(x);seenB.add(y);a[m[1]].push(x);
+    if(Object.prototype.hasOwnProperty.call(b,m[3]))b[m[3]].push(y);
+  }
+  if(['◎','○','▲'].some(k=>a[k].length!==1||b[k].length!==1))return null;
+  return {track:subject[1],race:Number(subject[2]),time,receivedAt:stamp.toISOString(),
+    lead:a['◎'][0],next:a['○'][0],third:a['▲'][0],support:[...a['注'],...a['△']].sort((x,y)=>x-y),
+    paddock:[b['◎'][0],b['○'][0],b['▲'][0]]};
+}
+function keibaReadStageForecast_(day,now){
+  const cache=CacheService.getScriptCache(),key='ARC_STAGE_EARLY_'+day.replace(/-/g,'');
+  let early=null;
+  try{const value=cache.get(key);if(value)early=JSON.parse(value);}catch(_){}
+  if(!Array.isArray(early)){
+    const editions={};
+    for(const thread of GmailApp.search('from:jrdb@jrdb.com subject:想確 newer_than:4d',0,24)){
+      for(const msg of thread.getMessages()){
+        const e=keibaEarlyNames_(msg,day,now);
+        if(e&&(!editions[e.track]||e.receivedAt>editions[e.track].receivedAt))editions[e.track]=e;
+      }
+    }
+    early=Object.values(editions).flatMap(e=>e.rows);
+    cache.put(key,JSON.stringify(early),60);
+  }
+  const latest={};
+  if(day===keibaDate_(now)){
+    for(const thread of GmailApp.search('from:jrdb-minig2@mailman.jrdb.com newer_than:1d',0,80)){
+      for(const msg of thread.getMessages()){
+        const r=keibaFinalMini_(msg,day,now);
+        if(!r)continue;
+        const k=r.track+':'+r.race;
+        if(!latest[k]||r.receivedAt>latest[k].receivedAt)latest[k]=r;
+      }
+    }
+  }
+  return {ok:true,schema:KEIBA_STAGE_SCHEMA,date:day,early,final:Object.values(latest)};
 }
 
 /** Private POST reader for the authenticated Render backend. */
@@ -599,13 +693,18 @@ function doPost(e) {
     check = 'token_mismatch';
     if (!keibaSecureCompare_(body.token, token)) throw new Error('Unauthorized');
     check = 'action_invalid';
-    if (!['read', 'preday_calendar', 'preday_mark_reference', 'sokaku_calendar', 'archive_read', 'archive_write'].includes(body.action))
+    if (!['read', 'preday_calendar', 'preday_mark_reference', 'sokaku_calendar', 'stage_forecasts', 'archive_read', 'archive_write'].includes(body.action))
       throw new Error('Unauthorized');
+    if (body.action === 'stage_forecasts') {
+      const now = new Date();
+      if(Object.keys(body).sort().join(',')!=='action,date,token'||!keibaPredayCalendarDayAllowed_(body.date,now,3))throw new Error('Bad stage date');
+      return ContentService.createTextOutput(JSON.stringify(keibaReadStageForecast_(body.date,now))).setMimeType(ContentService.MimeType.JSON);
+    }
     if (['preday_calendar','preday_mark_reference','sokaku_calendar'].includes(body.action)) {
       check = 'preday_calendar_invalid';
       const now = new Date();
       if (Object.keys(body).sort().join(',') !== 'action,date,token' ||
-          !keibaPredayCalendarDayAllowed_(body.date, now)) throw new Error('Bad calendar date');
+          !keibaPredayCalendarDayAllowed_(body.date, now, body.action==='sokaku_calendar'?3:2)) throw new Error('Bad calendar date');
       check = 'preday_calendar_read';
       return ContentService.createTextOutput(JSON.stringify(keibaReadPredayCalendar_(body.date, now,
         body.action === 'preday_mark_reference', body.action === 'sokaku_calendar')))
