@@ -596,10 +596,140 @@ def fetch_preday_mail_calendar(settings, expected_date, *, now, opener=urlopen):
                                    reference=False)
 
 
+WAKUSOKU_SCHEMA = "arc-owner-wakusoku-mark-reference-v1"
+WAKUSOKU_PREFIX = "KEIBA_OWNER_WAKUSOKU_REFERENCE_"
+WAKUSOKU_BRIDGE_FLAG = "KEIBA_OWNER_WAKUSOKU_BRIDGE_ENABLED"
+
+
+def wakusoku_reference_configured(settings):
+    return (settings.get("KEIBA_RENDER_PRIVATE_ONLY") == "1"
+            and settings.get("KEIBA_RENDER_PREVIEW_ONLY") != "1"
+            and settings.get("GITHUB_ACTIONS") != "true"
+            and ((settings.get(WAKUSOKU_BRIDGE_FLAG) == "1" and bridge_enabled(settings))
+                 or any(isinstance(k, str) and re.fullmatch(WAKUSOKU_PREFIX + r"20\d{6}", k)
+                        for k in settings)))
+
+
+def validate_wakusoku_reference(feed, expected_date, *, now):
+    """Only derived numbered candidates from a distinct 枠速 edition.
+    Reuse the strict race/date/mark gate; do not label it 前情 or formal scoring.
+    Partial special-race editions (e.g. Sunday G1) are legitimate.
+    """
+    _check_preday_window(expected_date, now)
+    if (type(feed) is not dict or feed.get("schema") != WAKUSOKU_SCHEMA
+            or not isinstance(feed.get("races"), list) or len(feed["races"]) > 36):
+        raise BridgeUnavailable("Invalid frame bulletin")
+    translated = {**feed, "schema": PREDAY_REFERENCE_SCHEMA, "races": []}
+    for row in feed["races"]:
+        if type(row) is not dict or "reference" not in row:
+            raise BridgeUnavailable("Invalid frame bulletin row")
+        ref = row["reference"]
+        if ref is not None:
+            if (type(ref) is not dict
+                    or ref.get("sourceKind") != "jrdb-wakusoku-mark-derived-candidates"):
+                raise BridgeUnavailable("Invalid frame bulletin source")
+            ref = {**ref, "sourceKind": "jrdb-preday-mark-derived-candidates"}
+        translated["races"].append({**row, "reference": ref})
+    report = validate_preday_mark_reference(translated, expected_date, now=now)
+    return {**report, "sourceKind": "owner-private-numbered-mark-reference",
+            "races": [{**r, "sourceStage": "wakusoku"} for r in report["races"]]}
+
+
+def _read_wakusoku_projection(settings, day, *, now, opener):
+    if not wakusoku_reference_configured(settings):
+        return None
+    selected = _check_preday_window(day, now)
+    key = WAKUSOKU_PREFIX + selected.strftime("%Y%m%d")
+    stored = None
+    if key in settings:
+        try:
+            raw = settings[key]
+            if type(raw) is not str or len(raw.encode("utf-8")) > 24000:
+                raise ValueError()
+            stored = validate_wakusoku_reference(json.loads(raw), day, now=now)
+        except (BridgeUnavailable, ValueError, TypeError, UnicodeError):
+            pass
+    if settings.get(WAKUSOKU_BRIDGE_FLAG) == "1" and bridge_enabled(settings):
+        try:
+            req = Request(settings[BRIDGE_URL], data=json.dumps({
+                "action": "wakusoku_reference", "token": settings[BRIDGE_TOKEN],
+                "date": day}).encode("utf-8"),
+                headers={"Content-Type": "text/plain; charset=utf-8", "Accept": "application/json"},
+                method="POST")
+            with opener(req, timeout=5) as response:
+                raw = response.read(24001)
+            if len(raw) > 24000:
+                raise ValueError()
+            remote = validate_wakusoku_reference(json.loads(raw.decode("utf-8")), day, now=now)
+            if remote["available"]:
+                # Preserve a separately received partial venue edition only
+                # when the live bulletin does not cover that venue.
+                if stored:
+                    tracks = {r["track"] for r in remote["races"]}
+                    extra = [r for r in stored["races"] if r["track"] not in tracks]
+                    if extra and len(tracks | {r["track"] for r in extra}) <= 3:
+                        rows = sorted(remote["races"] + extra,
+                                      key=lambda r: (TRACKS.index(r["track"]), r["race"]))
+                        return _combined_numbered_report(remote, rows)
+                return remote
+            if stored is None:
+                return remote
+        except (BridgeUnavailable, HTTPError, URLError, OSError, ValueError, TypeError, UnicodeError):
+            if stored is None:
+                raise BridgeUnavailable("Frame bulletin unavailable") from None
+    return stored
+
+
+def _combined_numbered_report(base, rows):
+    return {**base, "sourceKind": "owner-private-numbered-mark-reference",
+            "races": rows, "raceCount": len(rows), "available": bool(rows),
+            "venueCount": len({r["track"] for r in rows}),
+            "referenceCount": sum(r["referenceAvailable"] for r in rows),
+            "previewCount": sum(r["preview"] is not None for r in rows)}
+
+
 def fetch_preday_mark_reference(settings, expected_date, *, now, opener=urlopen):
-    """Authenticated read of derived mail candidates with no new JRDB calls."""
-    return _read_preday_projection(settings, expected_date, now=now, opener=opener,
-                                   reference=True)
+    """Prefer actual 前情; use distinct 枠速 only for missing race candidates."""
+    preday_error = None
+    try:
+        preday = _read_preday_projection(settings, expected_date, now=now,
+                                        opener=opener, reference=True)
+    except BridgeUnavailable as exc:
+        preday, preday_error = None, exc
+    try:
+        waku = _read_wakusoku_projection(settings, expected_date, now=now, opener=opener)
+    except BridgeUnavailable:
+        if preday is None:
+            raise preday_error or BridgeUnavailable("Numbered reference unavailable")
+        return preday
+    if waku and waku["available"]:
+        if not preday or not preday["available"]:
+            return waku
+        # Never replace a valid later-stage reference, even if already off.
+        # An absent reference can inherit only an identical numbered race's
+        # earlier bulletin; conflicting time/headcount remains unfilled.
+        rows = {(r["track"], r["race"]): r for r in preday["races"]}
+        tracks = {r["track"] for r in rows.values()}
+        for r in waku["races"]:
+            coord = (r["track"], r["race"])
+            old = rows.get(coord)
+            if old is None:
+                if r["track"] not in tracks and len(tracks) >= 3:
+                    continue
+                tracks.add(r["track"])
+                rows[coord] = r
+            elif (not old["referenceAvailable"] and r["referenceAvailable"]
+                  and old["time"] == r["time"] and old["field"] == r["field"]):
+                rows[coord] = r
+        ordered = sorted(rows.values(), key=lambda r: (TRACKS.index(r["track"]), r["race"]))
+        if any(r.get("sourceStage") == "wakusoku" for r in ordered):
+            return _combined_numbered_report(preday, ordered)
+        return preday
+    if preday is not None:
+        return preday
+    if preday_error is not None:
+        raise preday_error
+    return waku
 
 
 def _fetch_preday_bridge(settings, expected_date, *, now, opener, reference):

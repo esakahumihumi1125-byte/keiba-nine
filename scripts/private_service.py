@@ -188,7 +188,7 @@ from owner_live_notes import parse_live_notes, LiveNoteError, ENV_KEY as OWNER_L
 from owner_mail_bridge import (load_owner_live_notes, BridgeUnavailable, bridge_enabled,
                                fetch_preday_mail_calendar, fetch_preday_mark_reference,
                                stored_preday_reference_configured, fetch_sokaku_calendar,
-                               sokaku_calendar_configured)
+                               sokaku_calendar_configured, wakusoku_reference_configured)
 from owner_race_evidence import decode_evidence, EvidenceError, ENV_KEY as OWNER_EVIDENCE_ENV_KEY
 from owner_result_review import HTML as REVIEW_HTML, JS as REVIEW_JS, CSS as REVIEW_CSS
 from owner_daily_review_snapshot import decode_review, ReviewError, ENV_KEY as OWNER_DAILY_REVIEW_ENV_KEY
@@ -2510,6 +2510,8 @@ def create_app(settings=None):
                     and settings.get('GITHUB_ACTIONS') != 'true'
                     and (bridge_enabled(settings) or stored_preday_reference_configured(settings))):
                 delivery['predayMailCalendarEnabled'] = True
+                delivery['predayMarkReferenceEnabled'] = True
+            if wakusoku_reference_configured(settings):
                 delivery['predayMarkReferenceEnabled'] = True
             if stage_forecast_configured(settings):
                 delivery['stageForecastEnabled'] = True
