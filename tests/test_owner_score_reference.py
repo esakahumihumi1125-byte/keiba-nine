@@ -74,7 +74,9 @@ class OwnerScoreReferenceTests(unittest.TestCase):
     def test_separate_prestart_snapshots_no_postoff_scores(self):
         cache = ScoreReferenceCache()
         self.assertFalse(cache.read(DAY, now=PREDAY)["available"])
+        self.assertFalse(cache.has_snapshot())
         cache.capture(fixture(), now=PREDAY)
+        self.assertTrue(cache.has_snapshot())
         today = fixture(captured=NOW)
         add_ground(today)
         cache.capture(today, now=NOW)
