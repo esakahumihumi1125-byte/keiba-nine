@@ -121,6 +121,57 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
       assert.match(await markPage.locator('.arc-mark-bet').textContent(),/40点.*4,000円/);
       await markPage.screenshot({path:`${screenshotDir}/forecast-mark-${width}.png`,fullPage:true});
       await markPage.close();
+      // Actual staged JS with synthetic Japanese candidate names, before horse numbers exist.
+      const earlyPage=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
+      const earlyNames=['テストカヴァリエール','テストヤブ','テストダイヤノット','テストトライアンフ','テストマイネル','テスト・アルリフラ'];
+      const calendarData={configured:true,available:true,calendar:{
+        schema:'arc-owner-sokaku-calendar-v1',date:day,sourceKind:'owner-private-sokaku-calendar',
+        available:true,raceCount:24,venueCount:2,preparationOnly:true,actualPurchase:false,
+        predictionReady:false,officialJraVerified:false,existingReceiptsChanged:false,newJrdbApiRequests:0,
+        races:markRows.map(r=>({track:r.track,race:r.race,field:r.field,
+          time:String(9+Math.floor((r.race-1)/2)).padStart(2,'0')+':'+((r.race-1)%2?'30':'00'),
+          receivedAt:r.receivedAt,surface:'芝',distance:1600}))}};
+      const stageData={available:true,stage:{schema:'arc-owner-stage-forecast-v1',date:day,
+        early:[{track:'東京',race:5,time:'11:00',field:9,receivedAt:'2026-11-06T06:30:00.000Z',
+          formation:{first:earlyNames.slice(0,2),second:earlyNames,third:earlyNames,points:40}}],
+        final:[],earlyCount:1,finalCount:0,referenceOnly:true,formalScoreReady:false,
+        officialJraVerified:false,actualPurchase:false,existingReceiptsChanged:false,newJrdbApiRequests:0}};
+      await earlyPage.route('**/*',route=>fixtureRoute(route,html));
+      await earlyPage.goto(fixtureOrigin+'/owner-preday-forecast?date='+day);
+      await earlyPage.addStyleTag({content:css});
+      await earlyPage.evaluate(({calendarData,stageData})=>{
+        const RealDate=Date;
+        window.Date=class extends RealDate {
+          constructor(...args){super(...(args.length?args:['2026-11-07T01:00:00Z']));}
+          static now(){return RealDate.parse('2026-11-07T01:00:00Z');}
+        };
+        window.fetch=async url=>({ok:!url.startsWith('/api/owner-preday-mark-reference?'),json:async()=>url.startsWith('/api/owner-preday-forecast')
+          ?{available:false,forecast:null,predayMarkReferenceEnabled:true,sokakuCalendarEnabled:true,stageForecastEnabled:true}
+          :url.startsWith('/api/owner-sokaku-calendar?')?calendarData
+          :url.startsWith('/api/owner-stage-forecast?')?stageData:{available:false}});
+      },{calendarData,stageData});
+      await earlyPage.addScriptTag({content:forecastJS});
+      await earlyPage.locator('#fpMarkRaces button').nth(4).click();
+      await earlyPage.locator('.arc-stage-name-row').first().waitFor({timeout:10000});
+      const nameRows=earlyPage.locator('.arc-stage-name-row');
+      assert.equal(await nameRows.count(),3);
+      for(const [idx,names] of [earlyNames.slice(0,2),earlyNames,earlyNames].entries()){
+        assert.deepEqual(await nameRows.nth(idx).locator('.arc-stage-horse-name').allTextContents(),names);
+      }
+      const nameMetrics=await earlyPage.evaluate(()=>{
+        const pageWidth=document.documentElement.clientWidth;
+        return {width:pageWidth,scroll:document.documentElement.scrollWidth,
+          chips:[...document.querySelectorAll('.arc-stage-horse-name')].map(el=>{
+            const range=document.createRange();range.selectNodeContents(el);
+            const b=el.getBoundingClientRect();return {lineCount:range.getClientRects().length,within:b.left>=0&&b.right<=pageWidth};
+          })};
+      });
+      assert.ok(nameMetrics.scroll<=nameMetrics.width,'name-stage horizontal overflow at '+width);
+      assert.equal(nameMetrics.chips.length,14);
+      assert.ok(nameMetrics.chips.every(c=>c.lineCount===1&&c.within),'ordinary horse names stay whole at '+width);
+      assert.match(await earlyPage.locator('.arc-stage-name-total').textContent(),/40点.*4,000円/);
+      await earlyPage.screenshot({path:`${screenshotDir}/forecast-early-${width}.png`,fullPage:true});
+      await earlyPage.close();
       const settings = JSON.parse(execFileSync('python', ['-c', 'import json; from scripts.owner_gmail_setup_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'], {encoding:'utf8'}));
       await page.setContent(settings.html);
       await page.addStyleTag({content:settings.css});

@@ -413,8 +413,8 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  // Stage data with synthetic names and final marks. Never write records.
  const initial={available:true,stage:{schema:'arc-owner-stage-forecast-v1',date:today,
    early:[{track:'東京',race:1,time:'12:00',field:9,receivedAt:'2026-11-06T06:30:00.000Z',
-    formation:{first:['テストア','テストイ'],second:['テストア','テストイ','テストウ'],
-      third:['テストア','テストイ','テストウ'],points:4}}],
+    formation:{first:['テスト・ナガイウマノナマエ','テストイ'],second:['テスト・ナガイウマノナマエ','テストイ','テストウ'],
+      third:['テスト・ナガイウマノナマエ','テストイ','テストウ'],points:4}}],
     final:[],earlyCount:1,finalCount:0,referenceOnly:true,formalScoreReady:false,
     officialJraVerified:false,actualPurchase:false,existingReceiptsChanged:false,newJrdbApiRequests:0}};
  const stageCalendar={...plannedData,calendar:{...plannedData.calendar,
@@ -426,7 +426,21 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  await tick();
  earlyView.$('fpMarkRaces').children[4].onclick();
  const earlyCard=earlyView.$('fpMarkCard').children[0];
- assert.ok(earlyCard.children.some(x=>x.className==='bet arc-stage-forecast'));
+ const earlyFormation=earlyCard.children.find(x=>x.className==='bet arc-stage-forecast');
+ assert.ok(earlyFormation);
+ assert.equal(earlyFormation.children[0].textContent,'3連単 フォーメーション');
+ assert.match(earlyFormation.children[1].textContent,/想確.*初期予想/);
+ const expected=earlyData.stage.early[0].formation;
+ const nameRows=earlyFormation.children.filter(x=>x.className==='line arc-stage-name-row');
+ assert.equal(nameRows.length,3,'each rank has a separate name row');
+ for(const [index,key] of ['first','second','third'].entries()){
+  const [label,names]=nameRows[index].children;
+  assert.equal(label.textContent,(index+1)+'着');
+  assert.equal(names.className,'arc-stage-horse-names');
+  assert.deepEqual(names.children.map(x=>x.textContent),expected[key],'one full name per chip, in original order');
+  assert.ok(names.children.every(x=>x.className==='arc-stage-horse-name'));
+ }
+ assert.deepEqual(earlyFormation.children.find(x=>x.className==='arc-formation-total arc-stage-name-total').children.map(x=>x.textContent),['4点','仮想 400円']);
  assert.equal(earlyView.writes.length,0);
  const finalData={available:true,stage:{...initial.stage,early:[],earlyCount:0,final:[{
    track:'東京',race:1,time:'12:00',receivedAt:'2026-11-07T02:45:00.000Z',observedAt:'11:45',
