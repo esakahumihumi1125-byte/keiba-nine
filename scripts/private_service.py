@@ -16,6 +16,7 @@ from urllib.parse import parse_qs
 from pathlib import Path
 from arc_race_track_motion import SCENE_HTML, SCENE_CSS
 from arc_owner_brand import horse_mark, HORSE_MARK_PNG, HORSE_MARK_SOURCE
+from arc_owner_home_icon import HOME_ICON_SOURCE, HOME_ICON_PNG, with_home_icon
 from owner_session_auth import (owner_credentials_match, session_cookie, session_cookie_valid,
                                 new_login_form_csrf, login_form_csrf_valid)
 
@@ -1340,8 +1341,10 @@ def create_app(settings=None):
                     and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'
                     and environ.get('REQUEST_METHOD', 'GET') == 'GET'):
                 visual_path = environ.get('PATH_INFO', '/')
-                if content_type.startswith('text/html') and visual_path in _OWNER_NAV_PAGES:
-                    data = _owner_visual_shell(visual_path, data)
+                if content_type.startswith('text/html'):
+                    if visual_path in _OWNER_NAV_PAGES:
+                        data = _owner_visual_shell(visual_path, data)
+                    data = with_home_icon(data)
                 elif content_type.startswith('text/css') and visual_path in _OWNER_NAV_STYLES:
                     data += _OWNER_NAV_CSS
             if content_type.startswith('application/json'):
@@ -1378,6 +1381,14 @@ def create_app(settings=None):
         # password. It is not a second password and never reaches JavaScript.
         valid_cookie = session_cookie_valid(environ.get('HTTP_COOKIE', ''), expected)
         valid = valid_basic or valid_cookie
+        if (method == 'GET' and path == HOME_ICON_SOURCE
+                and not environ.get('QUERY_STRING', '')
+                and settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
+                and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'):
+            # iOS may fetch the install icon without a Safari session cookie.
+            # Only fixed original artwork is public; every owner data route
+            # and the separate protected header logo retain existing auth.
+            return response('200 OK', HOME_ICON_PNG, 'image/png')
         if method == 'GET' and path == '/live-revision' and not environ.get('QUERY_STRING', ''):
             # Public GitHub source is already readable. Return ONLY its 12-char
             # build ID, never account status, provider keys, owner data, race

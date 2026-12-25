@@ -48,6 +48,40 @@ class PrivateServiceTests(unittest.TestCase):
         self.assertEqual(denied['status'], '401 Unauthorized')
         self.assertNotIn('WWW-Authenticate', denied['headers'])
 
+    def test_private_owner_home_icon_is_public_artwork_only(self):
+        import hashlib
+        import struct
+        app = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1"})
+        path = "/arc-owner-home-icon-20261225.png"
+        icon = call(app, path, auth="")
+        self.assertEqual(icon["status"], "200 OK")
+        self.assertEqual(icon["headers"]["Content-Type"], "image/png")
+        self.assertEqual(icon["body"][:8], bytes.fromhex("89504e470d0a1a0a"))
+        self.assertEqual(struct.unpack(">II", icon["body"][16:24]), (180, 180))
+        self.assertEqual(hashlib.sha256(icon["body"]).hexdigest(),
+                         "2cd1dbbafc63e0b3b4926980a1b32ee59c6bb350810182687f925d960e1c2320")
+        self.assertEqual(int(icon["headers"]["Content-Length"]), len(icon["body"]))
+        self.assertEqual(call(app, path)["body"], icon["body"])
+        self.assertEqual(call(app, path, auth="", QUERY_STRING="x=1")["status"], "401 Unauthorized")
+        self.assertEqual(call(app, path, auth="", method="POST")["status"], "401 Unauthorized")
+        self.assertEqual(call(app, path, auth="", **{"wsgi.url_scheme": "http"})["status"],
+                         "426 Upgrade Required")
+        self.assertEqual(call(self.app, path, auth="")["status"], "401 Unauthorized")
+        preview = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                              "KEIBA_RENDER_PREVIEW_ONLY": "1"})
+        self.assertEqual(call(preview, path, auth="")["status"], "401 Unauthorized")
+        for entry, auth in (("/", AUTH), ("/owner-preday-forecast", AUTH), ("/login", "")):
+            page = call(app, entry, auth=auth)
+            self.assertEqual(page["status"], "200 OK")
+            self.assertEqual(page["body"].count(
+                b'<link rel="apple-touch-icon" sizes="180x180" href="' + path.encode() + b'">'), 1)
+            self.assertIn(b'name="apple-mobile-web-app-title"', page["body"])
+        self.assertNotIn(path.encode(), call(self.app, "/owner-preday-forecast")["body"])
+        self.assertNotIn(path.encode(), call(preview, "/owner-preday-forecast")["body"])
+        self.assertEqual(call(app, "/owner-preday-forecast", auth="")["status"], "303 See Other")
+        self.assertEqual(call(app, "/owner-brand-horse.png", auth="")["status"], "401 Unauthorized")
+        self.assertEqual(call(app, "/api/status", auth="")["status"], "401 Unauthorized")
+
     def test_anonymous_live_revision_reports_only_public_build_identity(self):
         sha = "a" * 40
         app = create_app({
