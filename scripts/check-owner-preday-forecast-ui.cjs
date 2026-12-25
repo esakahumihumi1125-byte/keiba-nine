@@ -35,11 +35,12 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null,stage=null,scoreReference=null){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null,stage=null,scoreReference=null,scoreMemoCache=null,scoreRestore=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[],navigations=[];
  let clock=TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
  if(cache!==null)store.set(KEY,cache);
+ if(scoreMemoCache!==null)store.set('arc-owner-score-memo-v1',scoreMemoCache);
  if(attemptedDay)store.set('arc-owner-preday-auto-route-day-v1',attemptedDay);
  const node=()=>({textContent:'',value:'',files:[],children:[],checked:false,
   onclick:null,onchange:null,setAttribute(k,v){this[k]=v},append(...a){this.children.push(...a)},
@@ -50,6 +51,7 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
    calls.push({url,options});
+   if(url==='/api/owner-score-reference-restore')return {ok:!!scoreRestore,status:scoreRestore?200:400,json:async()=>scoreRestore};
    if(url.startsWith('/api/owner-score-reference?'))return {ok:!!scoreReference,json:async()=>scoreReference};
    if(url.startsWith('/api/owner-stage-forecast?'))return {ok:!!stage,json:async()=>stage};
    if(url.startsWith('/api/owner-chat-alpha?'))return {ok:!!chatAlpha,json:async()=>chatAlpha};
@@ -568,6 +570,23 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.ok(scoredCard().children.some(x=>x.className==='arc-score-reference-note'&&x.textContent.includes('44.8点分')));
  assert.ok(!scored.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
  assert.equal(scored.writes.length,0);
+ const memoKey='arc-owner-score-memo-v1';
+ const withMemo={...scoreDoc,memo:{payload:'synthetic signed reference',signature:'a'.repeat(64)}};
+ const savedMemo=boot(false,null,data(),null,null,null,null,null,null,null,null,markData,null,null,null,withMemo);
+ await tick();
+ const localMemo=savedMemo.store.get(memoKey);
+ assert.deepEqual(JSON.parse(localMemo),[{date:today,memo:withMemo.memo}]);
+ const restarted=boot(false,null,data(),null,null,null,null,null,null,null,null,markData,null,null,null,null,localMemo,withMemo);
+ await tick();
+ const restoreCall=restarted.calls.find(x=>x.url==='/api/owner-score-reference-restore');
+ assert.equal(restoreCall.options.method,'POST');
+ assert.deepEqual(JSON.parse(restoreCall.options.body),{date:today,memo:withMemo.memo});
+ const restoredTable=restarted.$('fpMarkCard').children[0].children.find(n=>n.className==='arc-rank-table arc-mark-rank');
+ assert.deepEqual(restoredTable.children[1].children[0].children.slice(2).map(x=>x.textContent),['本命','11.0','13.0','+2.0']);
+ const rejected=boot(false,null,data(),null,null,null,null,null,null,null,null,markData,null,null,null,null,localMemo);
+ await tick();
+ assert.equal(rejected.store.has(memoKey),false);
+ assert.ok(!rejected.$('fpMarkCard').children[0].children.some(x=>x.className==='arc-score-reference-note'));
  // Different observed factors must not be subtracted, even when the same horse matches.
  scoreDoc.daytime.races[0].factors=['training','ground'];scoreDoc.daytime.races[0].maximum=42.86;
  scored.poll();await tick();
