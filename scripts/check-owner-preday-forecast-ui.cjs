@@ -463,7 +463,8 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.deepEqual(candidates.children[1].children.map(x=>x.children[1].textContent),candidateNames);
  for(const [i,tr] of candidates.children[1].children.entries()){
   assert.equal(tr.children[0].children[0].textContent,'候'+(i+1));
-  assert.ok(tr.children.slice(2).every(x=>x.textContent==='—'),'no invented score');
+  assert.equal(tr.children[2].textContent,['本命','対抗','単穴'][i]||'相手');
+  assert.ok(tr.children.slice(3).every(x=>x.textContent==='—'),'no invented score');
  }
  const nameRows=earlyFormation.children.filter(x=>x.className==='line arc-stage-name-row');
  assert.equal(nameRows.length,3,'each rank has a separate candidate ID row');
@@ -479,6 +480,37 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.deepEqual(earlyFormation.children.find(x=>x.className==='arc-formation-total arc-stage-name-total').children.map(x=>x.textContent),['4点','仮想 400円']);
  assert.match(earlyView.$('fpSummary').textContent,/先行予想 1R/);
  assert.equal(earlyView.writes.length,0);
+ // A malformed/unavailable preday mark for one race must preserve the
+ // still-matching early reference, but never colour the candidate IDs.
+ const partialMark={...markData,reference:{...markData.reference,referenceCount:23,previewCount:23,
+  races:markRows.map(r=>r.track==='東京'&&r.race===5?
+   {...r,time:'11:00',referenceAvailable:false,preview:null,status:'mark_reference_unavailable'}:r)}};
+ const partialView=boot(false,null,data(),null,null,null,null,null,null,null,null,partialMark,plannedData,null,earlyData);
+ await tick();
+ partialView.$('fpMarkRaces').children[4].onclick();
+ const getPartialCard=()=>partialView.$('fpMarkCard').children[0];
+ assert.ok(getPartialCard().children.some(x=>x.textContent.includes('前情受信・前日印未確認｜想確参考')));
+ assert.ok(getPartialCard().children.some(x=>x.className==='arc-rank-table arc-stage-rank arc-stage-rank-names'));
+ assert.ok(!JSON.stringify(getPartialCard()).includes('arc-frame-'));
+ assert.match(partialView.$('fpMarkStatus').textContent,/想確参考 1R/);
+ assert.equal(partialView.$('fpMarkVenues').children.length,2);
+ assert.equal(partialView.$('fpMarkRaces').children.length,12);
+ const target=partialMark.reference.races.find(r=>r.track==='東京'&&r.race===5);
+ // A field mismatch cannot inherit names from the older forecast.
+ target.field=8;partialView.poll();await tick();
+ assert.ok(!getPartialCard().children.some(x=>x.className==='arc-rank-table arc-stage-rank arc-stage-rank-names'));
+ assert.ok(getPartialCard().children.some(x=>x.textContent.includes('前日印または全頭照合が未確認')));
+ // On the next validated delivery, switch the same selected race to real numbers.
+ target.field=9;target.referenceAvailable=true;target.status='prestart_reference';
+ target.preview=markRows.find(r=>r.track==='東京'&&r.race===5).preview;
+ partialMark.reference.referenceCount=24;partialMark.reference.previewCount=24;
+ partialView.poll();await tick();
+ assert.match(getPartialCard().children[0].textContent,/5R/);
+ const switched=getPartialCard().children.find(x=>x.className==='arc-rank-table arc-mark-rank');
+ assert.ok(switched);checkFrameChips(switched,getPartialCard().children.find(x=>x.className==='bet arc-mark-bet'),9);
+ assert.ok(!getPartialCard().children.some(x=>x.className==='arc-rank-table arc-stage-rank arc-stage-rank-names'));
+ assert.equal(partialView.writes.length,0);
+
  const finalData={available:true,stage:{...initial.stage,early:[],earlyCount:0,final:[{
    track:'東京',race:1,time:'12:00',receivedAt:'2026-11-07T02:45:00.000Z',observedAt:'11:45',
    paddock:[5,4,2],formation:{first:[5,4],second:[5,4,2,1,3,6],third:[5,4,2,1,3,6],points:40}}],finalCount:1}};
@@ -490,6 +522,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.ok(finalRanking);
  assert.deepEqual(finalRanking.children[1].children.map(x=>x.children[1].children[0].textContent),['5','4','2','1','3','6']);
  checkFrameChips(finalRanking,finalCard.children.find(x=>x.className==='bet arc-stage-forecast'),9);
+ assert.deepEqual(finalRanking.children[1].children.map(r=>r.children[2].textContent),['本命','対抗','単穴','相手','相手','相手']);
  assert.ok(finalCard.children.some(x=>x.className==='bet arc-stage-forecast'&&x.children[0].textContent==='3連単 フォーメーション'));
  assert.ok(finalCard.children.some(x=>x.children[0]?.textContent.includes('前日予想との比較')));
  assert.equal(finalView.writes.length,0);
@@ -505,9 +538,10 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(markTable.className,'arc-rank-table arc-mark-rank');
  assert.deepEqual(markTable.children[0].children[0].children.map(n=>n.textContent),['候補','馬番','評価','前日点','直前点','変動']);
  assert.equal(markTable.children[1].children.length,6);
+ assert.deepEqual(markTable.children[1].children.map(r=>r.children[2].textContent),['本命','対抗','単穴','相手','相手','相手']);
  checkFrameChips(markTable,markCard.children[3],9);
  for(const row of markTable.children[1].children){
-  assert.equal(row.children[2].textContent,'未評価');
+  assert.ok(['本命','対抗','単穴','相手'].includes(row.children[2].textContent));
   assert.deepEqual(row.children.slice(3).map(n=>n.textContent),['—','—','—']);
  }
  assert.equal(markCard.children[3].children[0].textContent,'3連単 フォーメーション');
