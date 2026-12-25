@@ -39,7 +39,7 @@ def _minute(value):
     return h * 60 + m
 
 
-def validate_bridge_feed(feed, expected_date, race_times, *, partial_calendar=False):
+def validate_bridge_feed(feed, expected_date, race_times, *, partial_calendar=False, isolated_calendar_keys=()):
     """Reject records for the wrong race, date, or late-arriving mail.
 
     race_times is derived from the owner-authenticated pre-day forecast or
@@ -72,6 +72,8 @@ def validate_bridge_feed(feed, expected_date, race_times, *, partial_calendar=Fa
                 or not isinstance(observed, str) or not _TIME.fullmatch(observed)
                 or race_times.get((track, race)) != start
                 or not 0 <= _minute(observed) <= _minute(start) - 2):
+            if (track, race) in isolated_calendar_keys:
+                continue
             raise BridgeUnavailable("Wrong start or after-start mail")
         going = r.get("ground")
         if going not in ("良", "稍重", "重", "不良", "未確認"):
@@ -97,7 +99,7 @@ def validate_bridge_feed(feed, expected_date, race_times, *, partial_calendar=Fa
 
 
 def fetch_mail_brief(settings, expected_date, race_times, opener=urlopen, *,
-                     partial_calendar=False):
+                     partial_calendar=False, isolated_calendar_keys=()):
     """Make a short server-only POST. The browser never receives the token."""
     if not bridge_enabled(settings):
         return None
@@ -120,7 +122,8 @@ def fetch_mail_brief(settings, expected_date, race_times, opener=urlopen, *,
         if isinstance(doc, dict) and doc.get("ok") is False:
             raise BridgeUnavailable("Remote rejected request")
         return validate_bridge_feed(doc, expected_date, race_times,
-                                    partial_calendar=partial_calendar)
+                                    partial_calendar=partial_calendar,
+                                    isolated_calendar_keys=isolated_calendar_keys)
     except HTTPError as exc:
         # Report only a coarse HTTP status category, never response bodies,
         # redirected URLs, credentials, or private request content.
@@ -206,6 +209,8 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen, now=None):
     issue = None
     calendar_count = matched_count = None
     mail_calendar_count = 0
+    waku_calendar_count = 0
+    waku_keys = set()
     if configured:
         try:
             from owner_forecast_delivery import (decode_plain_owner_snapshot,
@@ -259,13 +264,32 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen, now=None):
                         times[key] = row["time"]
                         mail_fields[key] = row["field"]
                     mail_calendar_count = len(mail_fields)
+            # A validated numbered frame bulletin is a weaker, same-day
+            # calendar. It supplements missing races without replacing the
+            # preday edition or independently verified records.
+            if use_mail_calendar and len(times) < 36 and wakusoku_reference_configured(settings):
+                try:
+                    waku = _read_wakusoku_projection(settings, today, now=current_clock, opener=opener)
+                except (BridgeUnavailable, ValueError):
+                    waku = None
+                if waku and waku["available"]:
+                    for row in waku["races"]:
+                        key = (row["track"], row["race"])
+                        if (key in times or key in conflicts or len(times) >= 36
+                                or not row["referenceAvailable"]):
+                            continue
+                        times[key] = row["time"]
+                        mail_fields[key] = row["field"]
+                        waku_keys.add(key)
+                    waku_calendar_count = len(waku_keys)
             if len(times) > 36:
                 raise BridgeUnavailable("Invalid race calendar size")
             calendar_count = len(times)
             if not times:
                 raise BridgeUnavailable("No matching race calendar")
             remote = fetch_mail_brief(settings, today, times, opener=opener,
-                                     partial_calendar=partial_calendar)
+                                     partial_calendar=partial_calendar,
+                                     isolated_calendar_keys=waku_keys)
             # For the new mail-only coordinates, the preday headcount is the
             # bounded same-race roster for validating the mini-mail numbers.
             # Ignore a conflicting paddock record locally, not every other R.
@@ -313,7 +337,8 @@ def load_owner_live_notes(settings, *, today=None, opener=urlopen, now=None):
                      "issue": issue, "autoChangesToPicks": False,
                      "calendarRaceCount": calendar_count,
                      "matchedMailRaceCount": matched_count,
-                     "predayMailCalendarSupplementCount": mail_calendar_count}
+                     "predayMailCalendarSupplementCount": mail_calendar_count,
+                     "wakusokuCalendarSupplementCount": waku_calendar_count}
 
 
 
