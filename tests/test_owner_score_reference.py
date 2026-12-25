@@ -1,0 +1,115 @@
+"""Synthetic fixture tests for the read-only normalized score projection."""
+from copy import deepcopy
+from datetime import datetime
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from owner_score_reference import build_score_snapshot, ScoreReferenceCache
+from test_owner_seven_factor_coverage import example
+
+DAY = "2099-01-01"
+PREDAY = datetime.fromisoformat("2098-12-31T16:00:00+09:00")
+NOW = datetime.fromisoformat("2099-01-01T09:30:00+09:00")
+AFTER = datetime.fromisoformat("2099-01-01T12:00:00+09:00")
+
+
+def fixture(captured=PREDAY):
+    data = example()
+    data["automaticFactorScores"]["capturedAt"] = captured.isoformat()
+    return data
+
+
+def add_ground(data, numbers=(1, 2, 3, 4)):
+    for horse in data["automaticFactorScores"]["races"][0]["horses"]:
+        if horse["number"] in numbers:
+            horse["factors"]["ground"] = {
+                "score": 80, "points": 9.6, "weight": 12, "grade": "A"}
+
+
+class OwnerScoreReferenceTests(unittest.TestCase):
+    def test_approved_normalization_no_missing_fill_or_source_mutation(self):
+        src = fixture()
+        old = deepcopy(src)
+        snapshot = build_score_snapshot(src, now=PREDAY)
+        self.assertEqual(src, old)
+        self.assertEqual(snapshot["kind"], "preday")
+        self.assertEqual(len(snapshot["races"]), 1)
+        row = snapshot["races"][0]
+        self.assertEqual(row["field"], 4)
+        self.assertEqual(row["maximum"], 74.29)
+        self.assertEqual(row["horses"][0], {"number": 1, "points": 61.9})
+        self.assertNotIn("ground", row["factors"])
+        self.assertNotIn("pedigree", row["factors"])
+        # Actual available ground is reweighted from legacy 12 to approved 15.
+        add_ground(src)
+        row = build_score_snapshot(src, now=PREDAY)["races"][0]
+        self.assertEqual(row["maximum"], 88.57)
+        self.assertEqual(row["horses"][0]["points"], 73.33)
+        self.assertIn("ground", row["factors"])
+
+    def test_only_common_factors_same_numbered_roster(self):
+        src = fixture()
+        add_ground(src, numbers=(1, 2, 3))
+        row = build_score_snapshot(src, now=PREDAY)["races"][0]
+        self.assertNotIn("ground", row["factors"])
+        self.assertEqual(row["horses"][0]["points"], 61.9)
+        for horses in (src["races"][0]["runners"],
+                       src["tenFactorPreview"]["races"][0]["horses"],
+                       src["automaticFactorScores"]["races"][0]["horses"]):
+            horses[3]["number"] = 5
+        self.assertEqual(build_score_snapshot(src, now=PREDAY)["races"], [])
+
+    def test_invalid_source_or_after_off_never_reconstructs_score(self):
+        src = fixture()
+        src["automaticFactorScores"]["races"][0]["horses"][0]["factors"]["pace"]["points"] = 99
+        self.assertEqual(build_score_snapshot(src, now=PREDAY)["races"], [])
+        self.assertEqual(build_score_snapshot(fixture(), now=AFTER)["races"], [])
+        with self.assertRaises(ValueError):
+            build_score_snapshot(fixture(captured=NOW), now=PREDAY)
+
+    def test_separate_prestart_snapshots_no_postoff_scores(self):
+        cache = ScoreReferenceCache()
+        self.assertFalse(cache.read(DAY, now=PREDAY)["available"])
+        cache.capture(fixture(), now=PREDAY)
+        today = fixture(captured=NOW)
+        add_ground(today)
+        cache.capture(today, now=NOW)
+        received = cache.read(DAY, now=NOW)
+        self.assertTrue(received["available"])
+        self.assertEqual(received["preday"]["races"][0]["maximum"], 74.29)
+        self.assertEqual(received["daytime"]["races"][0]["maximum"], 88.57)
+        self.assertTrue(received["researchOnly"])
+        self.assertFalse(received["formalScoreReady"])
+        self.assertEqual(received["newProviderRequests"], 0)
+        self.assertFalse(cache.read(DAY, now=AFTER)["available"])
+        with self.assertRaises(ValueError):
+            cache.read("2098-12-31", now=NOW)
+
+    def test_authenticated_route_reads_existing_cache_without_provider(self):
+        from test_private_service import call, SETTINGS
+        from private_service import create_app
+        cache = ScoreReferenceCache()
+        cache.capture(fixture(), now=PREDAY)
+        with (patch("private_service.ScoreReferenceCache", return_value=cache),
+              patch("private_service._now_in_jst", return_value=NOW.isoformat()),
+              patch("private_service.fetch_race_program") as provider):
+            app = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                              "JRDB_PRIVATE_ENABLED": "1"})
+            params = {"QUERY_STRING": "date=" + DAY}
+            denied = call(app, "/api/owner-score-reference", auth="", **params)
+            self.assertEqual(denied["status"], "401 Unauthorized")
+            good = call(app, "/api/owner-score-reference", **params)
+            self.assertEqual(good["status"], "200 OK")
+            self.assertEqual(json.loads(good["body"])["preday"]["races"][0]["maximum"], 74.29)
+            self.assertIn("no-store", good["headers"]["Cache-Control"])
+            provider.assert_not_called()
+            disabled = create_app(SETTINGS)
+            self.assertEqual(call(disabled, "/api/owner-score-reference", **params)["status"], "404 Not Found")
+
+
+if __name__ == "__main__":
+    unittest.main()
