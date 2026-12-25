@@ -56,7 +56,7 @@ class PrivateServiceTests(unittest.TestCase):
         icon = call(app, path, auth="")
         self.assertEqual(icon["status"], "200 OK")
         self.assertEqual(icon["headers"]["Content-Type"], "image/png")
-        self.assertEqual(icon["body"][:8], b"\\x89PNG\\r\\n\\x1a\\n")
+        self.assertEqual(icon["body"][:8], bytes.fromhex("89504e470d0a1a0a"))
         self.assertEqual(struct.unpack(">II", icon["body"][16:24]), (180, 180))
         self.assertEqual(hashlib.sha256(icon["body"]).hexdigest(),
                          "2cd1dbbafc63e0b3b4926980a1b32ee59c6bb350810182687f925d960e1c2320")
