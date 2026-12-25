@@ -404,6 +404,60 @@ class LivePredayCalendarSupplementTests(unittest.TestCase):
         self.assertFalse(notes["officialJraVerified"])
         self.assertFalse(sync["autoChangesToPicks"])
 
+    def test_wakusoku_calendar_supplements_only_missing_live_races(self):
+        now = datetime.fromisoformat("2026-11-08T09:30:00+09:00")
+        received = "2026-11-07T06:30:00.000Z"
+        ref = {"sourceKind": "jrdb-wakusoku-mark-derived-candidates",
+               "lead": 2, "next": 4, "third": 5, "support": [1, 3, 6]}
+        waku = {"ok": True, "schema": WAKUSOKU_SCHEMA, "date": DATE,
+                "referenceCount": 4, "races": [
+                    {"track": track, "race": race, "time": time, "field": field,
+                     "receivedAt": received, "reference": ref}
+                    for track, race, time, field in [
+                         ("福島", 1, "09:45", 9), ("福島", 2, "10:15", 6),
+                         ("福島", 3, "10:45", 9), ("東京", 1, "10:05", 9)]]}
+        preday = {"ok": True, "schema": PREDAY_CALENDAR_SCHEMA, "date": DATE,
+                  "races": [{"track": "東京", "race": 1, "time": "09:55",
+                             "field": 9, "receivedAt": received}]}
+        settings = {**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                    BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN,
+                    WAKUSOKU_PREFIX + DATE.replace("-", ""): json.dumps(waku)}
+        message = feed()
+        base = message["races"][0]
+        message["races"].extend([
+            dict(base, race=2, time="10:15", paddock=[7]),
+            dict(base, race=3, time="10:50"),
+            dict(base, track="東京", time="09:55")])
+        calls = []
+        def opener(request, timeout):
+            action = json.loads(request.data)["action"]
+            calls.append(action)
+            return FakeResponse(preday if action == "preday_calendar" else message)
+        with (patch("owner_mail_bridge._archived_race_times", return_value={}),
+              patch("owner_mail_bridge._research79_race_times", return_value={})):
+            notes, sync = load_owner_live_notes(settings, today=DATE, now=now, opener=opener)
+        self.assertEqual(calls, ["preday_calendar", "read"])
+        self.assertEqual(sync["calendarRaceCount"], 4)
+        self.assertEqual(sync["predayMailCalendarSupplementCount"], 1)
+        self.assertEqual(sync["wakusokuCalendarSupplementCount"], 3)
+        self.assertEqual(sync["matchedMailRaceCount"], 2)
+        self.assertEqual({(r["track"], r["race"], r["time"]) for r in notes["races"]},
+                         {("福島", 1, "09:45"), ("東京", 1, "09:55")})
+        self.assertFalse(sync["autoChangesToPicks"])
+        self.assertFalse(notes["officialJraVerified"])
+        calls.clear()
+        def old_opener(request, timeout):
+            action = json.loads(request.data)["action"]
+            calls.append(action)
+            return FakeResponse({"ok": False} if action == "preday_calendar" else feed())
+        with (patch("owner_mail_bridge._archived_race_times", return_value={}),
+              patch("owner_mail_bridge._research79_race_times", return_value={})):
+            notes, sync = load_owner_live_notes(settings, today=DATE, now=now, opener=old_opener)
+        self.assertEqual(calls, ["preday_calendar", "read"])
+        self.assertEqual(sync["wakusokuCalendarSupplementCount"], 4)
+        self.assertEqual(sync["matchedMailRaceCount"], 1)
+        self.assertEqual(notes["races"][0]["paddock"], [3, 4, 5])
+
     def test_unupdated_gas_does_not_block_existing_verified_calendar(self):
         now = datetime.fromisoformat("2026-11-08T09:30:00+09:00")
         settings = {**SETTINGS, BRIDGE_URL: URL, BRIDGE_TOKEN: TOKEN}
