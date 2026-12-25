@@ -1,6 +1,30 @@
 'use strict';
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const js=fs.readFileSync('/tmp/keiba-owner-preday-forecast.js','utf8');
+const frameForHorse=vm.runInNewContext(js.slice(js.indexOf('function frameForHorse('),js.indexOf('function numberChip('))+';frameForHorse');
+// Explicit independent expected values, including the outer triple frames.
+const framesByField={
+  3:'123',4:'1234',5:'12345',6:'123456',7:'1234567',8:'12345678',
+  9:'123456788',10:'1234567788',11:'12345667788',12:'123455667788',
+  13:'1234455667788',14:'12334455667788',15:'122334455667788',
+  16:'1122334455667788',17:'11223344556677888',18:'112233445566777888'
+};
+for(const [field,want] of Object.entries(framesByField)){
+ const n=Number(field);
+ assert.equal(Array.from({length:n},(_,i)=>frameForHorse(i+1,n)).join(''),want);
+}
+for(const [n,f] of [[0,9],[10,9],[1,null],[1,19],[1,2],[1.5,8],['1',8],[1,'8']])assert.equal(frameForHorse(n,f),null);
+function checkFrameChips(table,formation,field){
+ const want=Object.fromEntries([...framesByField[field]].map((frame,i)=>[i+1,'arc-horse-number arc-frame-'+frame]));
+ for(const row of table.children[1].children){
+  const chip=row.children[1].children[0];
+  assert.equal(chip.className,want[chip.textContent]);
+  assert.match(chip['aria-label'],/番 [1-8]枠/);
+ }
+ for(const row of formation.children.filter(x=>x.className==='line')){
+  for(const chip of row.children[1].children)assert.equal(chip.className,want[chip.textContent]);
+ }
+}
 const KEY='keiba-nine-owner-preday-analysis-v1';
 class TestDate extends Date {constructor(...args){super(...(args.length?args:['2026-11-07T01:00:00Z']));}static now(){return Date.parse('2026-11-07T01:00:00Z');}}
 const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
@@ -428,6 +452,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  const earlyCard=earlyView.$('fpMarkCard').children[0];
  const earlyFormation=earlyCard.children.find(x=>x.className==='bet arc-stage-forecast');
  assert.ok(earlyFormation);
+ assert.ok(!JSON.stringify(earlyCard).includes('arc-frame-'),'候補ID must not masquerade as a frame');
  assert.equal(earlyFormation.children[0].textContent,'3連単 フォーメーション');
  const expected=earlyData.stage.early[0].formation;
  const candidateNames=[...new Set([...expected.first,...expected.second,...expected.third])];
@@ -464,6 +489,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  const finalRanking=finalCard.children.find(x=>x.className==='arc-rank-table arc-stage-rank arc-mark-rank');
  assert.ok(finalRanking);
  assert.deepEqual(finalRanking.children[1].children.map(x=>x.children[1].children[0].textContent),['5','4','2','1','3','6']);
+ checkFrameChips(finalRanking,finalCard.children.find(x=>x.className==='bet arc-stage-forecast'),9);
  assert.ok(finalCard.children.some(x=>x.className==='bet arc-stage-forecast'&&x.children[0].textContent==='3連単 フォーメーション'));
  assert.ok(finalCard.children.some(x=>x.children[0]?.textContent.includes('前日予想との比較')));
  assert.equal(finalView.writes.length,0);
@@ -479,6 +505,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(markTable.className,'arc-rank-table arc-mark-rank');
  assert.deepEqual(markTable.children[0].children[0].children.map(n=>n.textContent),['候補','馬番','評価','前日点','直前点','変動']);
  assert.equal(markTable.children[1].children.length,6);
+ checkFrameChips(markTable,markCard.children[3],9);
  for(const row of markTable.children[1].children){
   assert.equal(row.children[2].textContent,'未評価');
   assert.deepEqual(row.children.slice(3).map(n=>n.textContent),['—','—','—']);
