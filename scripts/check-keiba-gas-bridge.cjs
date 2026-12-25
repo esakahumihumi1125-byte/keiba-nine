@@ -8,7 +8,7 @@ class TestDate extends Date {
  static now(){return Date.parse(now);}
 }
 const db=new Map(),books=new Map(),calendarCache=new Map();
-let calendarMessages=[],calendarSearches=0,sokakuMessages=[],sokakuSearches=0;
+let calendarMessages=[],calendarSearches=0,sokakuMessages=[],sokakuSearches=0,wakuMessages=[];
 const props={
  getProperty:k=>db.get(k)||null,
  setProperty:(k,v)=>db.set(k,v),
@@ -45,6 +45,7 @@ const ctx={
  CacheService:{getScriptCache:()=>({get:k=>calendarCache.get(k)||null,
   put:(k,v,ttl)=>{assert.ok([60,300,900].includes(ttl));calendarCache.set(k,v);}})},
  GmailApp:{search:(q,start,count)=>{
+  if(q.includes('subject:枠速')){assert.equal(start,0);assert.equal(count,24);return [{getMessages:()=>wakuMessages}];}
   if(q.includes('subject:想確')){assert.equal(start,0);assert.equal(count,24);sokakuSearches++;return [{getMessages:()=>sokakuMessages}];}
   if(q.includes('subject:前情')){
    assert.equal(start,0);assert.equal(count,24);calendarSearches++;
@@ -175,6 +176,26 @@ assert.equal(stages.final[0].lead,3);
 assert.equal(stages.final[0].paddock.join(','),'3,4,5');
 assert.equal(stages.early[0].lead,names[0]);
 assert.equal(post({action:'stage_forecasts',date:'2026-11-08',token:'wrong'}).ok,false);
+// Synthetic 枠速 has an optional race name, a B flag, and one 前評 mark.
+const wakuBody='■枠確定速報\n2026年11月08日（日） 2回京都4日目 15:40発走\n11Ｒ 架空記念\n芝・右2500M 6頭\n前評    B 馬名                性 齢  騎手       斤量 IDM　 厩舎\n'+
+  ['◎','○','▲','注','△','　'].map((m,i)=>' '+m+'   '+(i+1)+(i===1?' B ':'   ')+'架空馬  牡  2  架空騎手 56 30 架空厩舎').join('\n');
+const wakuMessage={getFrom:()=> 'JRDB <jrdb@jrdb.com>',getSubject:()=> '[jrdb-news.123] 【枠速】 2026年 11月 08日（日） 2回京都 4日目',
+ getDate:()=>new Date('2026-11-07T06:00:00Z'),getPlainBody:()=>wakuBody};
+wakuMessages=[wakuMessage];calendarCache.clear();
+const wakuReq={action:'wakusoku_reference',date:'2026-11-08',token};
+const wakuReport=post(wakuReq);
+assert.equal(wakuReport.schema,'arc-owner-wakusoku-mark-reference-v1');
+assert.equal(wakuReport.races.length,1);
+assert.equal(wakuReport.referenceCount,1);
+assert.equal(wakuReport.races[0].reference.lead,1);
+assert.equal(wakuReport.races[0].reference.next,2);
+assert.equal(wakuReport.races[0].reference.support.join(','),'4,5');
+assert.equal(JSON.stringify(wakuReport).includes('架空馬'),false);
+assert.equal(ctx.keibaPredayCalendar_(wakuMessage,'2026-11-08',new Date(now),true),null);
+const brokenWaku={...wakuMessage,getPlainBody:()=>wakuBody.replace('   6','   5')};
+assert.equal(ctx.keibaPredayCalendar_(brokenWaku,'2026-11-08',new Date(now),true,true).races[0].reference,null);
+assert.equal(post({...wakuReq,token:'wrong'}).ok,false);
+calendarCache.clear();
 const a=preday('京都'),b=preday('東京'),c=preday('福島',undefined,10);
 calendarMessages=[a,b,c];
 const predayRequest={action:'preday_calendar',date:'2026-11-08',token};
