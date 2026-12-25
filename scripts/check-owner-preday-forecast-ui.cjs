@@ -397,8 +397,8 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(plannedView.$('fpMarkPanel').hidden,false);
  assert.equal(plannedView.$('fpMarkVenues').children.length,2);
  assert.equal(plannedView.$('fpMarkRaces').children.length,12);
- assert.match(plannedView.$('fpMarkCard').children[0].children[1].textContent,/想確/);
- assert.match(plannedView.$('fpMarkCard').children[0].children[2].textContent,/芝 1600m/);
+ assert.match(plannedView.$('fpMarkCard').children[0].children[2].textContent,/想確/);
+ assert.match(plannedView.$('fpMarkCard').children[0].children[1].textContent,/芝 1600m/);
  assert.ok(!plannedView.$('fpMarkCard').children[0].children.some(x=>x.className==='bet arc-mark-bet'));
  assert.equal(plannedView.$('arcSaveArea').hidden,true);
  assert.equal(plannedView.writes.length,0);
@@ -406,7 +406,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.match(plannedView.$('fpMarkCard').children[0].children[0].textContent,/11R/);
  stagedMark.testHttpError=false;
  plannedView.poll(901000);await tick();
- assert.equal(plannedView.$('fpMarkCard').children[0].children[2].className,'arc-rank-table arc-mark-rank');
+ assert.ok(plannedView.$('fpMarkCard').children[0].children.some(x=>x.className==='arc-rank-table arc-mark-rank'));
  assert.match(plannedView.$('fpMarkCard').children[0].children[0].textContent,/11R/);
  assert.equal(plannedView.writes.length,0);
 
@@ -429,18 +429,30 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  const earlyFormation=earlyCard.children.find(x=>x.className==='bet arc-stage-forecast');
  assert.ok(earlyFormation);
  assert.equal(earlyFormation.children[0].textContent,'3連単 フォーメーション');
- assert.match(earlyFormation.children[1].textContent,/想確.*初期予想/);
  const expected=earlyData.stage.early[0].formation;
+ const candidateNames=[...new Set([...expected.first,...expected.second,...expected.third])];
+ const candidates=earlyCard.children.find(x=>x.className==='arc-rank-table arc-stage-rank arc-stage-rank-names');
+ assert.ok(candidates,'candidate table appears before the formation');
+ assert.ok(earlyCard.children.indexOf(candidates)<earlyCard.children.indexOf(earlyFormation));
+ assert.deepEqual(candidates.children[0].children[0].children.map(x=>x.textContent),['候補ID','馬名','評価','前日点','直前点','変動']);
+ assert.deepEqual(candidates.children[1].children.map(x=>x.children[1].textContent),candidateNames);
+ for(const [i,tr] of candidates.children[1].children.entries()){
+  assert.equal(tr.children[0].children[0].textContent,'候'+(i+1));
+  assert.ok(tr.children.slice(2).every(x=>x.textContent==='—'),'no invented score');
+ }
  const nameRows=earlyFormation.children.filter(x=>x.className==='line arc-stage-name-row');
- assert.equal(nameRows.length,3,'each rank has a separate name row');
+ assert.equal(nameRows.length,3,'each rank has a separate candidate ID row');
  for(const [index,key] of ['first','second','third'].entries()){
   const [label,names]=nameRows[index].children;
   assert.equal(label.textContent,(index+1)+'着');
   assert.equal(names.className,'arc-stage-horse-names');
-  assert.deepEqual(names.children.map(x=>x.textContent),expected[key],'one full name per chip, in original order');
-  assert.ok(names.children.every(x=>x.className==='arc-stage-horse-name'));
+  assert.deepEqual(names.children.map(x=>x.title),expected[key],'candidate IDs map to the original complete names');
+  assert.deepEqual(names.children.map(x=>x.textContent),expected[key].map(n=>'候'+(candidateNames.indexOf(n)+1)));
+  assert.ok(names.children.every(x=>x.className==='arc-stage-candidate-chip'));
  }
+ assert.match(earlyFormation.children[earlyFormation.children.length-1].textContent,/馬番ではありません/);
  assert.deepEqual(earlyFormation.children.find(x=>x.className==='arc-formation-total arc-stage-name-total').children.map(x=>x.textContent),['4点','仮想 400円']);
+ assert.match(earlyView.$('fpSummary').textContent,/先行予想 1R/);
  assert.equal(earlyView.writes.length,0);
  const finalData={available:true,stage:{...initial.stage,early:[],earlyCount:0,final:[{
    track:'東京',race:1,time:'12:00',receivedAt:'2026-11-07T02:45:00.000Z',observedAt:'11:45',
@@ -448,8 +460,12 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  const finalView=boot(false,null,data(),null,null,null,null,null,null,null,null,markData,null,null,finalData);
  await tick();finalView.poll(110*60000);await tick();
  const finalCard=finalView.$('fpMarkCard').children[0];
- assert.match(finalCard.children[1].children[0].textContent,/最終予想/);
- assert.match(finalCard.children[2].children[0].textContent,/前日予想との比較/);
+ assert.ok(finalCard.children.some(x=>x.textContent.includes('JRDB総合・パドック反映')));
+ const finalRanking=finalCard.children.find(x=>x.className==='arc-rank-table arc-stage-rank arc-mark-rank');
+ assert.ok(finalRanking);
+ assert.deepEqual(finalRanking.children[1].children.map(x=>x.children[1].children[0].textContent),['5','4','2','1','3','6']);
+ assert.ok(finalCard.children.some(x=>x.className==='bet arc-stage-forecast'&&x.children[0].textContent==='3連単 フォーメーション'));
+ assert.ok(finalCard.children.some(x=>x.children[0]?.textContent.includes('前日予想との比較')));
  assert.equal(finalView.writes.length,0);
  const markView=boot(false,null,data(),null,null,null,null,null,null,null,null,markData);
  await tick();

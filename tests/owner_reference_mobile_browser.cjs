@@ -153,22 +153,34 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
       await earlyPage.addScriptTag({content:forecastJS});
       await earlyPage.locator('#fpMarkRaces button').nth(4).click();
       await earlyPage.locator('.arc-stage-name-row').first().waitFor({timeout:10000});
+      const candidateTable=earlyPage.locator('.arc-stage-rank-names');
+      assert.deepEqual(await candidateTable.locator('tbody .arc-stage-name-cell').allTextContents(),earlyNames);
+      assert.deepEqual(await candidateTable.locator('tbody .arc-stage-candidate-chip').allTextContents(),earlyNames.map((_,i)=>'候'+(i+1)));
+      assert.ok((await candidateTable.locator('tbody td:nth-child(n+3)').allTextContents()).every(x=>x==='—'));
+      assert.ok(await earlyPage.locator('.arc-stage-rank-names').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('.arc-stage-forecast'))&Node.DOCUMENT_POSITION_FOLLOWING)));
       const nameRows=earlyPage.locator('.arc-stage-name-row');
       assert.equal(await nameRows.count(),3);
       for(const [idx,names] of [earlyNames.slice(0,2),earlyNames,earlyNames].entries()){
-        assert.deepEqual(await nameRows.nth(idx).locator('.arc-stage-horse-name').allTextContents(),names);
+        const chips=nameRows.nth(idx).locator('.arc-stage-candidate-chip');
+        assert.deepEqual(await chips.allTextContents(),names.map(n=>'候'+(earlyNames.indexOf(n)+1)));
+        assert.deepEqual(await chips.evaluateAll(nodes=>nodes.map(n=>n.title)),names);
       }
       const nameMetrics=await earlyPage.evaluate(()=>{
         const pageWidth=document.documentElement.clientWidth;
         return {width:pageWidth,scroll:document.documentElement.scrollWidth,
-          chips:[...document.querySelectorAll('.arc-stage-horse-name')].map(el=>{
+          chips:[...document.querySelectorAll('.arc-stage-name-row .arc-stage-candidate-chip')].map(el=>{
             const range=document.createRange();range.selectNodeContents(el);
             const b=el.getBoundingClientRect();return {lineCount:range.getClientRects().length,within:b.left>=0&&b.right<=pageWidth};
-          })};
+          }),
+          nameCells:[...document.querySelectorAll('.arc-stage-name-cell')].map(el=>({fits:el.scrollWidth<=el.clientWidth})),
+          formationRows:[...document.querySelectorAll('.arc-stage-horse-names')].map(el=>new Set([...el.children].map(c=>Math.round(c.getBoundingClientRect().top))).size)};
       });
       assert.ok(nameMetrics.scroll<=nameMetrics.width,'name-stage horizontal overflow at '+width);
       assert.equal(nameMetrics.chips.length,14);
-      assert.ok(nameMetrics.chips.every(c=>c.lineCount===1&&c.within),'ordinary horse names stay whole at '+width);
+      assert.ok(nameMetrics.chips.every(c=>c.lineCount===1&&c.within),'candidate IDs stay whole at '+width);
+      assert.ok(nameMetrics.nameCells.every(c=>c.fits),'full names remain within candidate table cells at '+width);
+      assert.ok(nameMetrics.formationRows.every(n=>n<=2),'compact formation at '+width);
+      assert.match(await earlyPage.locator('.arc-stage-forecast small').textContent(),/馬番ではありません/);
       assert.match(await earlyPage.locator('.arc-stage-name-total').textContent(),/40点.*4,000円/);
       await earlyPage.screenshot({path:`${screenshotDir}/forecast-early-${width}.png`,fullPage:true});
       await earlyPage.close();
