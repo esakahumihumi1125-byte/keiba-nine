@@ -131,6 +131,11 @@ class ScoreReferenceCache:
                 self._data[key] = item
         return len(item["races"])
 
+    def has_snapshot(self):
+        """Capability hint only when there is an actual retained score."""
+        with self._lock:
+            return any(item["races"] for item in self._data.values())
+
     def read(self, day, *, now):
         now = _clock(now)
         selected = _date(day)
