@@ -75,6 +75,7 @@ from owner_isolated_factor_scores import (
     isolated_automatic_factor_scores, reconcile_factor_rosters_with_drafts,
 )
 from owner_seven_factor_coverage import seven_factor_research_coverage
+from owner_score_reference import ScoreReferenceCache
 from owner_comparable_factor_preview import preview_comparable_factor_holds
 from owner_provisional_factor_preview import preview_provisional_seven_factors
 from owner_runner_source_hints import observe_owner_runner_sources
@@ -1320,6 +1321,11 @@ def create_app(settings=None):
     release_sha = raw_sha[:12] if isinstance(raw_sha, str) and re.fullmatch(
         r'[0-9a-fA-F]{7,64}', raw_sha) else 'not-reported'
     release_tag = UI_VERSION + '|' + release_sha
+    score_reference = ScoreReferenceCache()
+    score_reference_enabled = (settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
+                               and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'
+                               and settings.get('JRDB_PRIVATE_ENABLED') == '1'
+                               and settings.get('GITHUB_ACTIONS') != 'true')
 
     def app(environ, start_response):
         def response(code, data, content_type='application/json; charset=utf-8', extra=()):
@@ -2434,6 +2440,20 @@ def create_app(settings=None):
                                 {'error': 'ChatGPT補正の資料を確認できません。'})
             return response('200 OK', {'available': bool(report and report['raceCount']),
                                        'comparison': report})
+        if method == 'GET' and path == '/api/owner-score-reference':
+            # Read only the already-computed bounded private projection.
+            # No provider calls, storage writes or new paid request.
+            if not score_reference_enabled:
+                return response('404 Not Found', {'error': '本人用参考点は未設定です。'})
+            query = parse_qs(environ.get('QUERY_STRING', ''), keep_blank_values=True)
+            if set(query) != {'date'} or len(query['date']) != 1:
+                return response('400 Bad Request', {'error': '開催日を指定してください。'})
+            try:
+                report = score_reference.read(query['date'][0],
+                    now=datetime.fromisoformat(_now_in_jst()))
+            except (ValueError, TypeError):
+                return response('400 Bad Request', {'error': '開催日を確認してください。'})
+            return response('200 OK', report)
         if method == 'GET' and path == '/api/owner-preday-forecast':
             # Only owner-authenticated, same-origin requests reach this endpoint.
             # Render's private env holds a compressed editorial forecast, not
@@ -2445,6 +2465,8 @@ def create_app(settings=None):
             # This is only a date/configuration hint: no provider calls, writes,
             # approval of new paid reads, or proof of actual data publication.
             delivery = {}
+            if score_reference_enabled and score_reference.has_snapshot():
+                delivery['scoreReferenceEnabled'] = True
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
                     and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'
                     and settings.get('GITHUB_ACTIONS') != 'true'
@@ -3700,6 +3722,13 @@ def create_app(settings=None):
                     'error': 'JRDB資料を安全に自動照合できませんでした。研究用3連単案は作成しません。',
                     'failureStage': stage, 'failureKind': kind,
                     'failureDetail': detail})
+            # Reuse the successful owner-triggered report only; do not make
+            # the new reference projection a condition for existing receipts.
+            if score_reference_enabled and 'sevenFactorCoverage' in report:
+                try:
+                    score_reference.capture(report, now=final_prestart_checked_at)
+                except (CoverageError, ValueError, TypeError, KeyError, ArithmeticError):
+                    logging.warning('KEIBA_OWNER_SCORE_REFERENCE=unavailable')
             return response('200 OK', report)
         if method == 'GET' and path == '/api/jrdb/selected-readiness':
             # Single owner-triggered request with one /tra /tky /tcy /tze /tka

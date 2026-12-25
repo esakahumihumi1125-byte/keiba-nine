@@ -93,16 +93,25 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
       await markPage.route('**/*',route=>fixtureRoute(route,html));
       await markPage.goto('https://arc-owner-fixture.invalid/owner-preday-forecast?date='+day);
       await markPage.addStyleTag({content:css});
-      await markPage.evaluate(markData=>{
+      const scoredRace={track:'東京',race:11,time:'12:00',field:9,factors:['training','pace'],
+        maximum:44.76,horses:Array.from({length:9},(_,i)=>({number:i+1,points:10+i}))};
+      const scoreDoc={version:'owner-score-reference-1',policyVersion:'owner-100-normalized-20261224-v1',
+        date:day,researchOnly:true,formalScoreReady:false,officialJraVerified:false,
+        actualPurchase:false,newProviderRequests:0,available:true,
+        preday:{capturedAt:'2026-11-06T06:30:00.000Z',races:[scoredRace]},
+        daytime:{capturedAt:'2026-11-07T00:40:00.000Z',races:[
+          {...scoredRace,horses:scoredRace.horses.map(h=>({...h,points:h.points+2}))}]}};
+      await markPage.evaluate(({markData,scoreDoc})=>{
         const RealDate=Date;
         window.Date=class extends RealDate {
           constructor(...args){super(...(args.length?args:['2026-11-07T01:00:00Z']));}
           static now(){return RealDate.parse('2026-11-07T01:00:00Z');}
         };
         window.fetch=async url=>({ok:true,json:async()=>url.startsWith('/api/owner-preday-forecast')
-          ?{available:false,forecast:null,predayMarkReferenceEnabled:true,predayMailCalendarEnabled:false}
+          ?{available:false,forecast:null,predayMarkReferenceEnabled:true,predayMailCalendarEnabled:false,scoreReferenceEnabled:true}
+          :url.startsWith('/api/owner-score-reference?')?scoreDoc
           :url.startsWith('/api/owner-preday-mark-reference?')?markData:{available:false}});
-      },markData);
+      },{markData,scoreDoc});
       const forecastJS=execFileSync('python',['-c','from scripts.owner_preday_forecast_ui import JS; print(JS)'],{encoding:'utf8'});
       await markPage.addScriptTag({content:forecastJS});
       await markPage.locator('.arc-mark-rank').waitFor({timeout:10000});
@@ -117,7 +126,10 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
       assert.ok(markMetrics.targets.every(h=>h>=44));
       await markPage.locator('#fpMarkRaces button').nth(10).click();
       assert.match(await markPage.locator('.arc-mark-race-heading').textContent(),/11R/);
-      assert.deepEqual(await markPage.locator('.arc-mark-rank tbody tr').first().locator('td').allTextContents(),['1着','2','本命','—','—','—']);
+      await markPage.locator('.arc-score-reference-note').waitFor({timeout:10000});
+      assert.deepEqual(await markPage.locator('.arc-mark-rank tbody tr').first().locator('td').allTextContents(),['1着','2','本命','11.0','13.0','+2.0']);
+      assert.match(await markPage.locator('.arc-score-reference-note').textContent(),/44.8点分/);
+      assert.ok(await markPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'score reference overflow at '+width);
       assert.match(await markPage.locator('.arc-mark-bet').textContent(),/40点.*4,000円/);
       for(const [number,frame,background] of [[2,2,'rgb(16, 20, 26)'],[4,4,'rgb(20, 92, 202)'],[5,5,'rgb(255, 212, 71)'],[1,1,'rgb(241, 245, 249)'],[3,3,'rgb(201, 29, 52)'],[6,6,'rgb(21, 126, 57)']]){
         const chips=markPage.locator('#fpMarkCard .arc-frame-'+frame).filter({hasText:new RegExp('^'+number+'$')});
