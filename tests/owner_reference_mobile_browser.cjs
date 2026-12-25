@@ -85,6 +85,10 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
         referenceAvailable:true,status:'prestart_reference',
         preview:{first:[2,4],second:[2,4,5,1,3,6],third:[2,4,5,1,3,6],points:40,
           referenceOnly:true,formalScoreReady:false,actualPurchase:false}})));
+      // Synthetic double-digit candidates on 1R reproduce the iPhone layout bug.
+      // Keep the separate 11R score/color fixture unchanged.
+      Object.assign(markRows[0],{field:18,preview:{...markRows[0].preview,
+        first:[12,18],second:[12,18,10,1,3,7],third:[12,18,10,1,3,7]}});
       const markData={configured:true,available:true,reference:{
         schema:'arc-owner-preday-mark-reference-v1',date:day,sourceKind:'owner-private-preday-mark-reference',
         available:true,raceCount:24,venueCount:2,races:markRows,referenceCount:24,previewCount:24,
@@ -124,6 +128,21 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
       assert.ok(await markPage.locator('#fpMarkPanel').evaluate(p=>Boolean(p.compareDocumentPosition(document.querySelector('#fpArchiveDisplay')) & Node.DOCUMENT_POSITION_FOLLOWING)), 'current candidates appear before the research archive');
       assert.equal(markMetrics.targets.length,12);
       assert.ok(markMetrics.targets.every(h=>h>=44));
+      const digitMetrics=await markPage.locator('#fpMarkCard .arc-horse-number').evaluateAll(nodes=>nodes.map(el=>{
+        const box=el.getBoundingClientRect(),range=document.createRange();
+        range.selectNodeContents(el);
+        const rects=[...range.getClientRects()],td=el.closest('td'),cell=td?.getBoundingClientRect();
+        const style=getComputedStyle(el);
+        return {text:el.textContent,lines:rects.length,boxHeight:box.height,ranking:!!td,
+          noWrap:style.whiteSpace==='nowrap',fits:rects.every(r=>r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1),
+          inCell:!cell||(box.left>=cell.left-1&&box.right<=cell.right+1)};
+      }));
+      assert.ok(digitMetrics.some(c=>c.ranking&&c.text==='12'),'two-digit rank fixture');
+      assert.ok(digitMetrics.some(c=>!c.ranking&&c.text==='18'),'two-digit formation fixture');
+      assert.ok(digitMetrics.every(c=>c.lines===1&&c.noWrap&&c.fits&&c.inCell),'horse numbers stay on one horizontal line at '+width);
+      const rankHeights=digitMetrics.filter(c=>c.ranking).map(c=>Math.round(c.boxHeight));
+      assert.equal(new Set(rankHeights).size,1,'same chip height for one and two digits at '+width);
+      await markPage.screenshot({path:`${screenshotDir}/forecast-double-digit-${width}.png`,fullPage:true});
       await markPage.locator('#fpMarkRaces button').nth(10).click();
       assert.match(await markPage.locator('.arc-mark-race-heading').textContent(),/11R/);
       await markPage.locator('.arc-score-reference-note').waitFor({timeout:10000});
