@@ -35,7 +35,7 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null,stage=null){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null,stage=null,scoreReference=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[],navigations=[];
  let clock=TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
@@ -50,6 +50,7 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
   navigator:{clipboard:{writeText:async()=>{}}},
   fetch:async(url,options)=>{
    calls.push({url,options});
+   if(url.startsWith('/api/owner-score-reference?'))return {ok:!!scoreReference,json:async()=>scoreReference};
    if(url.startsWith('/api/owner-stage-forecast?'))return {ok:!!stage,json:async()=>stage};
    if(url.startsWith('/api/owner-chat-alpha?'))return {ok:!!chatAlpha,json:async()=>chatAlpha};
    if(url.startsWith('/api/owner-sokaku-calendar?'))return {ok:!!sokakuCalendar,json:async()=>sokakuCalendar};
@@ -125,8 +126,8 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
       time:'12:00',observedAt:'11:45',ground:'稍重',paddock:[5,6],note:'試験用の短い観察メモ'}]}
    }:{available:false,notes:null}):(serverReady?{
     available:true,forecast:{...serverData,sourceKind:'owner-private-authored-preday',
-      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha,stageForecastEnabled:!!stage
-   }:{available:false,forecast:null,existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha,stageForecastEnabled:!!stage})};
+      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha,stageForecastEnabled:!!stage,scoreReferenceEnabled:!!scoreReference
+   }:{available:false,forecast:null,existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha,stageForecastEnabled:!!stage,scoreReferenceEnabled:!!scoreReference})};
   },
   localStorage:{getItem:k=>store.get(k)||null,
    setItem(k,v){writes.push(k);store.set(k,v)},
@@ -547,6 +548,36 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(markCard.children[3].children[0].textContent,'3連単 フォーメーション');
  assert.match(markCard.children[3].children[5].textContent,/固定保存対象外/);
  assert.equal(markView.writes.length,0);
+ // Existing already-computed research points appear only when date, time and
+ // numbered roster match the preday source. Do not imply a full 100 score.
+ const scoreRace={track:'東京',race:1,time:'12:00',field:9,
+  factors:['training','pace'],maximum:44.76,horses:Array.from({length:9},(_,i)=>({number:i+1,points:10+i}))};
+ const scoreDoc={version:'owner-score-reference-1',policyVersion:'owner-100-normalized-20261224-v1',
+  date:today,researchOnly:true,formalScoreReady:false,officialJraVerified:false,
+  actualPurchase:false,newProviderRequests:0,available:true,
+  preday:{capturedAt:'2026-11-06T06:30:00.000Z',races:[scoreRace]},
+  daytime:{capturedAt:'2026-11-07T00:40:00.000Z',races:[
+   {...scoreRace,horses:scoreRace.horses.map(h=>({...h,points:h.points+2}))}]}};
+ const scored=boot(false,null,data(),null,null,null,null,null,null,null,null,markData,null,null,null,scoreDoc);
+ await tick();
+ const scoredCard=()=>scored.$('fpMarkCard').children[0];
+ const scoredTable=()=>scoredCard().children.find(n=>n.className==='arc-rank-table arc-mark-rank');
+ assert.deepEqual(scoredTable().children[0].children[0].children.map(x=>x.textContent),
+  ['候補','馬番','評価','前日参考','当日参考','点差']);
+ assert.deepEqual(scoredTable().children[1].children[0].children.slice(2).map(x=>x.textContent),['本命','11.0','13.0','+2.0']);
+ assert.ok(scoredCard().children.some(x=>x.className==='arc-score-reference-note'&&x.textContent.includes('44.8点分')));
+ assert.ok(!scored.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
+ assert.equal(scored.writes.length,0);
+ // Different observed factors must not be subtracted, even when the same horse matches.
+ scoreDoc.daytime.races[0].factors=['training','ground'];scoreDoc.daytime.races[0].maximum=42.86;
+ scored.poll();await tick();
+ assert.equal(scoredTable().children[1].children[0].children[5].textContent,'—');
+ // A mismatched race field cannot paint scores onto actual horse-number candidates.
+ scoreDoc.daytime=null;scoreDoc.preday.races[0].field=8;scoreDoc.preday.races[0].horses.pop();
+ scored.poll();await tick();
+ assert.deepEqual(scoredTable().children[1].children[0].children.slice(3).map(x=>x.textContent),['—','—','—']);
+ assert.ok(!scoredCard().children.some(x=>x.className==='arc-score-reference-note'));
+
  assert.ok(!markView.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
  // GAS uses a shared lock; keep candidate, calendar, archive and live
  // reads serialized even without a same-day automatic route.
