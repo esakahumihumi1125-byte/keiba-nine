@@ -75,7 +75,7 @@ from owner_isolated_factor_scores import (
     isolated_automatic_factor_scores, reconcile_factor_rosters_with_drafts,
 )
 from owner_seven_factor_coverage import seven_factor_research_coverage
-from owner_score_reference import ScoreReferenceCache
+from owner_score_reference import ScoreReferenceCache, seal_score_memo
 from owner_comparable_factor_preview import preview_comparable_factor_holds
 from owner_provisional_factor_preview import preview_provisional_seven_factors
 from owner_runner_source_hints import observe_owner_runner_sources
@@ -1322,6 +1322,12 @@ def create_app(settings=None):
         r'[0-9a-fA-F]{7,64}', raw_sha) else 'not-reported'
     release_tag = UI_VERSION + '|' + release_sha
     score_reference = ScoreReferenceCache()
+    # Independent archive secret, domain-separated; never derive from the login password.
+    try:
+        score_memo_key = hmac.new(archive_signing_secret(settings).encode('utf-8'),
+                                  b'arc-owner-score-memo-key-v1', hashlib.sha256).digest()
+    except ArchiveUnavailable:
+        score_memo_key = None
     score_reference_enabled = (settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
                                and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'
                                and settings.get('JRDB_PRIVATE_ENABLED') == '1'
@@ -2453,6 +2459,38 @@ def create_app(settings=None):
                     now=datetime.fromisoformat(_now_in_jst()))
             except (ValueError, TypeError):
                 return response('400 Bad Request', {'error': '開催日を確認してください。'})
+            if report["available"] and score_memo_key is not None:
+                try:
+                    report["memo"] = seal_score_memo(report, score_memo_key)
+                except (ValueError, TypeError, KeyError):
+                    pass
+            return response('200 OK', report)
+        if method == 'POST' and path == '/api/owner-score-reference-restore':
+            # Restore only signed, bounded prior reference points into memory.
+            # Auth and private same-origin header are checked above. No writes
+            # to research receipts, external provider calls or archive calls.
+            if not score_reference_enabled or score_memo_key is None:
+                return response('404 Not Found', {'error': '参考点の端末保存は未設定です。'})
+            if (environ.get('QUERY_STRING', '')
+                    or environ.get('CONTENT_TYPE', '').split(';')[0].strip().lower()
+                    != 'application/json'):
+                return response('400 Bad Request', {'error': '入力形式が不正です。'})
+            try:
+                size = int(environ.get('CONTENT_LENGTH', '0'))
+                if not 0 < size <= MAX_BODY:
+                    raise ValueError()
+                raw = environ['wsgi.input'].read(size)
+                if len(raw) != size:
+                    raise ValueError()
+                body = json.loads(raw)
+                if not isinstance(body, dict) or set(body) != {'date', 'memo'}:
+                    raise ValueError()
+                report = score_reference.restore(body['memo'], score_memo_key, body['date'],
+                    now=datetime.fromisoformat(_now_in_jst()))
+                if report["available"]:
+                    report["memo"] = seal_score_memo(report, score_memo_key)
+            except (ValueError, TypeError, KeyError, OverflowError):
+                return response('400 Bad Request', {'error': '参考点の署名・開催日を確認してください。'})
             return response('200 OK', report)
         if method == 'GET' and path == '/api/owner-preday-forecast':
             # Only owner-authenticated, same-origin requests reach this endpoint.

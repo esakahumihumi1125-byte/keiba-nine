@@ -1,11 +1,15 @@
-"""Ephemeral owner-only display of already-computed JRDB research points.
+"""Owner-only display and integrity-sealed device memo of JRDB research points.
 
-No provider calls, raw rows, forecasts, ticket changes, or persistent writes.
+No provider calls, raw rows, forecasts, ticket changes, or server persistent writes.
 Revalidate the existing seven-factor research gate and apply the explicitly
 approved 105 -> 100 policy to the common observed factors, not missing data.
 """
 from datetime import datetime, timedelta, timezone
 from threading import RLock
+import hashlib
+import hmac
+import json
+import math
 import re
 
 from evaluation_policy import OWNER_APPROVED_RAW_FACTORS, OWNER_APPROVED_RAW_TOTAL, OWNER_APPROVED_POLICY_VERSION
@@ -17,6 +21,8 @@ VERSION = "owner-score-reference-1"
 POLICY = OWNER_APPROVED_POLICY_VERSION
 JST = timezone(timedelta(hours=9))
 TTL = timedelta(hours=36)
+MEMO_MAX_BYTES = 100000
+MEMO_DOMAIN = b'arc-owner-score-reference-memo-v1\x00'
 KEYS = tuple(k for k in OWNER_APPROVED_RAW_FACTORS if k in (*CORE, *OPTIONAL))
 CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
@@ -107,8 +113,93 @@ def build_score_snapshot(report, *, now):
             "races": races}
 
 
+def _signature(key, payload):
+    if not isinstance(key, bytes) or len(key) < 32:
+        raise ValueError("Invalid memo signing key")
+    return hmac.new(key, MEMO_DOMAIN + payload, hashlib.sha256).hexdigest()
+
+
+def seal_score_memo(reference, key):
+    """A display-only receipt, never a bearer credential or forecast record."""
+    if not reference["available"]:
+        return None
+    raw = json.dumps(reference, ensure_ascii=False, separators=(",", ":"),
+                     sort_keys=True, allow_nan=False)
+    data = raw.encode("utf-8")
+    if len(data) > MEMO_MAX_BYTES:
+        raise ValueError("Memo too large")
+    return {"payload": raw, "signature": _signature(key, data)}
+
+
+def _open_score_memo(memo, key, day, now):
+    if (not isinstance(memo, dict) or set(memo) != {"payload", "signature"}
+            or not isinstance(memo["payload"], str)
+            or not isinstance(memo["signature"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", memo["signature"])):
+        raise ValueError("Invalid score memo")
+    data = memo["payload"].encode("utf-8")
+    if (len(data) > MEMO_MAX_BYTES
+            or not hmac.compare_digest(_signature(key, data), memo["signature"])):
+        raise ValueError("Invalid score memo signature")
+    obj = json.loads(data)
+    expected = {"version": VERSION, "policyVersion": POLICY, "date": day,
+                "researchOnly": True, "formalScoreReady": False,
+                "officialJraVerified": False, "actualPurchase": False,
+                "newProviderRequests": 0, "available": True}
+    if (not isinstance(obj, dict) or any(obj.get(k) != v for k, v in expected.items())
+            or set(obj) != {*expected, "preday", "daytime"}):
+        raise ValueError("Invalid score memo reference")
+    selected = _date(day)
+    if (selected - now.date()).days not in (0, 1, 2):
+        raise ValueError("Memo outside reference window")
+    restored = []
+    for kind in ("preday", "daytime"):
+        item = obj[kind]
+        if item is None:
+            continue
+        if (not isinstance(item, dict) or set(item) != {"capturedAt", "races"}
+                or not isinstance(item["races"], list) or not 1 <= len(item["races"]) <= 36):
+            raise ValueError("Invalid score memo snapshot")
+        observed = _clock(datetime.fromisoformat(item["capturedAt"]))
+        lead = (selected - observed.date()).days
+        if observed > now or (kind == "preday" and lead not in (1, 2)) or (kind == "daytime" and lead != 0):
+            raise ValueError("Invalid score memo date")
+        if now - observed > TTL:
+            continue
+        valid, seen = [], set()
+        for r in item["races"]:
+            if (not isinstance(r, dict) or set(r) != {"track", "race", "time", "field", "factors", "maximum", "horses"}
+                    or r["track"] not in TRACKS.values() or type(r["race"]) is not int or not 1 <= r["race"] <= 12
+                    or type(r["field"]) is not int or not 4 <= r["field"] <= 18
+                    or not isinstance(r["factors"], list) or not r["factors"]
+                    or any(k not in KEYS for k in r["factors"])
+                    or len(set(r["factors"])) != len(r["factors"])):
+                raise ValueError("Invalid score memo race")
+            coord = (r["track"], r["race"])
+            if coord in seen:
+                raise ValueError("Duplicate score memo race")
+            seen.add(coord)
+            off = _off(day, r["time"])
+            raw_weight = sum(OWNER_APPROVED_RAW_FACTORS[k] for k in r["factors"])
+            maximum = round(100 * raw_weight / OWNER_APPROVED_RAW_TOTAL, 2)
+            if (observed >= off or raw_weight < 30 or r["maximum"] != maximum
+                    or not isinstance(r["horses"], list) or len(r["horses"]) != r["field"]):
+                raise ValueError("Invalid score memo range")
+            for n, h in enumerate(r["horses"], 1):
+                if (not isinstance(h, dict) or set(h) != {"number", "points"}
+                        or type(h["number"]) is not int or h["number"] != n
+                        or type(h["points"]) not in (int, float) or not math.isfinite(h["points"])
+                        or not 0 <= h["points"] <= maximum):
+                    raise ValueError("Invalid score memo horse")
+            if now < off:
+                valid.append(r)
+        if valid:
+            restored.append({"date": day, "kind": kind, "capturedAt": item["capturedAt"], "races": valid})
+    return restored
+
+
 class ScoreReferenceCache:
-    """Bounded per-process memory: no records/credentials persisted."""
+    """Bounded memory; a verified device memo may rehydrate before off."""
     def __init__(self):
         self._data = {}
         self._lock = RLock()
@@ -130,6 +221,22 @@ class ScoreReferenceCache:
             if not old or datetime.fromisoformat(old["capturedAt"]) <= datetime.fromisoformat(item["capturedAt"]):
                 self._data[key] = item
         return len(item["races"])
+
+    def restore(self, memo, key, day, *, now):
+        """Accept only authentic existing points; never replace newer live data."""
+        now = _clock(now)
+        selected = _date(day)
+        if (selected - now.date()).days not in (0, 1, 2):
+            raise ValueError("Date outside reference window")
+        items = _open_score_memo(memo, key, day, now)
+        with self._lock:
+            self._prune(now)
+            for item in items:
+                coord = (item["date"], item["kind"])
+                old = self._data.get(coord)
+                if old is None or datetime.fromisoformat(old["capturedAt"]) < datetime.fromisoformat(item["capturedAt"]):
+                    self._data[coord] = item
+        return self.read(day, now=now)
 
     def has_snapshot(self):
         """Capability hint only when there is an actual retained score."""
