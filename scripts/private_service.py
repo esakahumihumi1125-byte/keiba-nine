@@ -2465,7 +2465,7 @@ def create_app(settings=None):
             # This is only a date/configuration hint: no provider calls, writes,
             # approval of new paid reads, or proof of actual data publication.
             delivery = {}
-            if score_reference_enabled:
+            if score_reference_enabled and score_reference.has_snapshot():
                 delivery['scoreReferenceEnabled'] = True
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
                     and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'
@@ -3726,7 +3726,7 @@ def create_app(settings=None):
             # the new reference projection a condition for existing receipts.
             if score_reference_enabled and 'sevenFactorCoverage' in report:
                 try:
-                    score_reference.capture(report, now=datetime.fromisoformat(_now_in_jst()))
+                    score_reference.capture(report, now=final_prestart_checked_at)
                 except (CoverageError, ValueError, TypeError, KeyError, ArithmeticError):
                     logging.warning('KEIBA_OWNER_SCORE_REFERENCE=unavailable')
             return response('200 OK', report)
