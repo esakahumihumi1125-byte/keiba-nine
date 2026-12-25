@@ -119,6 +119,12 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
       assert.match(await markPage.locator('.arc-mark-race-heading').textContent(),/11R/);
       assert.deepEqual(await markPage.locator('.arc-mark-rank tbody tr').first().locator('td').allTextContents(),['1着','2','未評価','—','—','—']);
       assert.match(await markPage.locator('.arc-mark-bet').textContent(),/40点.*4,000円/);
+      for(const [number,frame,background] of [[2,2,'rgb(16, 20, 26)'],[4,4,'rgb(20, 92, 202)'],[5,5,'rgb(255, 212, 71)'],[1,1,'rgb(241, 245, 249)'],[3,3,'rgb(201, 29, 52)'],[6,6,'rgb(21, 126, 57)']]){
+        const chips=markPage.locator('#fpMarkCard .arc-frame-'+frame).filter({hasText:new RegExp('^'+number+'$')});
+        assert.ok(await chips.count()>=3,'same frame in ranking and formation');
+        const colors=await chips.evaluateAll(items=>items.map(el=>getComputedStyle(el).backgroundColor));
+        assert.ok(colors.every(color=>color===background),'actual frame color '+frame);
+      }
       await markPage.screenshot({path:`${screenshotDir}/forecast-mark-${width}.png`,fullPage:true});
       await markPage.close();
       // Actual staged JS with synthetic Japanese candidate names, before horse numbers exist.
@@ -154,6 +160,7 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
       await earlyPage.locator('#fpMarkRaces button').nth(4).click();
       await earlyPage.locator('.arc-stage-name-row').first().waitFor({timeout:10000});
       const candidateTable=earlyPage.locator('.arc-stage-rank-names');
+      assert.equal(await earlyPage.locator('#fpMarkCard [class*="arc-frame-"]').count(),0);
       assert.deepEqual(await candidateTable.locator('tbody .arc-stage-name-cell').allTextContents(),earlyNames);
       assert.deepEqual(await candidateTable.locator('tbody .arc-stage-candidate-chip').allTextContents(),earlyNames.map((_,i)=>'候'+(i+1)));
       assert.ok((await candidateTable.locator('tbody td:nth-child(n+3)').allTextContents()).every(x=>x==='—'));
