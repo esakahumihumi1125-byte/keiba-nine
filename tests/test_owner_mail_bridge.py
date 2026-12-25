@@ -15,7 +15,8 @@ from owner_mail_bridge import (
     PREDAY_REFERENCE_SCHEMA, validate_preday_mark_reference, fetch_preday_mark_reference,
     PREDAY_STORED_REFERENCE_PREFIX, stored_preday_reference_configured,
     SOKAKU_CALENDAR_SCHEMA, SOKAKU_STORED_PREFIX, validate_sokaku_calendar,
-    fetch_sokaku_calendar, sokaku_calendar_configured)
+    fetch_sokaku_calendar, sokaku_calendar_configured, WAKUSOKU_SCHEMA, WAKUSOKU_PREFIX,
+    WAKUSOKU_BRIDGE_FLAG, validate_wakusoku_reference)
 from private_service import create_app
 from test_private_service import call, SETTINGS
 
@@ -134,6 +135,55 @@ class PredayMarkReferenceTests(unittest.TestCase):
                 for track in ("東京", "京都") for race in range(1, 13)]
         self.feed = {"ok": True, "schema": PREDAY_REFERENCE_SCHEMA, "date": self.day,
                      "referenceCount": 24, "races": rows}
+
+    def test_wakusoku_keeps_source_distinct_and_preday_takes_priority(self):
+        waku = copy.deepcopy(self.feed)
+        waku["schema"] = WAKUSOKU_SCHEMA
+        for row in waku["races"]:
+            row["reference"]["sourceKind"] = "jrdb-wakusoku-mark-derived-candidates"
+        settings = {**self.settings, WAKUSOKU_PREFIX + "20261108": json.dumps(waku)}
+        empty = {"ok": True, "schema": PREDAY_REFERENCE_SCHEMA, "date": self.day,
+                 "referenceCount": 0, "races": []}
+        def read(doc):
+            return fetch_preday_mark_reference(settings, self.day, now=self.now,
+                                               opener=lambda *a, **k: FakeResponse(doc))
+        report = read(empty)
+        self.assertEqual(report["previewCount"], 24)
+        self.assertTrue(all(r["sourceStage"] == "wakusoku" for r in report["races"]))
+        self.assertFalse(report["officialJraVerified"])
+        self.assertEqual(read({"ok": False})["previewCount"], 24)
+        actual = {**self.feed, "referenceCount": 1,
+                  "races": [copy.deepcopy(self.feed["races"][0])]}
+        actual["races"][0]["reference"]["lead"] = 7
+        mixed = read(actual)
+        self.assertEqual(mixed["previewCount"], 24)
+        row = next(r for r in mixed["races"] if r["track"] == "東京" and r["race"] == 1)
+        self.assertNotIn("sourceStage", row)
+        self.assertEqual(row["preview"]["first"][0], 7)
+        # A separate calendar must not claim the frame bulletin as 前情.
+        empty_calendar = {**empty, "schema": PREDAY_CALENDAR_SCHEMA}
+        empty_calendar.pop("referenceCount")
+        calendar = fetch_preday_mail_calendar(settings, self.day, now=self.now,
+                                             opener=lambda *a, **k: FakeResponse(empty_calendar))
+        self.assertEqual(calendar["raceCount"], 0)
+        rejected = copy.deepcopy(waku)
+        rejected["races"][0]["reference"]["lead"] = 99
+        with self.assertRaises(BridgeUnavailable):
+            validate_wakusoku_reference(rejected, self.day, now=self.now)
+        single = {**waku, "referenceCount": 1, "races": [waku["races"][10]]}
+        self.assertEqual(validate_wakusoku_reference(single, self.day, now=self.now)["raceCount"], 1)
+        calls = []
+        def opener(request, timeout):
+            action = json.loads(request.data)["action"]
+            calls.append(action)
+            return FakeResponse(waku if action == "wakusoku_reference" else empty)
+        self.assertEqual(fetch_preday_mark_reference(
+            {**self.settings, WAKUSOKU_BRIDGE_FLAG: "1"}, self.day,
+            now=self.now, opener=opener)["previewCount"], 24)
+        self.assertEqual(calls, ["preday_mark_reference", "wakusoku_reference"])
+        off = validate_wakusoku_reference(waku, self.day,
+              now=datetime.fromisoformat("2026-11-08T09:00:00+09:00"))
+        self.assertEqual(off["previewCount"], 22)
 
     def test_private_stored_reference_works_without_gas_or_new_provider_reads(self):
         key = PREDAY_STORED_REFERENCE_PREFIX + "20261108"
