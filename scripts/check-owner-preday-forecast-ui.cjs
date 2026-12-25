@@ -409,6 +409,23 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   races:markRows,referenceCount:24,previewCount:24,referenceOnly:true,formalScoreReady:false,
   actualPurchase:false,existingReceiptsChanged:false,officialJraVerified:false,predictionReady:false,newJrdbApiRequests:0}};
 
+ // 枠速 switches the same card from candidate IDs to real numbered frame chips.
+ const wakuReport={...markData,reference:{...markData.reference,sourceKind:'owner-private-numbered-mark-reference',
+  races:markRows.map(r=>({...r,sourceStage:'wakusoku'}))}};
+ const frameView=boot(false,null,data(),null,null,null,null,null,null,null,null,wakuReport);
+ await tick();
+ const frameCard=()=>frameView.$('fpMarkCard').children[0];
+ assert.ok(frameCard().children.some(x=>x.textContent?.includes('JRDB枠速 受信済み')));
+ const frameRank=frameCard().children.find(n=>n.className==='arc-rank-table arc-mark-rank');
+ const frameBet=frameCard().children.find(n=>n.className==='bet arc-mark-bet');
+ checkFrameChips(frameRank,frameBet,9);
+ assert.match(frameView.$('fpMarkStatus').textContent,/枠速 24R馬番確認/);
+ assert.match(frameView.$('fpMarkStatus').textContent,/前情待ち/);
+ assert.ok(!frameView.$('fpMarkStatus').textContent.includes('前日印確認 24R'));
+ assert.equal(frameView.writes.length,0);
+ wakuReport.reference=markData.reference;
+ frameView.poll();await tick();
+ assert.ok(frameCard().children.some(x=>x.textContent?.includes('JRDB前日印確認済み')));
  // A real calendar exists before 前情. One set of venue/R selectors,
  // no scores/tickets/snapshot writes, then the same card switches to 前日印.
  const plannedData={configured:true,available:true,calendar:{
