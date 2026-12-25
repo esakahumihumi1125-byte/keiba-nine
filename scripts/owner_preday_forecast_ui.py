@@ -255,3 +255,7 @@ CSS += "\n.arc-horse-number.arc-frame-1{background:#f1f5f9;color:#111827;border-
 CSS += "\n.arc-rank-table .arc-source-tier{color:#c2e2f7;font-weight:700;white-space:nowrap}\n.arc-stage-rank-names .arc-source-tier{font-size:clamp(10px,2.8vw,13px)}\n"
 
 CSS += "\n.arc-score-reference-note{display:block;color:#b4d5ee;font-size:11px;line-height:1.4;margin:5px 0 8px;overflow-wrap:anywhere}\n"
+
+# Horse numbers are atomic labels. The table's overflow-wrap:anywhere must
+# not split two-digit horse numbers, including on the narrowest phone.
+CSS += "\n.arc-horse-number{white-space:nowrap;overflow-wrap:normal;word-break:normal;display:inline-flex;align-items:center;justify-content:center;line-height:1.15}\n.arc-primary-forecast .arc-rank-table .arc-horse-number{width:34px;min-width:0;max-width:100%;min-height:28px;padding:2px 2px;font-size:16px;line-height:1.15;font-variant-numeric:tabular-nums}\n"
