@@ -720,12 +720,29 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  liveMark.poll(110*60*1000);await tick();
  const liveCard=liveMark.$('fpMarkCard').children[0];
  assert.match(liveCard.children[4].children[0].textContent,/JRDB当日パドック参考/);
- assert.match(liveCard.children[4].children[3].textContent,/同点数の直前参考/);
- assert.equal(liveCard.children[4].children[4].children[1].children.map(n=>n.textContent).join(' '),'2 5');
- assert.match(liveCard.children[4].children[7].textContent,/40点/);
+ assert.match(liveCard.children[1].textContent,/パドック参考を反映/);
+ assert.equal(liveCard.children[3].children[1].children[1].children.map(n=>n.textContent).join(' '),'2 5');
+ assert.match(liveCard.children[4].children[3].children[0].textContent,/前情の元の予想（40点）/);
+ assert.equal(liveCard.children[4].children[3].children[1].children[1].children.map(n=>n.textContent).join(' '),'2 4');
+ assert.match(liveCard.children[4].children[4].textContent,/同点数の参考変更/);
  assert.equal(liveMark.writes.length,0);
  liveMark.poll(10*60*1000);await tick();
  assert.match(liveMark.$('fpMarkCard').children[0].children[1].textContent,/発走予定経過/);
+ // The same prestart gate applies when only the numbered frame bulletin exists.
+ const wakuLiveReport={...markData,reference:{...markData.reference,sourceKind:'owner-private-numbered-mark-reference',
+   races:markRows.map(r=>({...r,sourceStage:'wakusoku'}))}};
+ const wakuLive=boot(false,null,data(),null,liveMarkNotes,null,null,null,null,null,null,wakuLiveReport);
+ await tick();
+ assert.match(wakuLive.$('fpMarkCard').children[0].children[1].textContent,/枠速 受信済み/);
+ wakuLive.poll(110*60*1000);await tick();
+ const wakuLiveCard=wakuLive.$('fpMarkCard').children[0];
+ assert.match(wakuLiveCard.children[1].textContent,/パドック参考を反映.*枠速基準/);
+ assert.equal(wakuLiveCard.children[3].children[1].children[1].children.map(n=>n.textContent).join(' '),'2 5');
+ assert.match(wakuLiveCard.children[4].children[3].children[0].textContent,/枠速の元の予想（40点）/);
+ assert.equal(wakuLiveCard.children[4].children[3].children[1].children[1].children.map(n=>n.textContent).join(' '),'2 4');
+ assert.equal(wakuLive.writes.length,0);
+ wakuLive.poll(10*60*1000);await tick();
+ assert.match(wakuLive.$('fpMarkCard').children[0].children[1].textContent,/発走予定経過/);
  // A default Saturday open must not auto-redirect away from available marks.
  const markDefault=boot(false,null,data(),null,null,null,null,today,null,fullMail,null,markData);
  await tick();
