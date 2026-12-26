@@ -728,6 +728,32 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(liveMark.writes.length,0);
  liveMark.poll(10*60*1000);await tick();
  assert.match(liveMark.$('fpMarkCard').children[0].children[1].textContent,/発走予定経過/);
+ // A private mail percentile displays independently of formal points.
+ const indexData={...markData,reference:{...markData.reference,races:markRows.map((r,i)=>i===0?
+   {...r,predayIndex:{method:'preday-rating-midrank-percentile-v1',horses:[
+    {number:1,index:25},{number:2,index:100},{number:3,index:0},
+    {number:4,index:88},{number:5,index:88},{number:6,index:50}]}}:r)}};
+ const indexView=boot(false,null,data(),null,liveMarkNotes,null,null,null,null,null,null,indexData);
+ await tick();
+ const indexCard=()=>indexView.$('fpMarkCard').children[0];
+ const indexRank=()=>indexCard().children.find(n=>n.className==='arc-rank-table arc-mark-rank');
+ assert.deepEqual(indexRank().children[0].children[0].children.slice(3).map(n=>n.textContent),
+  ['前情指数','直前点','パドック']);
+ assert.equal(indexRank().children[1].children[0].children[3].textContent,'100');
+ assert.equal(indexRank().children[1].children[0].children[4].textContent,'—');
+ assert.equal(indexRank().children[1].children[0].children[5].textContent,'—');
+ assert.ok(indexCard().children.some(n=>n.textContent?.includes('正式100点・確率ではありません')));
+ indexView.poll(110*60*1000);await tick();
+ assert.equal(indexRank().children[1].children[0].children[5].textContent,'注目');
+ assert.equal(indexRank().children[1].children[0].children[4].textContent,'—');
+ assert.equal(indexView.writes.length,0);
+ indexView.poll(10*60*1000);await tick();
+ assert.match(indexCard().children[1].textContent,/発走予定経過/);
+ const invalidIndex={...indexData,reference:{...indexData.reference,races:indexData.reference.races.map((r,i)=>
+   i===0?{...r,predayIndex:{...r.predayIndex,horses:r.predayIndex.horses.map((h,j)=>j===0?{...h,index:101}:h)}}:r)}};
+ const badIndexView=boot(false,null,data(),null,null,null,null,null,null,null,null,invalidIndex);
+ await tick();
+ assert.ok(!badIndexView.$('fpMarkCard').children[0].children.some(n=>n.className==='arc-score-reference-note'));
  // The same prestart gate applies when only the numbered frame bulletin exists.
  const wakuLiveReport={...markData,reference:{...markData.reference,sourceKind:'owner-private-numbered-mark-reference',
    races:markRows.map(r=>({...r,sourceStage:'wakusoku'}))}};
