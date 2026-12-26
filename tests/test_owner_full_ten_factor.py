@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from evaluation_policy import (OWNER_FORMAL_FACTORS as FACTORS,
-    OWNER_APPROVED_POLICY_VERSION, approved_formal_policy)
+    OWNER_APPROVED_POLICY_VERSION, OWNER_CURRENT_FORMAL_POLICY_VERSION, approved_formal_policy)
 from jrdb_coverage import CoverageError
 from owner_full_ten_factor import full_ten_factor_preview
 
@@ -63,6 +63,8 @@ class OwnerApprovedPolicyTests(unittest.TestCase):
         })
         self.assertEqual(policy["rawWeightTotal"], 105)
         self.assertEqual(policy["totalWeight"], 100)
+        self.assertEqual(policy["policyVersion"], OWNER_CURRENT_FORMAL_POLICY_VERSION)
+        self.assertEqual(policy["gradeThresholds"], {"S":90,"A":80,"B":70,"C":60,"D":50,"E":0})
         snapshot = fixture()
         before = copy.deepcopy(snapshot)
         legacy = full_ten_factor_preview(snapshot, now=NOW)
@@ -103,6 +105,36 @@ class OwnerApprovedPolicyTests(unittest.TestCase):
         late = full_ten_factor_preview(snapshot, now=OFF, policy_version=OWNER_APPROVED_POLICY_VERSION)
         self.assertEqual(late["status"], "outside_prestart_window")
         self.assertEqual(late["ranking"], [])
+
+    def test_new_six_grade_bands_exact_boundaries_without_regrading_legacy(self):
+        from owner_full_ten_factor import _grade
+        from math import ceil
+        bands = [(0,'E'), (50,'D'), (60,'C'), (70,'B'), (80,'A'), (90,'S')]
+        for i, (minimum, grade) in enumerate(bands):
+            first = ceil(315 * minimum / 100)
+            last = ceil(315 * bands[i+1][0] / 100)-1 if i+1 < len(bands) else 315
+            for raw in range(first, last+1):
+                self.assertEqual(_grade(raw, 105, policy_version=OWNER_CURRENT_FORMAL_POLICY_VERSION), grade)
+        # Legacy thresholds remain unchanged, in particular 85–89 was S.
+        self.assertEqual(_grade(276, 105, policy_version=OWNER_APPROVED_POLICY_VERSION), 'S')
+        self.assertEqual(_grade(276, 105, policy_version=OWNER_CURRENT_FORMAL_POLICY_VERSION), 'A')
+        snapshot = fixture()
+        snapshot["horses"][0]["assessments"]["ground"]["grade"] = "A"
+        snapshot["horses"][0]["assessments"]["training"]["grade"] = "A"
+        before = copy.deepcopy(snapshot)
+        old = full_ten_factor_preview(snapshot, now=NOW, policy_version=OWNER_APPROVED_POLICY_VERSION)
+        new = full_ten_factor_preview(snapshot, now=NOW, policy_version=OWNER_CURRENT_FORMAL_POLICY_VERSION)
+        old_h = next(h for h in old["ranking"] if h["number"] == 1)
+        new_h = next(h for h in new["ranking"] if h["number"] == 1)
+        self.assertEqual(old_h["score100"], new_h["score100"])
+        self.assertEqual(old_h["overallGrade"], "S")
+        self.assertEqual(new_h["overallGrade"], "A")
+        self.assertEqual(old["trifecta"], new["trifecta"])
+        self.assertEqual(snapshot, before)
+        del snapshot["horses"][0]["assessments"]["ground"]
+        missing = full_ten_factor_preview(snapshot, now=NOW, policy_version=OWNER_CURRENT_FORMAL_POLICY_VERSION)
+        self.assertFalse(missing["overallReady"])
+        self.assertEqual(missing["ranking"], [])
 
     def test_unknown_version_never_defaults_to_legacy(self):
         with self.assertRaises(ValueError):
