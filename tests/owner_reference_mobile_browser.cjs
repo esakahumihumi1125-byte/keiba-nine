@@ -89,6 +89,10 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
       // Keep the separate 11R score/color fixture unchanged.
       Object.assign(markRows[0],{field:18,preview:{...markRows[0].preview,
         first:[12,18],second:[12,18,10,1,3,7],third:[12,18,10,1,3,7]}});
+      // Distinct score bands on the 12R fixture, sorted by horse number in the source.
+      markRows[11].predayIndex={method:'preday-rating-midrank-percentile-v1',horses:[
+        {number:1,index:69},{number:2,index:90},{number:3,index:59},
+        {number:4,index:89},{number:5,index:79},{number:6,index:49}]};
       const markData={configured:true,available:true,reference:{
         schema:'arc-owner-preday-mark-reference-v1',date:day,sourceKind:'owner-private-preday-mark-reference',
         available:true,raceCount:24,venueCount:2,races:markRows,referenceCount:24,previewCount:24,
@@ -157,6 +161,12 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
         assert.ok(colors.every(color=>color===background),'actual frame color '+frame);
       }
       await markPage.screenshot({path:`${screenshotDir}/forecast-mark-${width}.png`,fullPage:true});
+      await markPage.locator('#fpMarkRaces button').nth(11).click();
+      assert.deepEqual(await markPage.locator('.arc-mail-grade').allTextContents(), ['S','A','B','C','D','E']);
+      for(const grade of ['s','a','b','c','d','e'])assert.equal(await markPage.locator('.arc-mail-grade-'+grade).count(),1);
+      assert.match(await markPage.locator('.arc-score-reference-note').textContent(),/C：60〜69／D：50〜59／E：49以下/);
+      assert.match(await markPage.locator('.arc-mark-bet').textContent(),/40点.*4,000円/);
+      assert.ok(await markPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'six grade layout at '+width);
       await markPage.close();
       // Actual staged JS with synthetic Japanese candidate names, before horse numbers exist.
       const earlyPage=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
