@@ -1,7 +1,8 @@
 """Private stage projections from already received JRDB mail.
 
 Early names are derived from the explicit pre-evaluation marks; final marks
-come from the mini mail's total/paddock columns. No scores or odds retained.
+come from the mini mail's total/paddock columns. An optional same-edition
+HOT candidate-only percentile may accompany them. No raw scores or odds retained.
 """
 import json
 import re
@@ -38,6 +39,32 @@ def _formation(lead, nxt, third, support):
     if not 1<=points<=48:raise BridgeUnavailable("Stage points")
     return {"first":first,"second":second,"third":last,"points":points}
 
+def _final_index(r, values, received, off, selected, local):
+    """Validate optional candidate-only rank projection independently.
+    Bad optional input cannot remove the verified mini formation.
+    """
+    p=r.get("finalIndex")
+    if (type(p) is not dict or set(p)!={"method","field","receivedAt","horses"}
+        or p["method"]!="final-total-midrank-percentile-v1"
+        or type(p["field"]) is not int or not 3<=p["field"]<=18
+        or any(n>p["field"] for n in values+r["paddock"])
+        or type(p["receivedAt"]) is not str or not STAMP.fullmatch(p["receivedAt"])
+        or type(p["horses"]) is not list or len(p["horses"])!=len(values)):
+        return None
+    try:
+        stamp=datetime.fromisoformat(p["receivedAt"].replace("Z","+00:00")).astimezone(JST)
+    except ValueError:
+        return None
+    if (stamp.date()!=selected or stamp>local or not 2<=(off-stamp).total_seconds()/60<=30
+        or abs((stamp-received).total_seconds())>120):
+        return None
+    for n,h in zip(sorted(values),p["horses"]):
+        if (type(h) is not dict or set(h)!={"number","index"} or type(h["number"]) is not int
+            or h["number"]!=n or type(h["index"]) is not int or not 0<=h["index"]<=100):
+            return None
+    return {"method":p["method"],"field":p["field"],"receivedAt":p["receivedAt"],
+            "horses":[dict(h) for h in p["horses"]]}
+
 def validate_stage_feed(raw,day,*,now):
     selected=_check_preday_window(day,now,max_lead=3)
     if (type(raw) is not dict or set(raw)!={"ok","schema","date","early","final"}
@@ -61,7 +88,8 @@ def validate_stage_feed(raw,day,*,now):
     validate_preday_mail_calendar({"ok":True,"schema":PREDAY_CALENDAR_SCHEMA,
         "date":day,"races":basic},day,now=now,lead_days=(1,2,3))
     for r in raw["final"]:
-        if (type(r) is not dict or set(r)!={"track","race","time","receivedAt","lead","next","third","support","paddock"}
+        base={"track","race","time","receivedAt","lead","next","third","support","paddock"}
+        if (type(r) is not dict or set(r) not in (base,base|{"finalIndex"})
             or r["track"] not in TRACKS or type(r["race"]) is not int or not 1<=r["race"]<=12
             or not isinstance(r["time"],str) or not CLOCK.fullmatch(r["time"])
             or not isinstance(r["receivedAt"],str) or not STAMP.fullmatch(r["receivedAt"])
@@ -83,9 +111,13 @@ def validate_stage_feed(raw,day,*,now):
         if (received.date()!=selected or received>local or not 2<=(off-received).total_seconds()/60<=30):
             raise BridgeUnavailable("Final timestamp")
         if local<off:
-            final.append({"track":r["track"],"race":r["race"],"time":r["time"],
+            item={"track":r["track"],"race":r["race"],"time":r["time"],
                 "receivedAt":r["receivedAt"],"observedAt":received.strftime("%H:%M"),
-                "paddock":r["paddock"][:],"formation":_formation(*values[:3],values[3:])})
+                "paddock":r["paddock"][:],"formation":_formation(*values[:3],values[3:])}
+            index=_final_index(r,values,received,off,selected,local)
+            if index is not None:
+                item["finalIndex"]=index
+            final.append(item)
     if len({r["track"] for r in early+final})>3:raise BridgeUnavailable("Too many venues")
     return {"schema":SCHEMA,"date":day,"early":early,"final":final,
        "earlyCount":len(early),"finalCount":len(final),"referenceOnly":True,
