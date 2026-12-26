@@ -297,6 +297,31 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.equal(await page.locator('#arcResultForecastLink').getAttribute('href'),'/owner-preday-forecast?date=2099-01-02');
       await page.getByRole('button',{name:'京都',exact:true}).click();
       await page.screenshot({path:`${screenshotDir}/results-${width}.png`,fullPage:true});
+      // New independent mail archive comparison, same race pair only.
+      const selectedDay=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+      await page.evaluate(day=>{
+        document.getElementById('day').value=day;
+        window.fetch=async url=>{
+          if(!url.startsWith('/api/owner-mail-reference-review?'))throw Error('Unexpected mail comparison read');
+          return {ok:true,json:async()=>({version:'arc-mail-reference-review-batch-v1',date:day,offset:0,
+            archiveRevision:'a'.repeat(64),archiveRaceCount:2,savedCounts:{preday:2,final:1},nextOffset:null,
+            sourceAccess:'available_or_unchecked',researchOnly:true,officialJraVerified:false,
+            settlementReady:false,actualPurchase:false,changesExistingReceipts:false,newJrdbRequests:0,races:[
+              {track:'阪神',race:1,preday:{points:4,status:'candidate_compared',candidateHit:true,candidateReturnedYen:2500},
+               final:{points:4,status:'candidate_compared',candidateHit:false,candidateReturnedYen:0}},
+              {track:'阪神',race:2,preday:{points:4,status:'result_pending',candidateHit:null,candidateReturnedYen:null},final:null}
+            ]})};
+        };
+      },selectedDay);
+      await page.evaluate(async()=>{await document.getElementById('arcMailReview').onclick();});
+      assert.deepEqual(await page.locator('.arc-paddock-row strong').allTextContents(),['100.0% (1/1R)','0.0% (0/1R)']);
+      assert.match(await page.locator('#arcMailSummary').textContent(),/2,100円/);
+      assert.match(await page.locator('#arcMailSummary').textContent(),/-400円/);
+      assert.match(await page.locator('#arcMailPair').textContent(),/同じ1R/);
+      assert.equal(await page.locator('#arcMailRows tbody tr').count(),2);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+      await page.screenshot({path:`${screenshotDir}/mail-reference-${width}.png`,fullPage:true});
+
       const win5=JSON.parse(execFileSync('python',['-c','import json; from scripts.owner_win5_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'],{encoding:'utf8'}));
       const win5Page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
       await win5Page.route('**/*',route=>fixtureRoute(route,win5.html));
