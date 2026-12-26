@@ -564,7 +564,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   ['候補','馬番','参考評価','前情指数','直前指数','変動']);
  const directRows=()=>directRank().children[1].children;
  assert.deepEqual(directRows().map(r=>r.children[1].children[0].textContent),['4','5','2','1','6','3']);
- assert.deepEqual(directRows().map(r=>r.children[2].children[0].textContent),['S','S','B','B','B','B']);
+ assert.deepEqual(directRows().map(r=>r.children[2].children[0].textContent),['S','S','B','D','D','E']);
  assert.deepEqual(directRows().map(r=>r.children.slice(3).map(x=>x.textContent)),[
   ['88','100','+12'],['88','90','+2'],['100','75','-25'],['25','50','+25'],['50','50','0'],['0','25','+25']]);
  assert.equal(directRows()[1].children[5].children[0].textContent,'昇格');
@@ -779,10 +779,10 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  const rowNumbers=()=>rankedRows().map(r=>r.children[1].children[0].textContent);
  const rowGrades=()=>rankedRows().map(r=>r.children[2].children[0].textContent);
  assert.deepEqual(rowNumbers(),['2','4','5','6','1','3']);
- assert.deepEqual(rowGrades(),['S','A','A','B','B','B']);
+ assert.deepEqual(rowGrades(),['S','A','A','D','E','E']);
  assert.equal(rankedRows()[0].children[2].children[0].className,'arc-mail-grade arc-mail-grade-s');
  assert.equal(rankedRows()[1].children[2].children[0].className,'arc-mail-grade arc-mail-grade-a');
- assert.equal(rankedRows()[3].children[2].children[0].className,'arc-mail-grade arc-mail-grade-b');
+ assert.equal(rankedRows()[3].children[2].children[0].className,'arc-mail-grade arc-mail-grade-d');
  assert.deepEqual(rankedRows().map(r=>r.children[2].children[1].textContent),['本命','対抗','単穴','相手','相手','相手']);
  const indexBet=()=>indexCard().children.find(n=>n.className==='bet arc-mark-bet');
  assert.equal(indexBet().children[1].children[1].children.map(n=>n.textContent).join(' '),'2 4');
