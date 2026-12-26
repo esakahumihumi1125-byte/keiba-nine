@@ -827,7 +827,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.ok(predayAdaptive);
  assert.match(predayAdaptive.children[1].textContent,/3頭軸/);
  assert.equal(predayAdaptive.children[5].children[0].textContent,'36点');
- assert.match(predayAdaptive.children[6].textContent,/固定保存・収支集計対象外/);
+ assert.match(predayAdaptive.children[6].textContent,/発走前に固定された変更案のみ結果の参考比較対象/);
  assert.equal(indexBet().children[1].children[1].children.map(n=>n.textContent).join(' '),'2 4');
  assert.equal(indexRank().children[1].children[0].children[3].textContent,'100');
  assert.equal(indexRank().children[1].children[0].children[4].textContent,'—');
