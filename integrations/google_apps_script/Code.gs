@@ -19,7 +19,8 @@ const KEIBA_PREDAY_CALENDAR_SCHEMA = 'arc-owner-preday-mail-calendar-v1';
 const KEIBA_PREDAY_REFERENCE_SCHEMA = 'arc-owner-preday-mark-reference-v1';
 const KEIBA_SOKAKU_SCHEMA = 'arc-owner-sokaku-calendar-v1';
 const ARC_ARCHIVE_SCHEMA = 'arc-race-google-archive-v1';
-const ARC_ARCHIVE_KINDS = ['prestart', 'research79'];
+const ARC_REFERENCE_KINDS = ['referencePreday', 'referenceFinal'];
+const ARC_ARCHIVE_KINDS = ['prestart', 'research79', ...ARC_REFERENCE_KINDS];
 const ARC_SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 const ARC_ARCHIVE_HEADERS = ['race_day', 'track', 'race_no', 'stored_at',
                              'scheduled_off_at', 'receipt_sha256', 'receipt_json'];
@@ -111,10 +112,12 @@ function syncKeibaMail() {
   const hhmm = keibaClock_(now);
   if (keibaMinutes_(hhmm) < 9 * 60 || keibaMinutes_(hhmm) >= 17 * 60)
     return;
+  const properties = PropertiesService.getScriptProperties();
+  const captureReference = properties.getProperty('ARC_REFERENCE_ARCHIVE_ENABLED') === '1';
+  const stageMessages = {mini: [], hot: []};
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return;
   try {
-    const properties = PropertiesService.getScriptProperties();
     const key = 'KEIBA_MAIL_DAY_' + today.replace(/-/g, '');
     const existing = JSON.parse(properties.getProperty(key) || '{}');
     const records = existing.records || {};
@@ -124,6 +127,11 @@ function syncKeibaMail() {
       const threads = GmailApp.search(query, 0, 60);
       for (const thread of threads) {
         for (const message of thread.getMessages()) {
+          if (captureReference && message.getDate() <= now &&
+              now - message.getDate() <= 1800000) {
+            const bucket = sender.includes('minig2') ? stageMessages.mini : stageMessages.hot;
+            if (bucket.length < 80) bucket.push(message);
+          }
           const messageId = message.getId();
           if (processed.has(messageId)) continue;
           processed.add(messageId);
@@ -161,6 +169,9 @@ function syncKeibaMail() {
   } finally {
     lock.releaseLock();
   }
+  // The existing trigger also captures references when explicitly enabled.
+  // Keep the archive lock separate from the legacy mailbox polling lock.
+  if (captureReference) keibaCaptureReferenceArchives_(today, stageMessages);
 }
 function keibaSecureCompare_(actual, expected) {
   if (typeof actual !== 'string' || typeof expected !== 'string') return false;
@@ -190,7 +201,8 @@ function arcArchiveSheet_(kind, initialize) {
     id = book.getId();
     properties.setProperty('ARC_RACE_ARCHIVE_SPREADSHEET_ID', id);
   }
-  const name = kind === 'prestart' ? '発走前固定' : '79点研究固定';
+  const name = {prestart:'発走前固定', research79:'79点研究固定',
+    referencePreday:'前情参考固定', referenceFinal:'直前参考固定'}[kind];
   let sheet = book.getSheetByName(name);
   // A renamed, deleted or replaced tab must not look like an empty archive.
   if (binding && (!sheet || binding !== id + ':' + sheet.getSheetId()))
@@ -236,7 +248,13 @@ function arcArchiveIdentity_(receipt, kind, date, stored = false) {
       Array.isArray(receipt.snapshot)) throw new Error('Bad receipt');
   const s = receipt.snapshot;
   const compact = date.replace(/-/g, '');
-  if (!stored) {
+  if (ARC_REFERENCE_KINDS.includes(kind)) {
+    if (s.version !== 'arc-mail-reference-receipt-v1' || s.date !== date ||
+        s.sourceKind !== (kind === 'referencePreday' ? 'jrdb-preday-reference-locked' : 'jrdb-final-reference-locked') ||
+        s.actualPurchase !== false || s.formalScoreReady !== false || s.officialJraVerified !== false ||
+        !keibaSecureCompare_(receipt.signature, arcReferenceSign_(s)))
+      throw new Error('Invalid reference receipt');
+  } else if (!stored) {
     const correctKind = kind === 'prestart'
       ? s.sourceKind === 'prestart-locked'
       : s.sourceKind === 'prestart-unverified-research6-79-draft' &&
@@ -798,6 +816,138 @@ function keibaReadStageForecast_(day,now){
   return {ok:true,schema:KEIBA_STAGE_SCHEMA,date:day,early,final:Object.values(latest)};
 }
 
+/** Explicit one-time opt-in; reuses the existing Sheets scope and mail trigger.
+ * A dedicated local HMAC key does not replace the bridge token or old archive keys. */
+function enableArcReferenceArchive() {
+  authorizeArcRaceSheets();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) throw new Error('Archive busy');
+  try {
+    const props = PropertiesService.getScriptProperties();
+    if (!props.getProperty('KEIBA_BRIDGE_TOKEN')) throw new Error('Bridge not configured');
+    if (!props.getProperty('ARC_REFERENCE_ARCHIVE_KEY'))
+      props.setProperty('ARC_REFERENCE_ARCHIVE_KEY', (Utilities.getUuid()+Utilities.getUuid()).replace(/-/g,''));
+    props.setProperty('ARC_REFERENCE_ARCHIVE_ENABLED','1');
+  } finally { lock.releaseLock(); }
+}
+function arcReferenceSign_(snapshot) {
+  const key = PropertiesService.getScriptProperties().getProperty('ARC_REFERENCE_ARCHIVE_KEY');
+  if (!key || key.length < 32) throw new Error('Reference signing key unavailable');
+  return Utilities.computeHmacSha256Signature(JSON.stringify(snapshot),key,Utilities.Charset.UTF_8)
+    .map(b=>(b+256)%256).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+function keibaReferenceFormation_(ref) {
+  if (!ref || !Array.isArray(ref.support)) return null;
+  let first=[ref.lead,ref.next];
+  const third=[...first,ref.third,...ref.support];
+  if(third.length<3||third.length>18||new Set(third).size!==third.length||
+     third.some(n=>!Number.isInteger(n)||n<1||n>18))return null;
+  let second=third.slice();
+  const count=()=>first.reduce((sum,a)=>sum+second.reduce((s,b)=>s+third.filter(c=>a!==b&&a!==c&&b!==c).length,0),0);
+  if(count()>48)second=second.slice(0,3);
+  if(count()>48)first=first.slice(0,1);
+  const points=count();
+  return points>=1&&points<=48?{first,second,third,points}:null;
+}
+function keibaReferenceReceipt_(kind, day, row, now) {
+  const final=kind==='referenceFinal';
+  if(!ARC_REFERENCE_KINDS.includes(kind)||!row||!KEIBA_VENUES.includes(row.track)||
+    !Number.isInteger(row.race)||row.race<1||row.race>12||
+    !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.time))return null;
+  const off=new Date(day+'T'+row.time+':00+09:00'),received=new Date(row.receivedAt);
+  if(!Number.isFinite(off.valueOf())||!Number.isFinite(received.valueOf())||
+    now>=off||received>now||received>=off||keibaDate_(off)!==day)return null;
+  if(final ? (keibaDate_(received)!==day||off-received<120000||off-received>1800000)
+    : (!row.reference||row.reference.sourceKind!=='jrdb-preday-mark-derived-candidates'||
+       ![1,2].includes((Date.parse(day+'T00:00:00Z')-Date.parse(keibaDate_(received)+'T00:00:00Z'))/86400000)))return null;
+  const formation=keibaReferenceFormation_(final?row:row.reference);
+  if(!formation)return null;
+  const field=final?(row.finalIndex?.field??null):row.field;
+  if(field!==null&&(!Number.isInteger(field)||field<3||field>18||formation.third.some(n=>n>field)))return null;
+  const snapshot={version:'arc-mail-reference-receipt-v1',date:day,track:row.track,race:row.race,
+    sourceKind:final?'jrdb-final-reference-locked':'jrdb-preday-reference-locked',
+    lockedAt:now.toISOString(),scheduledOffAt:off.toISOString(),receivedAt:received.toISOString(),
+    field,formation,referenceOnly:true,formalScoreReady:false,officialJraVerified:false,actualPurchase:false};
+  if(final){
+    if(!Array.isArray(row.paddock)||row.paddock.length!==3||new Set(row.paddock).size!==3||
+      row.paddock.some(n=>!Number.isInteger(n)||n<1||n>(field??18)))return null;
+    snapshot.paddock=row.paddock.slice();
+  }
+  const p=final?row.finalIndex:row.predayIndex;
+  const method=final?'final-total-midrank-percentile-v1':'preday-rating-midrank-percentile-v1';
+  const expected=formation.third.slice().sort((a,b)=>a-b);
+  if(p?.method===method&&Array.isArray(p.horses)&&p.horses.length===expected.length&&
+    p.horses.every((h,i)=>h&&h.number===expected[i]&&Number.isInteger(h.index)&&h.index>=0&&h.index<=100)){
+    snapshot.index={method,horses:p.horses.map(h=>({number:h.number,index:h.index}))};
+    if(final)snapshot.index.receivedAt=p.receivedAt;
+  }
+  return {snapshot,signature:arcReferenceSign_(snapshot)};
+}
+/** Extract only still-prestart final candidates from messages already read by
+ * the legacy polling trigger. No extra mini/HOT searches are necessary. */
+function keibaReferenceFinalRows_(day, now, messages) {
+  function latest(list, parse) {
+    const rows=new Map(),conflicts=new Set();
+    for(const message of list){
+      const r=parse(message,day,now);
+      if(!r)continue;
+      const k=r.track+':'+r.race,old=rows.get(k);
+      if(!old||r.receivedAt>old.receivedAt){rows.set(k,r);conflicts.delete(k);}
+      else if(r.receivedAt===old.receivedAt&&JSON.stringify(r)!==JSON.stringify(old))conflicts.add(k);
+    }
+    for(const k of conflicts)rows.delete(k);
+    return rows;
+  }
+  const mini=latest(messages.mini,keibaFinalMini_),hot=latest(messages.hot,keibaFinalHotIndex_);
+  const out=[];
+  for(const [k,r] of mini){
+    const h=hot.get(k);
+    if(h&&r.time===h.time&&r.lead===h.lead&&r.next===h.next&&r.third===h.third&&
+      JSON.stringify(r.support)===JSON.stringify(h.support)&&
+      Math.abs(Date.parse(r.receivedAt)-Date.parse(h.receivedAt))<=120000)
+      out.push({...r,finalIndex:h.finalIndex});
+    // Leave room for a matching HOT edition, but preserve the verified mini
+    // alone if the scheduled start is approaching. Never substitute guesses.
+    else if(Date.parse(day+'T'+r.time+':00+09:00')-now.getTime()<=240000)out.push(r);
+  }
+  return out;
+}
+function keibaCaptureReferenceArchives_(day, messages) {
+  const cache=CacheService.getScriptCache(), now=new Date();
+  if(keibaDate_(now)!==day)return;
+  // If storage permission was revoked, do not interfere with the old reader.
+  try{
+    const auth=ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL,[ARC_SHEETS_SCOPE]);
+    if(auth.getAuthorizationStatus()!==ScriptApp.AuthorizationStatus.NOT_REQUIRED)return;
+  }catch(_){return;}
+  function capture(kind, rows) {
+    const prefix='ARC_REF_CAPTURE_'+kind+'_'+day.replace(/-/g,'')+'_';
+    const receipts=[];
+    for(const row of rows){
+      const key=prefix+row.track+row.race;
+      if(cache.get(key))continue;
+      const receipt=keibaReferenceReceipt_(kind,day,row,new Date());
+      if(receipt)receipts.push(receipt);
+    }
+    if(!receipts.length)return;
+    const saved=arcArchiveWrite_(kind,day,receipts);
+    if(!saved)return;
+    for(const r of saved)cache.put(prefix+r.snapshot.track+r.snapshot.race,'1',900);
+  }
+  // Prioritize the short final-mail window. The prior-day source is
+  // separately polled at most once per 15 minutes, not once per race.
+  try{capture('referenceFinal',keibaReferenceFinalRows_(day,now,messages));}
+  catch(_){console.warn('ARC_REFERENCE_CAPTURE=final_unavailable');}
+  const check='ARC_REF_PREDAY_SCAN_'+day.replace(/-/g,'');
+  if(!cache.get(check)){
+    try{
+      const p=keibaReadPredayCalendar_(day,new Date(),true,false,false);
+      capture('referencePreday',p.races);
+      cache.put(check,'1',900);
+    }catch(_){console.warn('ARC_REFERENCE_CAPTURE=preday_unavailable');}
+  }
+}
+
 /** Private POST reader for the authenticated Render backend. */
 function doPost(e) {
   let outgoing = {ok: false};
@@ -834,6 +984,9 @@ function doPost(e) {
     if (body.action !== 'read') {
       check = 'archive_request_invalid';
       if (!ARC_ARCHIVE_KINDS.includes(body.kind)) throw new Error('Bad archive kind');
+      // Only the owner's existing Gmail trigger may create these records.
+      if (ARC_REFERENCE_KINDS.includes(body.kind) && body.action !== 'archive_read')
+        throw new Error('Reference archive is trigger-only');
       if (!arcArchiveDateValid_(body.date, body.kind === 'research79'))
         throw new Error('Bad archive date');
       check = 'archive_sheets_authorization';
