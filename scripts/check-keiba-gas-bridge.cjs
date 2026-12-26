@@ -40,7 +40,8 @@ const ctx={
   getUuid:()=> 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
   newBlob:text=>({getBytes:()=>Buffer.from(text,'utf8')}),
   DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},
-  computeDigest:(_algorithm,text)=>Array.from(require('node:crypto').createHash('sha256').update(text).digest())
+  computeDigest:(_algorithm,text)=>Array.from(require('node:crypto').createHash('sha256').update(text).digest()),
+  computeHmacSha256Signature:(text,key)=>Array.from(require('node:crypto').createHmac('sha256',key).update(text).digest())
  },
  PropertiesService:{getScriptProperties:()=>props},
  CacheService:{getScriptCache:()=>({get:k=>calendarCache.get(k)||null,
@@ -606,4 +607,70 @@ now='2026-11-08T00:44:00Z';
 ctx.syncKeibaMail();
 const late=JSON.parse(db.get('KEIBA_MAIL_DAY_20261108'));
 assert.equal(Object.keys(late.records).length,0,'never newly publish after cutoff');
+
+ // Trigger-only mail-reference receipts: separate stages, no change to old archive.
+now='2026-11-08T00:29:00Z';
+calendarCache.clear();
+calendarMessages=[indexedMail];stageMiniMessages=[miniShort];stageHotMessages=[hotFull];
+assert.equal(db.has('ARC_REFERENCE_ARCHIVE_ENABLED'),false);
+assert.equal(post({action:'archive_read',kind:'referencePreday',date:'2026-11-08',token}).receipts.length,0);
+const priorPrestart=prestart.getLastRow(),priorResearch=research.getLastRow();
+ctx.enableArcReferenceArchive();
+const localSigningKey=db.get('ARC_REFERENCE_ARCHIVE_KEY');
+ctx.enableArcReferenceArchive();
+assert.equal(db.get('ARC_REFERENCE_ARCHIVE_KEY'),localSigningKey);
+assert.equal(db.get('KEIBA_BRIDGE_TOKEN'),token);
+assert.equal(triggerCount,1,'reuse exactly the existing polling trigger');
+ctx.syncKeibaMail();
+const refRead={action:'archive_read',date:'2026-11-08',token};
+const initialPreday=post({...refRead,kind:'referencePreday'});
+const initialFinal=post({...refRead,kind:'referenceFinal'});
+assert.equal(initialPreday.receipts.length,12);
+assert.equal(initialFinal.receipts.length,1);
+const firstReference=initialPreday.receipts.find(r=>r.snapshot.race===1);
+assert.deepEqual(firstReference.snapshot.formation,
+ {first:[2,4],second:[2,4,5,1,3,6],third:[2,4,5,1,3,6],points:40});
+assert.equal(firstReference.snapshot.index.horses.length,6);
+assert.equal(firstReference.snapshot.sourceKind,'jrdb-preday-reference-locked');
+assert.equal(initialFinal.receipts[0].snapshot.formation.points,40);
+assert.equal(initialFinal.receipts[0].snapshot.index.horses.length,6);
+assert.deepEqual(initialFinal.receipts[0].snapshot.paddock,[3,4,5]);
+assert.equal(initialFinal.receipts[0].snapshot.sourceKind,'jrdb-final-reference-locked');
+for(const forbidden of ['架空騎手','99.9','繰り返し','パドック点',token,localSigningKey])
+ assert.ok(!JSON.stringify([initialPreday,initialFinal]).includes(forbidden));
+assert.equal(prestart.getLastRow(),priorPrestart);
+assert.equal(research.getLastRow(),priorResearch);
+assert.equal(post({...refRead,kind:'referencePreday',action:'archive_write',receipts:[firstReference]}).ok,false);
+assert.equal(post({...refRead,kind:'referenceFinal',token:'wrong'}).ok,false);
+// A valid retry with changed reference content must retain the first snapshot.
+const firstFinalTab=archiveBook.getSheetByName('直前参考固定');
+const firstPreTab=archiveBook.getSheetByName('前情参考固定');
+calendarCache.clear();
+now='2026-11-08T00:29:30Z';
+ctx.syncKeibaMail();
+assert.equal(firstFinalTab.getLastRow(),2);
+assert.equal(firstPreTab.getLastRow(),13);
+assert.deepEqual(post({...refRead,kind:'referencePreday'}),initialPreday);
+assert.deepEqual(post({...refRead,kind:'referenceFinal'}),initialFinal);
+// Tampering with payload AND spreadsheet digest still cannot forge HMAC.
+const orig=firstPreTab.getRange(2,1,1,7).getValues()[0];
+const tampered=JSON.parse(orig[6]);tampered.snapshot.formation.points+=1;
+const forged=JSON.stringify(tampered);
+firstPreTab.getRange(2,6,1,2).setValues([[ctx.arcArchiveStoredDigest_(orig[3],ctx.arcArchiveDigest_(forged)),forged]]);
+assert.equal(post({...refRead,kind:'referencePreday'}).ok,false);
+firstPreTab.getRange(2,1,1,7).setValues([orig]);
+assert.deepEqual(post({...refRead,kind:'referencePreday'}),initialPreday);
+// No fabricated HOT index; mini-only captures near off and only prestart.
+const justMini={mini:[miniShort],hot:[]};
+assert.equal(ctx.keibaReferenceFinalRows_('2026-11-08',new Date('2026-11-08T00:30:00Z'),justMini).length,0);
+const close=ctx.keibaReferenceFinalRows_('2026-11-08',new Date('2026-11-08T00:42:00Z'),justMini);
+assert.equal(close.length,1);
+const miniReceipt=ctx.keibaReferenceReceipt_('referenceFinal','2026-11-08',close[0],new Date('2026-11-08T00:42:00Z'));
+assert.equal(miniReceipt.snapshot.index,undefined);
+assert.equal(miniReceipt.snapshot.field,null);
+now='2026-11-08T00:45:00Z';
+assert.equal(ctx.keibaReferenceReceipt_('referenceFinal','2026-11-08',close[0],new Date(now)),null);
+assert.equal(ctx.keibaReferenceFinalRows_('2026-11-08',new Date(now),justMini).length,0);
+assert.equal(firstFinalTab.getLastRow(),2);
+console.log('Independent preday/final reference capture and immutable archive PASS');
 console.log('Gmail bridge synthetic mail parser, secret gate and cutoff PASS');
