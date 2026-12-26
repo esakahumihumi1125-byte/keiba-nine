@@ -546,6 +546,41 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.ok(finalCard.children.some(x=>x.className==='bet arc-stage-forecast'&&x.children[0].textContent==='3連単 フォーメーション'));
  assert.ok(finalCard.children.some(x=>x.children[0]?.textContent.includes('前日予想との比較')));
  assert.equal(finalView.writes.length,0);
+ // The paired HOT percentile is distinct from formal scores. Sort final
+ // candidate display by the actual final indicator, keep formation intact.
+ const directData={...finalData,stage:{...finalData.stage,final:finalData.stage.final.map(r=>({...r,
+  finalIndex:{method:'final-total-midrank-percentile-v1',field:9,receivedAt:'2026-11-07T02:45:02.000Z',horses:[
+   {number:1,index:50},{number:2,index:75},{number:3,index:25},
+   {number:4,index:100},{number:5,index:90},{number:6,index:50}]}}))}};
+ const directMarkData={...markData,reference:{...markData.reference,races:markRows.map((r,i)=>i===0?
+   {...r,predayIndex:{method:'preday-rating-midrank-percentile-v1',horses:[
+    {number:1,index:25},{number:2,index:100},{number:3,index:0},
+    {number:4,index:88},{number:5,index:88},{number:6,index:50}]}}:r)}};
+ const directView=boot(false,null,data(),null,null,null,null,null,null,null,null,directMarkData,null,null,directData);
+ await tick();directView.poll(110*60000);await tick();
+ const directCard=()=>directView.$('fpMarkCard').children[0];
+ const directRank=()=>directCard().children.find(x=>x.className==='arc-rank-table arc-stage-rank arc-mark-rank');
+ assert.deepEqual(directRank().children[0].children[0].children.map(x=>x.textContent),
+  ['候補','馬番','参考評価','前情指数','直前指数','変動']);
+ const directRows=()=>directRank().children[1].children;
+ assert.deepEqual(directRows().map(r=>r.children[1].children[0].textContent),['4','5','2','1','6','3']);
+ assert.deepEqual(directRows().map(r=>r.children[2].children[0].textContent),['S','S','B','B','B','B']);
+ assert.deepEqual(directRows().map(r=>r.children.slice(3).map(x=>x.textContent)),[
+  ['88','100','+12'],['88','90','+2'],['100','75','-25'],['25','50','+25'],['50','50','0'],['0','25','+25']]);
+ assert.equal(directRows()[1].children[5].children[0].textContent,'昇格');
+ assert.equal(directRows()[2].children[5].children[0].textContent,'降格');
+ assert.equal(directCard().children.find(x=>x.className==='bet arc-stage-forecast').children[1].children[1].children.map(n=>n.textContent).join(' '),'5 4');
+ assert.ok(directCard().children.some(x=>x.textContent?.includes('能力点の増減ではありません')));
+ assert.equal(directView.writes.length,0);
+ // A headcount mismatch preserves the final marks, but not the index.
+ directData.stage.final[0].finalIndex.field=8;
+ directView.poll();await tick();
+ assert.deepEqual(directRank().children[0].children[0].children.slice(3).map(x=>x.textContent),['前情指数','直前点','パドック']);
+ assert.ok(directCard().children.some(x=>x.textContent.includes('JRDB総合・パドック反映')));
+ assert.equal(directView.writes.length,0);
+ directView.poll(9*60000);await tick();
+ assert.match(directCard().children[1].textContent,/発走予定経過/);
+
  const markView=boot(false,null,data(),null,null,null,null,null,null,null,null,markData);
  await tick();
  assert.equal(markView.$('fpMarkPanel').hidden,false);
