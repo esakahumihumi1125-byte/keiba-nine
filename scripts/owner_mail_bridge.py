@@ -713,7 +713,78 @@ def _combined_numbered_report(base, rows):
             "previewCount": sum(r["preview"] is not None for r in rows)}
 
 
+PREDAY_INDEX_PREFIX = "KEIBA_OWNER_PREDAY_INDEX_"
+PREDAY_INDEX_SCHEMA = "arc-owner-preday-percentile-index-v1"
+PREDAY_INDEX_METHOD = "preday-rating-midrank-percentile-v1"
+
+
+def _attach_preday_index(settings, expected_date, report):
+    """Optional private, date-bound percentile projection, not a formal score.
+
+    A new edition, candidate mismatch, earlier stage or expired forecast
+    must never inherit a stale index. No raw provider ratings or odds.
+    Invalid optional data leaves the verified numbered report untouched.
+    """
+    if (not report or report.get("date") != expected_date
+            or settings.get("KEIBA_RENDER_PRIVATE_ONLY") != "1"
+            or settings.get("KEIBA_RENDER_PREVIEW_ONLY") == "1"):
+        return report
+    raw = settings.get(PREDAY_INDEX_PREFIX + expected_date.replace("-", ""))
+    if type(raw) is not str:
+        return report
+    try:
+        if len(raw.encode("utf-8")) > 24000:
+            return report
+        doc = json.loads(raw)
+        if (type(doc) is not dict or set(doc) != {"schema", "method", "date", "races"}
+                or doc["schema"] != PREDAY_INDEX_SCHEMA
+                or doc["method"] != PREDAY_INDEX_METHOD or doc["date"] != expected_date
+                or type(doc["races"]) is not list or len(doc["races"]) > 36):
+            return report
+        indexed = {}
+        for row in doc["races"]:
+            if (type(row) is not dict or set(row) != {
+                    "track", "race", "time", "field", "receivedAt", "indices"}
+                    or row["track"] not in TRACKS or type(row["race"]) is not int
+                    or not 1 <= row["race"] <= 12 or type(row["field"]) is not int
+                    or not 2 <= row["field"] <= 18 or type(row["indices"]) is not list
+                    or not 1 <= len(row["indices"]) <= row["field"]):
+                return report
+            coord = (row["track"], row["race"])
+            if coord in indexed:
+                return report
+            numbers = []
+            for entry in row["indices"]:
+                if (type(entry) is not dict or set(entry) != {"number", "index"}
+                        or type(entry["number"]) is not int
+                        or not 1 <= entry["number"] <= row["field"]
+                        or type(entry["index"]) is not int or not 0 <= entry["index"] <= 100):
+                    return report
+                numbers.append(entry["number"])
+            if numbers != sorted(set(numbers)):
+                return report
+            indexed[coord] = row
+        rows = []
+        for row in report["races"]:
+            entry = indexed.get((row["track"], row["race"]))
+            if (entry and row.get("preview") and row.get("sourceStage") != "wakusoku"
+                    and all(row[k] == entry[k] for k in ("time", "field", "receivedAt"))
+                    and sorted(row["preview"]["third"]) ==
+                        [e["number"] for e in entry["indices"]]):
+                row = {**row, "predayIndex": {"method": PREDAY_INDEX_METHOD,
+                                              "horses": entry["indices"]}}
+            rows.append(row)
+        return {**report, "races": rows}
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        return report
+
+
 def fetch_preday_mark_reference(settings, expected_date, *, now, opener=urlopen):
+    report = _fetch_numbered_mark_reference(settings, expected_date, now=now, opener=opener)
+    return _attach_preday_index(settings, expected_date, report)
+
+
+def _fetch_numbered_mark_reference(settings, expected_date, *, now, opener=urlopen):
     """Prefer actual 前情; use distinct 枠速 only for missing race candidates."""
     preday_error = None
     try:
