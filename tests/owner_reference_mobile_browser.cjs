@@ -166,6 +166,10 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
       for(const grade of ['s','a','b','c','d','e'])assert.equal(await markPage.locator('.arc-mail-grade-'+grade).count(),1);
       assert.match(await markPage.locator('.arc-score-reference-note').textContent(),/C：60〜69／D：50〜59／E：49以下/);
       assert.match(await markPage.locator('.arc-mark-bet').textContent(),/40点.*4,000円/);
+      const adaptiveCard=markPage.locator('.arc-adaptive-formation');
+      assert.match(await adaptiveCard.textContent(),/2頭軸.*24点.*2,400円/);
+      assert.equal(await markPage.locator('.arc-original-mail-formation').getAttribute('open'),null);
+      assert.match(await adaptiveCard.textContent(),/固定保存・収支集計対象外/);
       assert.ok(await markPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'six grade layout at '+width);
       await markPage.close();
       // Actual staged JS with synthetic Japanese candidate names, before horse numbers exist.
