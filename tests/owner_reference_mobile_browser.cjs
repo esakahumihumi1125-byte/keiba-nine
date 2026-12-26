@@ -169,7 +169,7 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
       const adaptiveCard=markPage.locator('.arc-adaptive-formation');
       assert.match(await adaptiveCard.textContent(),/2頭軸.*24点.*2,400円/);
       assert.equal(await markPage.locator('.arc-original-mail-formation').getAttribute('open'),null);
-      assert.match(await adaptiveCard.textContent(),/固定保存・収支集計対象外/);
+      assert.match(await adaptiveCard.textContent(),/発走前に固定された変更案のみ結果の参考比較対象/);
       assert.ok(await markPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'six grade layout at '+width);
       await markPage.close();
       // Actual staged JS with synthetic Japanese candidate names, before horse numbers exist.
@@ -321,7 +321,8 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
             archiveRevision:'a'.repeat(64),archiveRaceCount:2,savedCounts:{preday:2,final:1},nextOffset:null,
             sourceAccess:'available_or_unchecked',researchOnly:true,officialJraVerified:false,
             settlementReady:false,actualPurchase:false,changesExistingReceipts:false,newJrdbRequests:0,races:[
-              {track:'阪神',race:1,preday:{points:4,status:'candidate_compared',candidateHit:true,candidateReturnedYen:2500},
+              {track:'阪神',race:1,preday:{points:4,status:'candidate_compared',candidateHit:true,candidateReturnedYen:2500,
+                adaptive:{points:2,status:'candidate_compared',candidateHit:true,candidateReturnedYen:2500}},
                final:{points:4,status:'candidate_compared',candidateHit:false,candidateReturnedYen:0}},
               {track:'阪神',race:2,preday:{points:4,status:'result_pending',candidateHit:null,candidateReturnedYen:null},final:null}
             ]})};
@@ -332,6 +333,9 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.match(await page.locator('#arcMailSummary').textContent(),/2,100円/);
       assert.match(await page.locator('#arcMailSummary').textContent(),/-400円/);
       assert.match(await page.locator('#arcMailPair').textContent(),/同じ1R/);
+      assert.match(await page.locator('#arcMailSummary').textContent(),/ARC可変案 vs JRDB原案/);
+      assert.match(await page.locator('#arcMailSummary').textContent(),/前情：変更案の保存 1R／同じRの比較 1R/);
+      assert.match(await page.locator('#arcMailRows').textContent(),/可変 2点/);
       assert.equal(await page.locator('#arcMailRows tbody tr').count(),2);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
       await page.screenshot({path:`${screenshotDir}/mail-reference-${width}.png`,fullPage:true});
