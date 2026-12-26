@@ -136,6 +136,56 @@ class PredayMarkReferenceTests(unittest.TestCase):
         self.feed = {"ok": True, "schema": PREDAY_REFERENCE_SCHEMA, "date": self.day,
                      "referenceCount": 24, "races": rows}
 
+    def test_preday_index_requires_exact_private_source_and_valid_candidates(self):
+        key = "KEIBA_OWNER_PREDAY_INDEX_20261108"
+        row = self.feed["races"][0]
+        entry = {k: row[k] for k in ("track", "race", "time", "field", "receivedAt")}
+        indices = [{"number": n, "index": v} for n, v in
+                   [(1, 33), (2, 100), (3, 50), (4, 91), (5, 91), (6, 0)]]
+        entry["indices"] = indices
+        doc = {"schema": "arc-owner-preday-percentile-index-v1",
+               "method": "preday-rating-midrank-percentile-v1",
+               "date": self.day, "races": [entry]}
+
+        def read(payload, source=None, settings=None, now=None):
+            return fetch_preday_mark_reference(
+                {**(settings or self.settings), key: json.dumps(payload)}, self.day,
+                now=now or self.now,
+                opener=lambda *a, **k: FakeResponse(source or self.feed))
+
+        report = read(doc)
+        matched = next(r for r in report["races"]
+                       if r["track"] == row["track"] and r["race"] == row["race"])
+        self.assertEqual(matched["predayIndex"], {"method": doc["method"], "horses": indices})
+        self.assertEqual(sum("predayIndex" in r for r in report["races"]), 1)
+        self.assertFalse(report["formalScoreReady"])
+        for fields in ({"time": "09:01"}, {"field": 13},
+                       {"receivedAt": "2026-11-07T06:31:00.000Z"},
+                       {"indices": indices[:-1]},
+                       {"indices": [{**indices[0], "index": 101}] + indices[1:]},
+                       {"indices": [{**indices[0], "raw": 77}] + indices[1:]},
+                       {"indices": indices[:-1] + [{"number": 7, "index": 25}]}):
+            with self.subTest(fields=fields):
+                invalid = {**doc, "races": [{**entry, **fields}]}
+                checked = read(invalid)
+                self.assertEqual(checked["previewCount"], 24)
+                self.assertFalse(any("predayIndex" in r for r in checked["races"]))
+        self.assertFalse(any("predayIndex" in r for r in read(
+            {**doc, "races": [entry, entry]})["races"]))
+        self.assertFalse(any("predayIndex" in r for r in read(
+            doc, now=datetime.fromisoformat("2026-11-08T09:00:00+09:00"))["races"]))
+        # The same numbering from an earlier source is not a matching edition.
+        waku = copy.deepcopy(self.feed)
+        waku["schema"] = WAKUSOKU_SCHEMA
+        for r in waku["races"]:
+            r["reference"]["sourceKind"] = "jrdb-wakusoku-mark-derived-candidates"
+        empty = {"ok": True, "schema": PREDAY_REFERENCE_SCHEMA,
+                 "date": self.day, "races": [], "referenceCount": 0}
+        checked = read(doc, source=empty, settings={**self.settings,
+                       WAKUSOKU_PREFIX + "20261108": json.dumps(waku)})
+        self.assertEqual(checked["previewCount"], 24)
+        self.assertFalse(any("predayIndex" in r for r in checked["races"]))
+
     def test_wakusoku_keeps_source_distinct_and_preday_takes_priority(self):
         waku = copy.deepcopy(self.feed)
         waku["schema"] = WAKUSOKU_SCHEMA
