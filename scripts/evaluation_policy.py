@@ -31,6 +31,8 @@ assert (len(FACTORS) == len(OWNER_FORMAL_FACTORS) == 10
 # 2026-12-24 owner-approved raw allocation (105 -> 100). Research-6 remains
 # immutable for previous receipts and the legacy two-factor study.
 OWNER_APPROVED_POLICY_VERSION = 'owner-100-normalized-20261224-v1'
+# Keep the old normalized policy and its grades available for historical research.
+OWNER_CURRENT_FORMAL_POLICY_VERSION = 'owner-100-normalized-20261226-v2'
 OWNER_APPROVED_RAW_FACTORS = {
     **OWNER_FORMAL_FACTORS, 'ground': 15, 'draw_weight': 5,
 }
@@ -42,7 +44,7 @@ def formal_policy_weights(version):
     """Explicit policy selection; no implicit re-evaluation of old records."""
     if version == OWNER_FORMAL_POLICY_VERSION:
         return dict(OWNER_FORMAL_FACTORS)
-    if version == OWNER_APPROVED_POLICY_VERSION:
+    if version in (OWNER_APPROVED_POLICY_VERSION, OWNER_CURRENT_FORMAL_POLICY_VERSION):
         return dict(OWNER_APPROVED_RAW_FACTORS)
     raise ValueError('Unknown formal policy version')
 
@@ -50,13 +52,14 @@ def formal_policy_weights(version):
 def approved_formal_policy():
     """Non-personal, versioned future scoring specification."""
     return {
-        'policyVersion': OWNER_APPROVED_POLICY_VERSION,
+        'policyVersion': OWNER_CURRENT_FORMAL_POLICY_VERSION,
         'rawWeights': dict(OWNER_APPROVED_RAW_FACTORS),
         'rawWeightTotal': OWNER_APPROVED_RAW_TOTAL,
         'totalWeight': 100,
         'normalization': 'raw_weight_times_100_over_105',
-        'gradeThresholds': dict(SCORE_THRESHOLDS),
+        'gradeThresholds': dict(OWNER_DISPLAY_GRADE_THRESHOLDS),
         'acceptedOn': '2026-12-24',
+        'gradeBandsAcceptedOn': '2026-12-26',
     }
 
 
@@ -71,6 +74,18 @@ POINTS = {'S': 3, 'A': 2, 'B': 1, 'C': 0}
 # Keep factor points and ranking scale unchanged to preserve existing
 # research ordering and traceability. This is NOT a win probability.
 SCORE_THRESHOLDS = {'S': 85, 'A': 70, 'B': 55}
+# Shared forward-looking overall/relative-index bands. Individual factor
+# assessment grades and existing signed research remain on their own scale.
+OWNER_DISPLAY_GRADE_THRESHOLDS = {'S': 90, 'A': 80, 'B': 70, 'C': 60, 'D': 50, 'E': 0}
+
+
+def formal_grade_thresholds(version):
+    """Preserve the legacy policy boundaries; use S–E only in the new policy."""
+    if version == OWNER_CURRENT_FORMAL_POLICY_VERSION:
+        return dict(OWNER_DISPLAY_GRADE_THRESHOLDS)
+    if version in (OWNER_FORMAL_POLICY_VERSION, OWNER_APPROVED_POLICY_VERSION):
+        return {**SCORE_THRESHOLDS, 'C': 0}
+    raise ValueError('Unknown formal policy version')
 
 
 def timestamp(value):
