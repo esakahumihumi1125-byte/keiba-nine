@@ -1,0 +1,183 @@
+"""Synthetic paired stage archive tests. No real Gmail, Sheets, JRA or JRDB calls."""
+import copy
+import json
+import sys
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import Mock
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from owner_mail_reference_review import (
+    validate_archive_reply, read_reference_archives, review_mail_reference_batch,
+    MailReferenceUnavailable, KINDS, VERSION,
+)
+from owner_mail_bridge import BRIDGE_URL, BRIDGE_TOKEN
+from owner_research79_archive_reference import ArchiveReviewChanged
+from jra_official_result_probe import (
+    JraSourceAccessDenied, JraRefundReviewRequired, parse_public_result_candidate,
+)
+from test_jra_official_result_probe import DAY, URL, source
+
+NOW = datetime.fromisoformat(DAY+"T15:00:00+09:00")
+EARLY = datetime.fromisoformat(DAY+"T09:10:00+09:00")
+
+
+def receipt(stage, race=8, picks=None):
+    final = stage == "final"
+    third = picks or ([3,4,5] if final else [7,8,2])
+    kind, source_kind = KINDS[stage]
+    snapshot = {"version":"arc-mail-reference-receipt-v1","date":DAY,"track":"京都","race":race,
+      "sourceKind":source_kind,"lockedAt":DAY+("T04:36:00.000Z" if final else "T00:00:00.000Z"),
+      "scheduledOffAt":DAY+"T05:00:00.000Z",
+      "receivedAt":DAY+"T04:35:00.000Z" if final else "2026-11-07T09:00:00.000Z",
+      "field":None if final else 14,"formation":{"first":third[:2],"second":third[:],
+      "third":third[:],"points":4},"referenceOnly":True,"formalScoreReady":False,
+      "officialJraVerified":False,"actualPurchase":False}
+    if final:
+        snapshot["paddock"] = [3,4,5]
+    return {"snapshot":snapshot,"signature":("a" if final else "b")*64}
+
+
+def reply(stage, rows):
+    return {"ok":True,"schema":"arc-race-google-archive-v1","kind":KINDS[stage][0],
+            "date":DAY,"receipts":rows}
+
+
+def decoded(preday=None, final=None, now=NOW):
+    return {s:validate_archive_reply(reply(s, rows),s,DAY,now=now)
+            for s,rows in (("preday",preday or []),("final",final or []))}
+
+
+def links(day, targets, *, today):
+    return {"date":day,"raceCount":len(targets),"indexReadCount":2,"races":[
+        {**r,"status":"link_found" if r["race"]==8 else "pending",
+         "officialResultUrl":URL if r["race"]==8 else None} for r in targets]}
+
+
+def candidate(url, day, track, race):
+    report=parse_public_result_candidate(source(),url,day,track,race)
+    report["sourceReadCount"]=1
+    return report
+
+
+class MailReferenceReviewTests(unittest.TestCase):
+    def test_same_result_is_read_once_and_separate_reference_returns(self):
+        archives=decoded([receipt("preday")],[receipt("final")])
+        probe=Mock(side_effect=candidate)
+        report=review_mail_reference_batch({},DAY,now=NOW,
+                  read=lambda *a,**k:archives,resolve=links,probe=probe)
+        self.assertEqual(report["version"],VERSION)
+        self.assertEqual(report["savedCounts"],{"preday":1,"final":1})
+        self.assertEqual(report["archiveRaceCount"],1)
+        self.assertEqual(report["resultReadAttempts"],1)
+        probe.assert_called_once_with(URL,DAY,"京都",8)
+        pre,final=(report["races"][0][s] for s in ("preday","final"))
+        self.assertEqual(pre["points"],4)
+        self.assertTrue(pre["candidateHit"])
+        self.assertGreater(pre["candidateReturnedYen"],0)
+        self.assertFalse(final["candidateHit"])
+        self.assertEqual(final["candidateReturnedYen"],0)
+        self.assertFalse(report["officialJraVerified"])
+        self.assertFalse(report["settlementReady"])
+        self.assertFalse(report["changesExistingReceipts"])
+        self.assertEqual(report["newJrdbRequests"],0)
+        self.assertNotIn("signature",json.dumps(report))
+        self.assertNotIn("tickets",json.dumps(report))
+
+    def test_absent_and_unstarted_are_not_losses_and_no_source_read(self):
+        archives=decoded([receipt("preday")],now=EARLY)
+        resolve=Mock()
+        report=review_mail_reference_batch({},DAY,now=EARLY,
+            read=lambda *a,**k:archives,resolve=resolve)
+        self.assertEqual(report["races"][0]["preday"]["status"],"race_not_started")
+        self.assertIsNone(report["races"][0]["preday"]["candidateReturnedYen"])
+        self.assertIsNone(report["races"][0]["final"])
+        resolve.assert_not_called()
+        empty=review_mail_reference_batch({},DAY,now=NOW,read=lambda *a,**k:decoded(),
+                                         resolve=resolve)
+        self.assertEqual(empty["archiveRaceCount"],0)
+        self.assertIsNone(empty["nextOffset"])
+        resolve.assert_not_called()
+
+    def test_refunds_source_denial_and_timing_are_pending(self):
+        archives=decoded([receipt("preday")],[receipt("final")])
+        for exc, state in ((JraRefundReviewRequired("refund"),"refund_pending"),
+                           (JraSourceAccessDenied("denied"),"source_access_pending")):
+            report=review_mail_reference_batch({},DAY,now=NOW,read=lambda *a,**k:archives,
+                     resolve=links,probe=Mock(side_effect=exc))
+            for s in ("preday","final"):
+                self.assertEqual(report["races"][0][s]["status"],state)
+                self.assertIsNone(report["races"][0][s]["candidateReturnedYen"])
+        def earlier(*args):
+            c=candidate(*args);c["displayedPostTime"]="13:30";return c
+        report=review_mail_reference_batch({},DAY,now=NOW,read=lambda *a,**k:archives,
+                resolve=links,probe=earlier)
+        self.assertEqual(report["races"][0]["preday"]["status"],"candidate_compared")
+        self.assertEqual(report["races"][0]["final"]["status"],"timing_pending")
+        self.assertIsNone(report["races"][0]["final"]["candidateHit"])
+
+    def test_validation_rejects_fake_or_changed_shapes(self):
+        good=receipt("preday")
+        for change in ({"actualPurchase":True},{"formalScoreReady":True},{"officialJraVerified":True},
+                       {"lockedAt":DAY+"T05:00:00.000Z"},{"receivedAt":DAY+"T00:00:00.000Z"},
+                       {"rawRating":999},{"field":2},{"track":"海外"},{"race":13},
+                       {"formation":{**good["snapshot"]["formation"],"points":5}}):
+            with self.subTest(change=change),self.assertRaises(MailReferenceUnavailable):
+                validate_archive_reply(reply("preday",[{**good,"snapshot":{**good["snapshot"],**change}}]),
+                                       "preday",DAY,now=NOW)
+        with self.assertRaises(MailReferenceUnavailable):
+            validate_archive_reply(reply("preday",[good,good]),"preday",DAY,now=NOW)
+        valid=copy.deepcopy(good)
+        valid["snapshot"]["index"]={"method":"preday-rating-midrank-percentile-v1",
+            "horses":[{"number":n,"index":75} for n in [2,7,8]]}
+        self.assertEqual(len(validate_archive_reply(reply("preday",[valid]),"preday",DAY,now=NOW)),1)
+        valid["snapshot"]["index"]["horses"][0]["index"]=101
+        with self.assertRaises(MailReferenceUnavailable):
+            validate_archive_reply(reply("preday",[valid]),"preday",DAY,now=NOW)
+
+    def test_batch_revision_and_duplicate_stage_coordinates(self):
+        archives=decoded([receipt("preday",i) for i in range(1,7)],[receipt("final",2)])
+        calls=Mock(return_value={"date":DAY,"raceCount":4,"indexReadCount":0,"races":[
+            {"track":"京都","race":i,"status":"pending","officialResultUrl":None} for i in range(1,5)]})
+        first=review_mail_reference_batch({},DAY,now=NOW,read=lambda *a,**k:archives,resolve=calls)
+        self.assertEqual(first["nextOffset"],4)
+        self.assertEqual(len(first["races"]),4)
+        self.assertEqual(first["savedCounts"],{"preday":6,"final":1})
+        with self.assertRaises(ArchiveReviewChanged):
+            review_mail_reference_batch({},DAY,4,revision="d"*64,now=NOW,
+                 read=lambda *a,**k:archives,resolve=calls)
+        calls.assert_called_once()
+        second=review_mail_reference_batch({},DAY,4,revision=first["archiveRevision"],now=NOW,
+                read=lambda *a,**k:archives,resolve=links)
+        self.assertEqual(len(second["races"]),2)
+        self.assertIsNone(second["nextOffset"])
+
+    def test_bridge_reads_both_kinds_through_existing_private_token(self):
+        settings={"KEIBA_RENDER_PRIVATE_ONLY":"1",BRIDGE_URL:
+            "https://script.google.com/macros/s/AKfycABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmno/exec",
+            BRIDGE_TOKEN:"synthetic-token-0123456789ABCDEFG"}
+        calls=[]
+        class Response:
+            def __init__(self,doc):self.doc=doc
+            def __enter__(self):return self
+            def __exit__(self,*_):return False
+            def read(self,n):return json.dumps(self.doc).encode()
+        def opener(req,timeout):
+            data=json.loads(req.data);calls.append(data)
+            self.assertEqual(data["token"],settings[BRIDGE_TOKEN])
+            self.assertNotIn(settings[BRIDGE_TOKEN],req.full_url)
+            stage={"referencePreday":"preday","referenceFinal":"final"}[data["kind"]]
+            return Response(reply(stage,[receipt(stage)]))
+        result=read_reference_archives(settings,DAY,now=NOW,opener=opener)
+        self.assertEqual(len(result["preday"]),1)
+        self.assertEqual(len(result["final"]),1)
+        self.assertEqual([r["action"] for r in calls],["archive_read","archive_read"])
+        with self.assertRaises(MailReferenceUnavailable):
+            read_reference_archives(settings,DAY,now=NOW,opener=lambda *a,**k:Response({"ok":False}))
+        with self.assertRaises(MailReferenceUnavailable):
+            read_reference_archives({**settings,"KEIBA_RENDER_PRIVATE_ONLY":"0"},DAY,now=NOW,opener=opener)
+
+
+if __name__=="__main__":
+    unittest.main()

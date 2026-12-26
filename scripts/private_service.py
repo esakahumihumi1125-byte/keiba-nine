@@ -107,6 +107,8 @@ from owner_three_core_provider_results import compare_three_core_provider_result
 from owner_five_core_provider_results import compare_five_core_provider_results
 from owner_prestart_tse_review import compare_prestart_tickets, ProvisionalResultError
 from owner_prestart_thj_review import compare_verified_prestart_thj
+from owner_mail_reference_review import (configured as mail_reference_review_configured,
+    review_mail_reference_batch, MailReferenceUnavailable)
 from owner_three_core_receipts import (
     issue_three_core_receipts, verify_three_core_receipts, CoreReceiptError
 )
@@ -1632,6 +1634,9 @@ def create_app(settings=None):
                     and not archive_setup_status(settings)['requiresOwnerSetup']):
                 body = body.replace('data-auto-reference="0"',
                                     'data-auto-reference="1"', 1)
+            if path == '/owner-100yen-review' and mail_reference_review_configured(settings):
+                body = body.replace('data-auto-mail-reference="0"',
+                                    'data-auto-mail-reference="1"', 1)
             return response('200 OK', body, mime)
         if method == 'GET' and path in ('/owner-review', '/owner-review.js', '/owner-review.css'):
             page, mime = {
@@ -2182,6 +2187,36 @@ def create_app(settings=None):
                 'researchOnly': True, 'officialJraVerified': False,
                 'settlementReady': False, 'actualPurchase': False,
             })
+        if method == 'GET' and path == '/api/owner-mail-reference-review':
+            # The owner's GAS trigger has already fixed the candidates.
+            # No browser predictions, new paid requests or record writes.
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
+                    or settings.get('GITHUB_ACTIONS') == 'true'):
+                return response('404 Not Found', {'error': '本人専用です。'})
+            query = parse_qs(environ.get('QUERY_STRING', ''), keep_blank_values=True)
+            if (set(query) not in ({'date', 'offset'}, {'date', 'offset', 'revision'})
+                    or any(len(values) != 1 for values in query.values())):
+                return response('400 Bad Request', {'error': '開催日を確認してください。'})
+            try:
+                raw_offset = query['offset'][0]
+                revision = query.get('revision', [None])[0]
+                if (not re.fullmatch(r'(?:0|[1-9][0-9]?)', raw_offset)
+                        or (revision is not None and not re.fullmatch(r'[a-f0-9]{64}', revision))
+                        or (int(raw_offset) > 0 and revision is None)):
+                    raise ValueError()
+                report = review_mail_reference_batch(
+                    settings, query['date'][0], int(raw_offset), revision=revision,
+                    now=datetime.fromisoformat(_now_in_jst()))
+            except ArchiveReviewChanged:
+                return response('409 Conflict', {'code': 'archive_changed',
+                    'error': '保存記録が増えました。再確認してください。'})
+            except MailReferenceUnavailable:
+                return response('503 Service Unavailable', {
+                    'error': '前情・直前の自動保存設定または保存記録の接続を確認できません。'})
+            except ValueError:
+                return response('400 Bad Request', {'error': '開催日を確認してください。'})
+            return response('200 OK', report)
         if method == 'GET' and path == '/api/owner-archive-read':
             # Opt-in Postgres retrieval: original, server-signed prestart
             # research receipts ONLY, never raw JRDB data, credentials,

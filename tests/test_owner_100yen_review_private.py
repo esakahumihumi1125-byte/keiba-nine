@@ -79,6 +79,30 @@ class Owner100YenPageTests(unittest.TestCase):
         self.assertIn("autoReviewLink", forecast_js)
         self.assertIn("updateReviewLink", forecast_js)
 
+    def test_mail_reference_review_is_private_read_only_and_bounded(self):
+        from owner_mail_reference_review import MailReferenceUnavailable
+        from owner_research79_archive_reference import ArchiveReviewChanged
+        app = create_app(settings_for())
+        preview = create_app(SETTINGS)
+        route = "/api/owner-mail-reference-review"
+        query = "date=2026-11-08&offset=0"
+        with patch("private_service.review_mail_reference_batch") as review:
+            review.return_value = {"version":"arc-mail-reference-review-batch-v1",
+                                   "researchOnly":True,"officialJraVerified":False}
+            self.assertEqual(call(preview,route,QUERY_STRING=query)["status"],"404 Not Found")
+            self.assertEqual(call(app,route,auth="",QUERY_STRING=query)["status"],"401 Unauthorized")
+            self.assertEqual(call(app,route,HTTP_X_KEIBA_REQUEST="",QUERY_STRING=query)["status"],"403 Forbidden")
+            for bad in ("date=2026-11-08","date=2026-11-08&offset=4",
+                        query+"&offset=0",query+"&receipt=foo",query+"&revision=unsafe"):
+                self.assertEqual(call(app,route,QUERY_STRING=bad)["status"],"400 Bad Request")
+            review.assert_not_called()
+            self.assertEqual(call(app,route,QUERY_STRING=query)["status"],"200 OK")
+            review.assert_called_once()
+            review.side_effect = MailReferenceUnavailable("not deployed")
+            self.assertEqual(call(app,route,QUERY_STRING=query)["status"],"503 Service Unavailable")
+            review.side_effect = ArchiveReviewChanged("changed")
+            self.assertEqual(call(app,route,QUERY_STRING=query)["status"],"409 Conflict")
+
     def test_jra_result_probe_is_owner_only_readonly_and_unattested(self):
         """Exactly one user-provided official URL read; no signed result feed."""
         from jra_official_result_probe import parse_public_result_candidate

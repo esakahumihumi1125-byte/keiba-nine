@@ -17,7 +17,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"><button id="load" type="button">表示</button><a class="arc-result-win5" href="/owner-win5">WIN5</a></div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
 <p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><section class="arc-total">__ARC_OWNER_HERO_HORSE__<h2>本日の仮想収支</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
-<section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="arcResultRacePicker" class="arc-result-race-picker" hidden><label for="arcResultRace">選択R</label><select id="arcResultRace"><option value="">全R</option></select></div><div id="races"></div></section><section class="arc-paddock-effect" aria-labelledby="arcPaddockHeading"><h2 id="arcPaddockHeading">パドック補正の効果</h2><div class="arc-paddock-row"><span>補正なしの的中率</span><strong>未集計</strong><div class="arc-paddock-track" aria-hidden="true"></div></div><div class="arc-paddock-row"><span>補正ありの的中率</span><strong>未集計</strong><div class="arc-paddock-track" aria-hidden="true"></div></div><p class="muted">両方の発走前固定記録と公式結果の照合が必要です。未集計は0%ではありません。</p></section>
+<section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="arcResultRacePicker" class="arc-result-race-picker" hidden><label for="arcResultRace">選択R</label><select id="arcResultRace"><option value="">全R</option></select></div><div id="races"></div></section><section class="arc-paddock-effect" id="arcMailReferencePanel" data-auto-mail-reference="0" aria-labelledby="arcPaddockHeading"><h2 id="arcPaddockHeading">前情・直前の参考比較</h2><div class="arc-paddock-row"><span>前情の的中率（同一R）</span><strong id="arcMailPreHit">未集計</strong><div id="arcMailPreBar" class="arc-paddock-track" aria-hidden="true"></div></div><div class="arc-paddock-row"><span>直前の的中率（同一R）</span><strong id="arcMailFinalHit">未集計</strong><div id="arcMailFinalBar" class="arc-paddock-track" aria-hidden="true"></div></div><p id="arcMailPair" class="muted">両段階の発走前固定記録と結果が必要です。未集計は0%ではありません。</p><div id="arcMailSummary"></div><p id="arcMailStatus" class="muted" role="status">前情・直前の自動保存後に確認できます。</p><button type="button" id="arcMailReview">参考照合を更新</button><details id="arcMailDetails" hidden><summary>レース別の参考照合</summary><div id="arcMailRows"></div></details><p class="muted">JRA結果ページの候補を用いた1点100円の仮想比較です。確定・返還確認前の参考値で、上の確定収支とは混ぜません。直前には総合印の変更も含まれ、パドック単独の効果ではありません。</p></section>
 <details class="arc-review-admin"><summary>集計詳細・照合・設定</summary><div class="weekend-actions">
 <button id="recentSaturday" type="button">直近の土曜を確認</button>
 <button id="recentSunday" type="button">直近の日曜を確認</button>
@@ -1432,6 +1432,128 @@ archiveCheckButton.onclick=async()=>{
  archiveCheckResult.textContent='2項目：'+basic+' ／ 79点：'+research;
  archiveCheckButton.disabled=false;
 };
+
+let mailReviewRequest=0,mailReviewStopped=false;
+const mailReviewDays=new Set();
+const mailStages=['preday','final'];
+function resetMailReference(){
+ mailReviewRequest++;
+ $('arcMailReview').disabled=false;
+ $('arcMailStatus').textContent='前情・直前の自動保存後に確認できます。';
+ $('arcMailPair').textContent='両段階の発走前固定記録と結果が必要です。未集計は0%ではありません。';
+ for(const id of ['arcMailPreHit','arcMailFinalHit'])$(id).textContent='未集計';
+ for(const id of ['arcMailPreBar','arcMailFinalBar','arcMailSummary','arcMailRows'])$(id).replaceChildren();
+ $('arcMailDetails').hidden=true;
+}
+function checkedMailRow(r){
+ const states=['race_not_started','result_pending','source_access_pending','refund_pending','timing_pending','candidate_compared'];
+ return r&&JRA_TRACKS.has(r.track)&&Number.isInteger(r.race)&&r.race>=1&&r.race<=12&&
+  mailStages.every(s=>{const p=r[s];return p===null||(p&&Number.isInteger(p.points)&&p.points>=1&&p.points<=48&&
+   states.includes(p.status)&&(p.status==='candidate_compared'?
+   typeof p.candidateHit==='boolean'&&Number.isSafeInteger(p.candidateReturnedYen)&&p.candidateReturnedYen>=0&&
+    (p.candidateHit?p.candidateReturnedYen>=100:p.candidateReturnedYen===0):
+   p.candidateHit===null&&p.candidateReturnedYen===null));})&&(r.preday!==null||r.final!==null);
+}
+function mailValue(n){return n===null?'—':n.toLocaleString('ja-JP')+'円';}
+function paintMailReview(rows,saved){
+ const paired=rows.filter(r=>mailStages.every(s=>r[s]?.status==='candidate_compared'));
+ for(const [s,hitId,barId] of [['preday','arcMailPreHit','arcMailPreBar'],['final','arcMailFinalHit','arcMailFinalBar']]){
+  const hits=paired.filter(r=>r[s].candidateHit).length;
+  $(barId).replaceChildren();
+  $(hitId).textContent=paired.length?(hits*100/paired.length).toFixed(1)+'% ('+hits+'/'+paired.length+'R)':'未集計';
+  if(paired.length){const fill=document.createElement('span');fill.className='arc-mail-bar-fill';fill.style.width=(hits*100/paired.length)+'%';$(barId).append(fill);}
+ }
+ $('arcMailPair').textContent=paired.length?'同じ'+paired.length+'Rの比較。直前の総合・パドック反映前後。':'同じレースで両段階を照合できた記録はまだありません。';
+ const host=$('arcMailSummary');host.replaceChildren();
+ const table=document.createElement('table');table.className='arc-mail-review-table';
+ const head=table.createTHead().insertRow();
+ for(const title of ['参考集計','前情','直前']){const th=document.createElement('th');th.textContent=title;head.append(th);}
+ const body=table.createTBody();
+ const stats=mailStages.map(s=>{
+  const checked=rows.filter(r=>r[s]?.status==='candidate_compared').map(r=>r[s]);
+  const stake=checked.reduce((sum,p)=>sum+p.points*100,0);
+  const returned=checked.reduce((sum,p)=>sum+p.candidateReturnedYen,0);
+  const hits=checked.filter(p=>p.candidateHit).length;
+  return [saved[s]+'R',checked.length+'R',saved[s]-checked.length+'R',checked.length?hits+'R':'—',
+   mailValue(checked.length?stake:null),mailValue(checked.length?returned:null),
+   mailValue(checked.length?returned-stake:null),stake?(100*returned/stake).toFixed(1)+'%':'—'];
+ });
+ for(const [i,title] of ['保存済み','照合済み','保留','的中候補','仮想投資','仮想払戻','参考収支','参考回収率'].entries()){
+  const row=body.insertRow();for(const val of [title,stats[0][i],stats[1][i]])row.insertCell().textContent=val;
+ }
+ host.append(table);
+ const detail=$('arcMailRows');detail.replaceChildren();$('arcMailDetails').hidden=!rows.length;
+ if(rows.length){
+  const rt=document.createElement('table');rt.className='arc-mail-review-table';
+  const header=rt.createTHead().insertRow();
+  for(const text of ['R','前情','直前']){const th=document.createElement('th');th.textContent=text;header.append(th);}
+  const rb=rt.createTBody();
+  const labels={race_not_started:'発走前',result_pending:'結果待ち',source_access_pending:'取得待ち',refund_pending:'返還保留',timing_pending:'時刻保留'};
+  for(const r of rows){
+   const tr=rb.insertRow();tr.insertCell().textContent=r.track+r.race+'R';
+   for(const s of mailStages){const p=r[s],c=tr.insertCell();
+    c.textContent=!p?'未保存':p.status==='candidate_compared'?
+     (p.candidateHit?'的中候補 ':'不的中候補 ')+mailValue(p.candidateReturnedYen-p.points*100):labels[p.status];
+   }
+  }
+  detail.append(rt);
+ }
+}
+$('arcMailReview').onclick=async()=>{
+ const day=$('day').value;
+ resetMailReference();const seq=mailReviewRequest;
+ const button=$('arcMailReview'),status=$('arcMailStatus');
+ if(!validDay(day)||Date.parse(today)-Date.parse(day)>7*86400000||Date.parse(day)-Date.parse(today)>86400000){
+  status.textContent='過去7日以内または明日の開催日を選択してください。';return;
+ }
+ button.disabled=true;status.textContent='前情・直前の固定記録を確認中…';
+ let offset=0,revision=null,total=null,saved=null,rows=[],seen=new Set(),denied=false;
+ try{
+  while(true){
+   const res=await fetch('/api/owner-mail-reference-review?date='+encodeURIComponent(day)+'&offset='+offset+(revision?'&revision='+revision:''),
+    {credentials:'same-origin',cache:'no-store',headers:{'X-Keiba-Request':'private','Accept':'application/json'}});
+   if(seq!==mailReviewRequest||day!==$('day').value)return;
+   if(!res.ok){
+    if(res.status===503){status.textContent='自動保存の有効化・GAS接続を確認してください。既存の収支には影響ありません。';return;}
+    if(res.status===409){status.textContent='保存記録が増えました。もう一度更新してください。';return;}
+    throw Error();
+   }
+   const b=await res.json();
+   if(seq!==mailReviewRequest||day!==$('day').value)return;
+   if(b?.version!=='arc-mail-reference-review-batch-v1'||b.date!==day||b.offset!==offset||
+      !/^[0-9a-f]{64}$/.test(b.archiveRevision)||revision!==null&&b.archiveRevision!==revision||
+      !Number.isInteger(b.archiveRaceCount)||b.archiveRaceCount<offset||b.archiveRaceCount>36||
+      total!==null&&b.archiveRaceCount!==total||!b.savedCounts||
+      mailStages.some(s=>!Number.isInteger(b.savedCounts[s])||b.savedCounts[s]<0||b.savedCounts[s]>b.archiveRaceCount||
+       saved&&saved[s]!==b.savedCounts[s])||
+      !Array.isArray(b.races)||b.races.length!==Math.min(4,b.archiveRaceCount-offset)||
+      b.nextOffset!==(offset+b.races.length<b.archiveRaceCount?offset+b.races.length:null)||
+      !['denied','available_or_unchecked'].includes(b.sourceAccess)||
+      b.researchOnly!==true||b.officialJraVerified!==false||b.settlementReady!==false||
+      b.actualPurchase!==false||b.changesExistingReceipts!==false||b.newJrdbRequests!==0)throw Error();
+   revision=b.archiveRevision;total=b.archiveRaceCount;saved=b.savedCounts;
+   for(const r of b.races){if(!checkedMailRow(r)||seen.has(r.track+'|'+r.race))throw Error();
+    seen.add(r.track+'|'+r.race);rows.push(r);}
+   if(mailStages.some(s=>rows.filter(r=>r[s]!==null).length>saved[s]))throw Error();
+   if(b.sourceAccess==='denied'){denied=true;mailReviewStopped=true;break;}
+   if(b.nextOffset===null){
+    if(mailStages.some(s=>rows.filter(r=>r[s]!==null).length!==saved[s]))throw Error();
+    break;
+   }
+   offset=b.nextOffset;status.textContent='結果ページと照合中（'+rows.length+'/'+total+'R）…';
+  }
+  if(!total){status.textContent='保存済み参考予想は未確認です（自動保存の有効化・受信状況を確認）。';return;}
+  paintMailReview(rows,saved);
+  status.textContent=denied?'JRA結果ページへのアクセス制限により未確認分は保留です。':'保存済みの参考予想だけ照合しました。未確認分は集計対象外です。';
+ }catch(_){if(seq===mailReviewRequest)status.textContent='参考照合を確認できませんでした。既存の記録は変更しません。';}
+ finally{if(seq===mailReviewRequest)button.disabled=false;}
+};
+function autoMailReference(day){
+ if($('arcMailReferencePanel').getAttribute('data-auto-mail-reference')!=='1'||mailReviewStopped||
+    automaticReferenceStopped||!validDay(day)||day>today||Date.parse(today)-Date.parse(day)>7*86400000||
+    mailReviewDays.has(day)||$('arcMailReview').disabled||document.visibilityState==='hidden')return;
+ mailReviewDays.add(day);return $('arcMailReview').onclick();
+}
 function resetArchiveReview(){
  archiveReviewRequest++;
  archiveCheckRequest++;
@@ -1546,7 +1668,7 @@ $('day').onchange=(event)=>{
  resultReportsRequest++;resultReportsButton.disabled=false;
  $('jraResultReportsStatus').textContent='';
  $('jraResultReportLinks').replaceChildren();
- request++;resetArchiveReview();$('load').disabled=false;clear();
+ request++;resetArchiveReview();resetMailReference();$('load').disabled=false;clear();
  $('status').textContent='開催日を選んで確認してください。';
  clearPreliminary();clearJraCandidate();
  // A native date selection loads the existing read-only review directly.
@@ -1582,7 +1704,7 @@ $('load').onclick=async()=>{
     '端末内のサーバー署名付き研究記録。別端末への永続保存とは異なります。公式発走時刻と結果は未照合・実購入ではありません。':
     '保存済みのプレビューを読み込みました。発走前の独立監査・公式結果は未接続です。';
  }catch(_){if(seq===request)$('status').textContent='安全な集計ができませんでした。予想・購入記録には影響しません。';}
- finally{if(seq===request){button.disabled=false;autoReviewArchive(day);}}
+ finally{if(seq===request){button.disabled=false;Promise.resolve(autoReviewArchive(day)).finally(()=>{if(seq===request)autoMailReference(day);});}}
 };
 // Review only already frozen research records. Opening may initiate one
 // bounded public result comparison for an elapsed signed day, never a paid
@@ -1651,3 +1773,7 @@ CSS += ".arc-result-race-picker:not([hidden]){display:flex;align-items:center;ga
 CSS += "\n/* ARC OWNER reference layout: compact iPhone dashboard, same safe data. */\nbody{background:radial-gradient(ellipse at 50% -18%,#193853 0,transparent 48%),#050d17;color:#edf7ff;font:15px/1.45 -apple-system,BlinkMacSystemFont,\"Hiragino Sans\",system-ui,sans-serif}\nmain{padding:8px 9px calc(86px + env(safe-area-inset-bottom,0px))}\n.arc-owner-brand{gap:4px;min-height:66px;padding:4px 10px 8px;border:0;border-bottom:1px solid #334d66;border-radius:0;background:linear-gradient(110deg,#07101c,#0a1729 75%,#07101c)}\n.arc-owner-brand>div{min-width:0;text-align:center}.arc-owner-brand strong{font-size:clamp(24px,6.9vw,38px);line-height:1.05;font-weight:900;letter-spacing:.02em;text-shadow:0 0 5px #87d1ff,0 0 15px #187bff}\n.arc-owner-brand small{font-size:10px;letter-spacing:.34em;line-height:1.3;color:#e0f1ff;margin-top:3px}\n.arc-horse-mark{width:62px;height:44px;flex:0 1 62px;filter:drop-shadow(0 0 7px #319bff)}\n.arc-owner-brand>span{padding:6px 10px;min-width:51px;text-align:center;font-size:15px;font-weight:800;letter-spacing:.1em;border-radius:8px;background:#0c2542;box-shadow:inset 0 0 12px #2884d82e}\n.arc-date-strip{margin:8px 0;padding:7px 9px;min-height:48px;border:1px solid #344b62;border-radius:10px;background:linear-gradient(160deg,#101e2c,#071420);font-size:clamp(15px,4vw,19px);box-shadow:0 2px 5px #0005}\n.arc-owner-bottom{padding:5px 8px calc(6px + env(safe-area-inset-bottom,0px));gap:6px;background:linear-gradient(180deg,#0a1826,#050b13);border:1px solid #334b60;border-bottom:0;border-radius:14px 14px 0 0;box-shadow:0 -3px 16px #02080c99}\n.arc-owner-bottom a{font-size:12px;line-height:1.1;min-height:52px;gap:3px}.arc-owner-bottom a::before{font-size:23px;line-height:1}\n.arc-owner-bottom a[aria-current=page]{color:#77ceff;background:radial-gradient(ellipse at center,#17548e 0,#0a1b2c 76%);box-shadow:none;text-shadow:0 0 11px #41adff}\n\n.arc-owner-brand>span{background:#0b2a28;border-color:#63d69a;color:#a7f2be;box-shadow:inset 0 0 10px #41af7750}\n.arc-date-strip input{padding:5px;font-size:14px}.arc-date-strip label{font-size:12px}.arc-date-strip #load{padding:5px 8px;font-size:13px;border-radius:7px}.arc-result-win5{padding:0 2px;font-size:11px}\n.arc-review-state{font-size:10px;line-height:1.3;margin:3px 0;color:#c2d6e6}#status{font-size:11px;line-height:1.4;margin:2px 0}\n.arc-total{position:relative;overflow:hidden;isolation:isolate;margin:8px 0 12px;padding:12px 12px 9px;border:1px solid #63d9ac;border-radius:10px;background:radial-gradient(ellipse at 90% 13%,#1c647063,transparent 55%),linear-gradient(140deg,#0d2c31,#081821 65%);box-shadow:inset 0 0 16px #26ab8038,0 2px 10px #0006}\n.arc-total h2{position:relative;font-size:17px;letter-spacing:.02em;line-height:1.4;margin:0 0 5px}\n.arc-hero-horse{position:absolute;z-index:-1;right:9px;top:7px;width:clamp(90px,30vw,140px);height:80px;opacity:.45;filter:drop-shadow(0 0 12px #6ac6ef);pointer-events:none}\n.arc-total .stat:first-child{padding:3px 1px 8px}.arc-total .stat:first-child strong{font-size:clamp(31px,10.6vw,53px);line-height:1.18;letter-spacing:-.04em;font-weight:900;text-shadow:0 0 10px #0d6f5755}\n.arc-total .stat:not(:first-child){padding:6px 1px 7px}.arc-total .stat:nth-child(2n+1):not(:first-child){padding-left:10px}\n.arc-total .stat strong{font-size:clamp(17px,5.15vw,25px);line-height:1.3;font-weight:850}.arc-total .stat small{font-size:10px;line-height:1.4;color:#cae3ed}\n.arc-total .arc-profit-positive strong{color:#72f59b}.arc-total .arc-profit-negative strong{color:#ff9da4}.arc-total #coverage{font-size:10px}\n.arc-result-tracks{display:flex;gap:5px;margin:5px 0 8px}.arc-result-tracks button{flex:1 1 0;min-width:0;min-height:44px;padding:8px 4px;margin:0;background:linear-gradient(#20374e,#102234);border:1px solid #526c84;color:#f0f7ff;font-size:clamp(14px,4.5vw,20px);border-radius:8px}\n.arc-result-tracks button[aria-pressed=true]{background:linear-gradient(#178cff,#0753bc);border-color:#83d4ff;box-shadow:inset 0 0 9px #62baff44,0 0 8px #2385f044}\n.arc-result-race-picker:not([hidden]){font-size:12px;margin:0 0 4px}.arc-result-race-picker select{max-width:102px;font-size:12px}\n.arc-compact-results{border:1px solid #466079;border-radius:9px;background:#0a1723}\n.arc-compact-results th{font-size:12px;background:linear-gradient(#253b4e,#152836)}\n.arc-compact-results td{font-size:clamp(11px,3.5vw,16px);padding:6px 3px}\n.arc-compact-results td:first-child{font-weight:800}.arc-compact-results td:nth-child(2){font-weight:800;color:#eff8ff}.arc-compact-results th:first-child{width:15%}.arc-compact-results th:nth-child(2){width:32%}.arc-compact-results th:nth-child(3){width:23%}.arc-compact-results th:last-child{width:30%}\n.arc-result-hit{color:#83efa1}.arc-result-miss{color:#ffa0a6}.arc-result-unrecorded td:nth-child(2){color:#a5b9cc}\n.arc-paddock-effect{border:1px solid #3d6386;background:linear-gradient(145deg,#10273d,#081521);border-radius:10px;padding:11px;margin:11px 0}\n.arc-paddock-effect h2{font-size:17px;border-left:5px solid #39bafa;padding-left:8px;padding-bottom:5px;border-bottom:1px solid #35536d}\n.arc-paddock-row{grid-template-columns:minmax(0,1fr) auto;gap:5px 8px;padding:6px 0;font-size:12px}\n.arc-paddock-track{height:15px;background:#19354e;border:1px dashed #6e8aa1;border-radius:5px}\n.arc-paddock-effect p{font-size:10px;color:#adbfd0}\n@media(max-width:350px){.arc-owner-brand strong{font-size:22px}.arc-horse-mark{width:49px;flex-basis:49px}.arc-date-strip{gap:4px}.arc-date-strip label{font-size:10px}.arc-date-strip input{font-size:12px}.arc-result-win5{font-size:10px}}\n"
 
 CSS += "\n.arc-horse-mark{width:88px;height:44px;flex:0 1 88px;min-width:46px;object-fit:contain;filter:drop-shadow(0 0 5px #319bff88)}\n@media(max-width:350px){.arc-horse-mark{width:68px;flex-basis:68px;height:39px}}\n.arc-hero-horse{object-fit:contain;opacity:.40;filter:drop-shadow(0 0 12px #6ac6ef)}\n"
+
+CSS += """
+.arc-mail-review-table{table-layout:fixed;font-size:12px;margin:8px 0;width:100%}.arc-mail-review-table th,.arc-mail-review-table td{white-space:normal;overflow-wrap:anywhere;padding:6px 4px;text-align:right}.arc-mail-review-table th:first-child,.arc-mail-review-table td:first-child{text-align:left;width:32%}.arc-mail-bar-fill{display:block;height:100%;background:linear-gradient(90deg,#2576c5,#7bddff);border-radius:5px}.arc-paddock-effect #arcMailReview{min-height:44px;margin:8px 0}.arc-paddock-effect #arcMailDetails{margin:8px 0;padding:8px}
+"""
