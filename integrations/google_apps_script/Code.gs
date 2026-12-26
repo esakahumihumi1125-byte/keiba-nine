@@ -460,16 +460,18 @@ function keibaPredayCalendar_(message, requestedDay, now, includeReference = fal
     for (let k = 0; k < races.length; k++) {
       const block = originalLines.slice(raceStarts[k] + 3,
         k + 1 < raceStarts.length ? raceStarts[k + 1] : originalLines.length);
-      races[k].reference = includeWaku ? keibaWakusokuMarkReference_(block,races[k].field) : keibaPredayMarkReference_(block, races[k].field);
+      races[k].reference = includeWaku ? keibaWakusokuMarkReference_(block,races[k].field) : keibaPredayMarkReference_(block, races[k].field, races[k]);
     }
   }
   return {track: subject[5], receivedAt: received.getTime(), races};
 }
 /** The heading names four independent mark columns: 騎, 情, ID, 前.
  * Select ONLY the fourth column (前日印). Keep equal support marks together;
- * do not use odds, other marks, proprietary numbers or a horse's name.
+ * do not use odds, other marks or a horse's name for candidate selection.
+ * Optionally derive candidate-only relative percentiles from the full field's
+ * 前評 values; raw values never enter the output or cache.
  * A malformed or partially read roster provides no candidate reference. */
-function keibaPredayMarkReference_(lines, field) {
+function keibaPredayMarkReference_(lines, field, indexOutput = null) {
   if (!Number.isInteger(field) || field < 3 || field > 18) return null;
   const headings = lines.map((line, i) =>
     /^\s*騎情ID前\s+B?馬名(?:\s|$)/.test(line) ? i : -1).filter(i => i >= 0);
@@ -478,6 +480,8 @@ function keibaPredayMarkReference_(lines, field) {
   // Do not trim or normalize the row until after extracting that column.
   const pattern = /^[ 　◎○▲△注☆×]{3}([ 　◎○▲△注])[\t 　]+([1-9]|1[0-8])[\t 　]+\S+[\t 　]+(?:牡|牝|セ)[\t 　]*([0-9]{1,2})(?:[\t 　]+|$)/;
   const seen = new Set(), groups = {'◎': [], '○': [], '▲': [], '△': [], '注': []};
+  const ratings = new Map();
+  const canIndex = indexOutput && /前評\s*IDM/.test(lines[headings[0]]);
   for (const line of lines.slice(headings[0] + 1)) {
     if (/^\s*(?:≪推奨買い目≫|大穴激走注目馬|All Rights Reserved|配\s*信\s*:)/.test(line)) break;
     const row = pattern.exec(line);
@@ -485,13 +489,30 @@ function keibaPredayMarkReference_(lines, field) {
     const number = Number(row[2]), age = Number(row[3]);
     if (number > field || seen.has(number) || age < 2 || age > 15) return null;
     seen.add(number);
+    if (canIndex) {
+      // The 前評:IDM pair is followed by the odds rank and odds value.
+      // Only the first integer is used, and only a unique pair is accepted.
+      const matches = [...line.matchAll(/\s(-?\d+):\s*(-?\d+)\s+-?\d+\s+-?\d+:/g)];
+      if (matches.length === 1 && Number.isSafeInteger(Number(matches[0][1])))
+        ratings.set(number, Number(matches[0][1]));
+    }
     if (Object.prototype.hasOwnProperty.call(groups, row[1])) groups[row[1]].push(number);
   }
   if (seen.size !== field || groups['◎'].length !== 1 ||
       groups['○'].length !== 1 || groups['▲'].length !== 1) return null;
-  return {sourceKind: 'jrdb-preday-mark-derived-candidates',
+  const reference = {sourceKind: 'jrdb-preday-mark-derived-candidates',
     lead: groups['◎'][0], next: groups['○'][0], third: groups['▲'][0],
     support: [...groups['△'], ...groups['注']].sort((a,b) => a-b)};
+  if (canIndex && ratings.size === field) {
+    const values = [...ratings.values()];
+    const candidates = [reference.lead, reference.next, reference.third, ...reference.support].sort((a,b)=>a-b);
+    indexOutput.predayIndex = {method: 'preday-rating-midrank-percentile-v1', horses: candidates.map(number => {
+      const value = ratings.get(number);
+      const less = values.filter(v=>v<value).length, equal = values.filter(v=>v===value).length;
+      return {number, index: Math.round(100 * (less + (equal - 1)/2) / (field - 1))};
+    })};
+  }
+  return reference;
 }
 /** 枠速 has a single 前評 column and numbered rows, not the 前情 columns.
  * Validate every horse number before deriving the candidate group. */
@@ -566,7 +587,7 @@ function keibaPredayCalendarDayAllowed_(day, now, maxLead=2) {
 function keibaReadPredayCalendar_(day, now, includeReference = false, includeSokaku = false, includeWaku = false) {
   const empty = {ok: true, schema: includeWaku ? KEIBA_WAKUSOKU_SCHEMA : includeSokaku ? KEIBA_SOKAKU_SCHEMA : includeReference ? KEIBA_PREDAY_REFERENCE_SCHEMA :
     KEIBA_PREDAY_CALENDAR_SCHEMA, date: day, races: []};
-  const key = (includeWaku ? 'ARC_WAKUSOKU_REFERENCE_' : includeSokaku ? 'ARC_SOKAKU_CALENDAR_' : includeReference ? 'ARC_PREDAY_MARK_REFERENCE_' :
+  const key = (includeWaku ? 'ARC_WAKUSOKU_REFERENCE_' : includeSokaku ? 'ARC_SOKAKU_CALENDAR_' : includeReference ? 'ARC_PREDAY_MARK_REFERENCE_INDEX_V1_' :
     'ARC_PREDAY_CALENDAR_') + day.replace(/-/g, '');
   const cache = CacheService.getScriptCache();
   const cached = cache.get(key);

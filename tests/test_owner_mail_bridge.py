@@ -136,6 +136,49 @@ class PredayMarkReferenceTests(unittest.TestCase):
         self.feed = {"ok": True, "schema": PREDAY_REFERENCE_SCHEMA, "date": self.day,
                      "referenceCount": 24, "races": rows}
 
+    def test_automatic_preday_index_is_optional_validated_and_prestart_only(self):
+        src = copy.deepcopy(self.feed)
+        row = src["races"][0]
+        idx = {"method": "preday-rating-midrank-percentile-v1",
+               "horses": [{"number": n, "index": v} for n, v in
+                          [(1, 0), (2, 100), (3, 20), (4, 70), (5, 70), (6, 40)]]}
+        row["predayIndex"] = idx
+
+        def read(payload=src, settings=self.settings, now=self.now):
+            return fetch_preday_mark_reference(settings, self.day, now=now,
+                                               opener=lambda *a, **k: FakeResponse(payload))
+
+        def matched(report):
+            return next(r for r in report["races"]
+                        if r["track"] == row["track"] and r["race"] == row["race"])
+
+        self.assertEqual(matched(read())["predayIndex"], idx)
+        self.assertFalse(read()["formalScoreReady"])
+        fallback = {"schema": "arc-owner-preday-percentile-index-v1",
+                    "method": idx["method"], "date": self.day,
+                    "races": [{**{k: row[k] for k in ("track", "race", "time", "field", "receivedAt")},
+                               "indices": [{"number": n, "index": 0} for n in range(1, 7)]}]}
+        self.assertEqual(matched(read(settings={**self.settings,
+            "KEIBA_OWNER_PREDAY_INDEX_20261108": json.dumps(fallback)}))["predayIndex"], idx)
+        for bad in (None, {**idx, "raw": 50}, {**idx, "method": "unknown"},
+                    {**idx, "horses": idx["horses"][:-1]},
+                    {**idx, "horses": [{**idx["horses"][0], "index": 101}] + idx["horses"][1:]},
+                    {**idx, "horses": [{**idx["horses"][0], "raw": 50}] + idx["horses"][1:]},
+                    {**idx, "horses": idx["horses"][:-1] + [{"number": 7, "index": 40}]}):
+            malformed = copy.deepcopy(src)
+            malformed["races"][0]["predayIndex"] = bad
+            checked = read(malformed)
+            self.assertEqual(checked["previewCount"], 24)
+            self.assertNotIn("predayIndex", matched(checked))
+        self.assertNotIn("predayIndex", matched(read(
+            now=datetime.fromisoformat("2026-11-08T09:00:00+09:00"))))
+        waku = copy.deepcopy(src)
+        waku["schema"] = WAKUSOKU_SCHEMA
+        for r in waku["races"]:
+            r["reference"]["sourceKind"] = "jrdb-wakusoku-mark-derived-candidates"
+        with self.assertRaises(BridgeUnavailable):
+            validate_wakusoku_reference(waku, self.day, now=self.now)
+
     def test_preday_index_requires_exact_private_source_and_valid_candidates(self):
         key = "KEIBA_OWNER_PREDAY_INDEX_20261108"
         row = self.feed["races"][0]

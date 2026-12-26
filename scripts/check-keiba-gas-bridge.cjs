@@ -298,6 +298,27 @@ assert.equal(plainNamed.races.length,24);
 assert.ok(plainNamed.races.every(r=>!Object.hasOwn(r,'reference')),'calendar contract unchanged');
 assert.equal(calendarSearches,beforeMarkSearch+2);
 assert.equal(db.has('ARC_PREDAY_MARK_REFERENCE_20261108'),false,'derived references never persist in script properties');
+assert.ok(marks.races.every(r=>!r.predayIndex),'missing numeric data never invents an index');
+const indexedMail={...markA,getPlainBody:()=>markA.getPlainBody().replace(
+ /架空99\.9/g,(_m,offset,body)=>{
+  const n=Number(body.slice(body.lastIndexOf('\n',offset)+1,offset).match(/\s([1-6])\s/)[1]);
+  return '架空騎手 '+[10,60,20,50,50,30][n-1]+': 20  3  2: 99.9';
+ })};
+const autoIndex=ctx.keibaPredayCalendar_(indexedMail,'2026-11-08',new Date(now),true);
+assert.equal(autoIndex.races.length,12);
+for(const race of autoIndex.races){
+ assert.equal(race.predayIndex.method,'preday-rating-midrank-percentile-v1');
+ assert.deepEqual(Array.from(race.predayIndex.horses,h=>[h.number,h.index]),
+   [[1,0],[2,100],[3,20],[4,70],[5,70],[6,40]]);
+}
+assert.ok(!JSON.stringify(autoIndex).includes('架空騎手')&&!JSON.stringify(autoIndex).includes('99.9'));
+assert.ok(ctx.keibaPredayCalendar_(indexedMail,'2026-11-08',new Date(now)).races.every(r=>!r.predayIndex));
+const missingIndex={...indexedMail,getPlainBody:()=>indexedMail.getPlainBody().replace('60: 20','欠測')};
+const incomplete=ctx.keibaPredayCalendar_(missingIndex,'2026-11-08',new Date(now),true);
+assert.equal(incomplete.races[0].reference.lead,2);
+assert.equal(incomplete.races[0].predayIndex,undefined);
+assert.equal(incomplete.races[1].predayIndex.horses.length,6);
+
 calendarCache.clear();
 calendarMessages=[{...markA,getPlainBody:()=>markA.getPlainBody().replace('○▲△◎  2','○▲△◎  1')}];
 let broken=post(markRequest);

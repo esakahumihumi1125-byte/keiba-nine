@@ -450,12 +450,12 @@ def validate_preday_mark_reference(feed, expected_date, *, now):
             or type(feed.get("referenceCount")) is not int
             or not isinstance(feed.get("races"), list) or len(feed["races"]) > 36):
         raise BridgeUnavailable("Invalid preday mark reference")
-    references, basic = {}, []
+    references, indices, basic = {}, {}, []
+    required = {"track", "race", "time", "field", "receivedAt", "reference"}
     for row in feed["races"]:
-        if type(row) is not dict or set(row) != {
-                "track", "race", "time", "field", "receivedAt", "reference"}:
+        if type(row) is not dict or set(row) - {"predayIndex"} != required:
             raise BridgeUnavailable("Invalid preday mark reference")
-        basic.append({k: v for k, v in row.items() if k != "reference"})
+        basic.append({k: v for k, v in row.items() if k not in {"reference", "predayIndex"}})
     calendar = validate_preday_mail_calendar(
         {"ok": feed["ok"], "schema": PREDAY_CALENDAR_SCHEMA,
          "date": feed["date"], "races": basic}, expected_date, now=now)
@@ -474,7 +474,13 @@ def validate_preday_mark_reference(feed, expected_date, *, now):
                     or len(set(numbers)) != len(numbers)
                     or reference["support"] != sorted(reference["support"])):
                 raise BridgeUnavailable("Invalid preday mark reference")
-            references[(row["track"], row["race"])] = reference
+            coord = (row["track"], row["race"])
+            references[coord] = reference
+            # Older GAS versions omit the optional index. Keep the verified
+            # candidates even if new optional data is missing or malformed.
+            index = _validated_preday_index(row.get("predayIndex"), numbers)
+            if index is not None:
+                indices[coord] = index
     if feed["referenceCount"] != len(references):
         raise BridgeUnavailable("Invalid preday reference count")
     now_jst = now.astimezone(ZoneInfo("Asia/Tokyo"))
@@ -484,17 +490,36 @@ def validate_preday_mark_reference(feed, expected_date, *, now):
         off = datetime.fromisoformat(expected_date + "T" + row["time"] + ":00+09:00")
         preview = (_mark_reference_formation(reference)
                    if reference is not None and now_jst < off else None)
-        races.append({**row, "referenceAvailable": reference is not None,
-                      "preview": preview,
-                      "status": ("prestart_reference" if preview is not None
-                                 else "scheduled_off_passed" if now_jst >= off
-                                 else "mark_reference_unavailable")})
+        result = {**row, "referenceAvailable": reference is not None,
+                  "preview": preview,
+                  "status": ("prestart_reference" if preview is not None
+                             else "scheduled_off_passed" if now_jst >= off
+                             else "mark_reference_unavailable")}
+        index = indices.get((row["track"], row["race"]))
+        if preview is not None and index is not None:
+            result["predayIndex"] = index
+        races.append(result)
     return {**calendar, "schema": PREDAY_REFERENCE_SCHEMA,
             "sourceKind": "owner-private-preday-mark-reference",
             "races": races, "referenceCount": len(references),
             "previewCount": sum(r["preview"] is not None for r in races),
             "referenceOnly": True, "formalScoreReady": False,
             "actualPurchase": False, "existingReceiptsChanged": False}
+
+
+def _validated_preday_index(index, numbers):
+    if (type(index) is not dict or set(index) != {"method", "horses"}
+            or index["method"] != PREDAY_INDEX_METHOD or type(index["horses"]) is not list
+            or len(index["horses"]) != len(numbers)):
+        return None
+    horses = index["horses"]
+    if any(type(e) is not dict or set(e) != {"number", "index"}
+           or type(e["number"]) is not int or type(e["index"]) is not int
+           or not 0 <= e["index"] <= 100 for e in horses):
+        return None
+    if [e["number"] for e in horses] != sorted(numbers):
+        return None
+    return {"method": PREDAY_INDEX_METHOD, "horses": horses}
 
 
 def stored_preday_reference_configured(settings):
@@ -545,7 +570,7 @@ def _stored_preday_projection(settings, expected_date, *, now, reference):
     checked = validate_preday_mark_reference(doc, expected_date, now=now)
     if reference:
         return {**checked, "deliveryMode": "private_mail_supplement"}
-    basic = [{k: v for k, v in row.items() if k != "reference"}
+    basic = [{k: v for k, v in row.items() if k not in {"reference", "predayIndex"}}
              for row in doc["races"]]
     calendar = validate_preday_mail_calendar({
         "ok": True, "schema": PREDAY_CALENDAR_SCHEMA, "date": expected_date,
@@ -588,6 +613,15 @@ def _read_preday_projection(settings, expected_date, *, now, opener, reference):
             wider = (stored["raceCount"] > remote["raceCount"]
                      or (reference and stored["referenceCount"] > remote["referenceCount"]))
             if same_or_wider and wider:
+                # Retain authenticated GAS indices for the exact matching
+                # edition when the private supplement covers more races.
+                if reference:
+                    live_indices = {(r["track"], r["race"]): r["predayIndex"]
+                                    for r in remote["races"] if "predayIndex" in r}
+                    return {**stored, "races": [
+                        {**r, "predayIndex": live_indices[(r["track"], r["race"])]}
+                        if (r["track"], r["race"]) in live_indices else r
+                        for r in stored["races"]]}
                 return stored
             # Both inputs have already passed the same date, timestamp,
             # track, field and mark validators. A separately delivered whole
@@ -646,7 +680,7 @@ def validate_wakusoku_reference(feed, expected_date, *, now):
         raise BridgeUnavailable("Invalid frame bulletin")
     translated = {**feed, "schema": PREDAY_REFERENCE_SCHEMA, "races": []}
     for row in feed["races"]:
-        if type(row) is not dict or "reference" not in row:
+        if type(row) is not dict or "reference" not in row or "predayIndex" in row:
             raise BridgeUnavailable("Invalid frame bulletin row")
         ref = row["reference"]
         if ref is not None:
@@ -767,7 +801,8 @@ def _attach_preday_index(settings, expected_date, report):
         rows = []
         for row in report["races"]:
             entry = indexed.get((row["track"], row["race"]))
-            if (entry and row.get("preview") and row.get("sourceStage") != "wakusoku"
+            if (entry and "predayIndex" not in row and row.get("preview")
+                    and row.get("sourceStage") != "wakusoku"
                     and all(row[k] == entry[k] for k in ("time", "field", "receivedAt"))
                     and sorted(row["preview"]["third"]) ==
                         [e["number"] for e in entry["indices"]]):
