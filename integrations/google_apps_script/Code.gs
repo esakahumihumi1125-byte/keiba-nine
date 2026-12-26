@@ -849,7 +849,59 @@ function keibaReferenceFormation_(ref) {
   const points=count();
   return points>=1&&points<=48?{first,second,third,points}:null;
 }
-function keibaReferenceReceipt_(kind, day, row, now) {
+// Same bounded candidate-only research policy as the OWNER preview.
+function keibaAdaptiveReferenceFormation_(base,info){
+ if(info?.kind!=='preday-mail-index'||!Array.isArray(base?.third)||
+    base.third.length<3||base.third.length>18||new Set(base.third).size!==base.third.length||
+    base.third.some(n=>!Number.isInteger(n)||n<1||n>18)||
+    ![base.first,base.second].every(a=>Array.isArray(a)&&a.length>=1&&new Set(a).size===a.length&&a.every(n=>base.third.includes(n))))return null;
+ const indices=info.hasFinal?info.finalHorses:info.horses;
+ if(!Array.isArray(indices)||indices.length!==base.third.length)return null;
+ const scored=new Map();
+ for(const h of indices){
+  if(!h||!base.third.includes(h.number)||scored.has(h.number)||
+     !Number.isInteger(h.index)||h.index<0||h.index>100)return null;
+  scored.set(h.number,h.index);
+ }
+ const order=[...base.third].sort((a,b)=>scored.get(b)-scored.get(a));
+ const scores=order.map(n=>scored.get(n)),n=order.length;
+ const complete=size=>size===n||scores[size-1]>scores[size];
+ // A single-horse experimental axis requires a distinct leader, explicit
+ // lead mark, and a wide relative-rank gap. For final data also demand
+ // agreement with the preday leader and a paddock mention.
+ const pre=Array.isArray(info.horses)?info.horses:[];
+ const preLead=pre.find(h=>h?.number===order[0]);
+ const corroborated=!info.hasFinal||(preLead&&Number.isInteger(preLead.index)&&
+  preLead.index>=90&&pre.every(h=>h.number===order[0]||h.index<preLead.index)&&
+  Array.isArray(info.paddock)&&info.paddock.includes(order[0]));
+ const single=scores[0]>=90&&scores[0]-scores[1]>=20&&order[0]===base.third[0]&&corroborated;
+ const closeThree=scores[2]>=80&&scores[0]-scores[2]<=12;
+ let first=single?1:((!complete(2)||closeThree)&&complete(3)?3:2);
+ if(!complete(first))return null; // Never divide a tied winner group.
+ // Keep all marked horses for third place. For second, concentrate on
+ // B-or-better reference ranks, with at least one additional tier if possible.
+ // Single-axis proposals keep the broader marked group to avoid over-narrowing.
+ const desired=first===1?n:Math.min(n,Math.max(first+1,4,scores.filter(x=>x>=70).length));
+ const options=[];
+ for(let second=Math.max(3,first);second<=n;second++){
+  if(!complete(second))continue;
+  const points=first*(second-1)*(n-2);
+  if(points>=1&&points<=48)options.push({second,points});
+ }
+ if(!options.length)return null;
+ // Do not pad to a fixed 40. Choose nearest whole score tier, avoiding
+ // a whole tier in the usual 30–40 range when equally close, otherwise the smaller stake.
+ options.sort((a,b)=>Math.abs(a.second-desired)-Math.abs(b.second-desired)||Number(b.points>=30&&b.points<=40)-Number(a.points>=30&&a.points<=40)||a.points-b.points);
+ const chosen=options[0];
+ const draft={first:order.slice(0,first),second:order.slice(0,chosen.second),
+  third:order,points:chosen.points};
+ const tickets=f=>new Set(f.first.flatMap(a=>f.second.flatMap(b=>f.third.filter(c=>a!==b&&a!==c&&b!==c).map(c=>[a,b,c].join(':')))));
+ const original=tickets(base),trial=tickets(draft);
+ if(trial.size!==draft.points||trial.size===original.size&&[...trial].every(t=>original.has(t)))return null;
+ return draft;
+}
+
+function keibaReferenceReceipt_(kind, day, row, now, preday = null) {
   const final=kind==='referenceFinal';
   if(!ARC_REFERENCE_KINDS.includes(kind)||!row||!KEIBA_VENUES.includes(row.track)||
     !Number.isInteger(row.race)||row.race<1||row.race>12||
@@ -880,6 +932,18 @@ function keibaReferenceReceipt_(kind, day, row, now) {
     p.horses.every((h,i)=>h&&h.number===expected[i]&&Number.isInteger(h.index)&&h.index>=0&&h.index<=100)){
     snapshot.index={method,horses:p.horses.map(h=>({number:h.number,index:h.index}))};
     if(final)snapshot.index.receivedAt=p.receivedAt;
+  }
+  if(snapshot.index){
+    // For a final single-horse proposal, corroboration must come from a
+    // verified existing pre-off preday receipt, not a post-race reconstruction.
+    const prior=final&&preday?.track===row.track&&preday?.race===row.race&&
+      preday?.date===day&&Date.parse(preday.lockedAt)<=now.getTime()&&
+      preday?.field===field&&preday?.scheduledOffAt===snapshot.scheduledOffAt
+      ?preday.index?.horses:undefined;
+    const adaptive=keibaAdaptiveReferenceFormation_(formation,{
+      kind:'preday-mail-index',hasFinal:final,horses:final?prior:snapshot.index.horses,
+      finalHorses:final?snapshot.index.horses:undefined,paddock:snapshot.paddock});
+    if(adaptive)snapshot.adaptive={version:'arc-mail-adaptive-v1',formation:adaptive};
   }
   return {snapshot,signature:arcReferenceSign_(snapshot)};
 }
@@ -920,13 +984,13 @@ function keibaCaptureReferenceArchives_(day, messages) {
     const auth=ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL,[ARC_SHEETS_SCOPE]);
     if(auth.getAuthorizationStatus()!==ScriptApp.AuthorizationStatus.NOT_REQUIRED)return;
   }catch(_){return;}
-  function capture(kind, rows) {
+  function capture(kind, rows, previous = new Map()) {
     const prefix='ARC_REF_CAPTURE_'+kind+'_'+day.replace(/-/g,'')+'_';
     const receipts=[];
     for(const row of rows){
       const key=prefix+row.track+row.race;
       if(cache.get(key))continue;
-      const receipt=keibaReferenceReceipt_(kind,day,row,new Date());
+      const receipt=keibaReferenceReceipt_(kind,day,row,new Date(),previous.get(row.track+':'+row.race));
       if(receipt)receipts.push(receipt);
     }
     if(!receipts.length)return;
@@ -936,7 +1000,17 @@ function keibaCaptureReferenceArchives_(day, messages) {
   }
   // Prioritize the short final-mail window. The prior-day source is
   // separately polled at most once per 15 minutes, not once per race.
-  try{capture('referenceFinal',keibaReferenceFinalRows_(day,now,messages));}
+  try{
+    const rows=keibaReferenceFinalRows_(day,now,messages);
+    const previous=new Map();
+    if(rows.some(r=>r.finalIndex)){
+      try{
+        for(const r of arcArchiveRead_('referencePreday',day))
+          previous.set(r.snapshot.track+':'+r.snapshot.race,r.snapshot);
+      }catch(_){console.warn('ARC_REFERENCE_CAPTURE=preday_corroboration_unavailable');}
+    }
+    capture('referenceFinal',rows,previous);
+  }
   catch(_){console.warn('ARC_REFERENCE_CAPTURE=final_unavailable');}
   const check='ARC_REF_PREDAY_SCAN_'+day.replace(/-/g,'');
   if(!cache.get(check)){
