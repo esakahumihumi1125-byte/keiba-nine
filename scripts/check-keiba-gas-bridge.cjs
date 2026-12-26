@@ -23,6 +23,7 @@ const hot=msg('jrdb-hotg3','mail-hot','[Jrdb-hotg3 8422] 3回福島2日1R',
  '2026年11月08日 3回福島2日 09:45発走\n１Ｒ\n天候:曇　馬場:稍重');
 const mini=msg('jrdb-minig2','mail-mini','[Jrdb-minig2 8401] 福島2日1R',
  '福島 1R\n09:45発走\n総合 パドック点\n◎ 3　◎ 3(3.3)\n○ 4　○ 4(2.3)\n▲ 5　▲ 5(2.2)\nパドック☆\n15');
+let stageMiniMessages=[mini],stageHotMessages=[hot];
 let lockHeld=false,sheetsAuthorized=true,scopeRequests=0,afterFlush=null;
 const sheetsScopes=['https://www.googleapis.com/auth/spreadsheets'];
 const ctx={
@@ -51,7 +52,7 @@ const ctx={
    assert.equal(start,0);assert.equal(count,24);calendarSearches++;
    return [{getMessages:()=>calendarMessages}];
   }
-  return [{getMessages:()=>q.includes('jrdb-minig2')?[mini]:[hot]}];
+  return [{getMessages:()=>q.includes('jrdb-minig2')?stageMiniMessages:stageHotMessages}];
  }},
  ScriptApp:{
   AuthMode:{FULL:'full'},AuthorizationStatus:{NOT_REQUIRED:'granted',REQUIRED:'required'},
@@ -176,6 +177,33 @@ assert.equal(stages.final[0].lead,3);
 assert.equal(stages.final[0].paddock.join(','),'3,4,5');
 assert.equal(stages.early[0].lead,names[0]);
 assert.equal(post({action:'stage_forecasts',date:'2026-11-08',token:'wrong'}).ok,false);
+// Actual layout can have an empty paddock cell after the total marks.
+// All ratings here are synthetic, with a deliberately tied relative rank.
+const miniShort={...mini,getPlainBody:()=>mini.getPlainBody().replace('パドック☆','注 2　\n△ 1　\n△ 6　\nパドック☆')};
+const hotMarks=['△','注','◎','○','▲','△'],ratings=[10,20,60,50,50,30];
+const hotRows=hotMarks.map((m,i)=>'　　　'+m+' '+(i+1)+'  架空馬 牡2 架空騎手 '+ratings[i]+': 20       :　　: + 1: 2.0(1.0)');
+const hotFull={...hot,getPlainBody:()=>[
+ '2026年11月08日 3回福島2日 09:45発走','１Ｒ','天候:曇　馬場:稍重','',
+ '騎情ID総 　　　　 　　　　 　　　　   　　総:IDM オ パ :オパ: 重k:   単 (複)',...hotRows,'','単勝'].join('\n')};
+stageMiniMessages=[miniShort];stageHotMessages=[hotFull];
+const finalWithIndex=post({action:'stage_forecasts',date:'2026-11-08',token});
+const finalRow=finalWithIndex.final[0];
+assert.deepEqual([...finalRow.support],[1,2,6]);
+assert.deepEqual([...finalRow.paddock],[3,4,5]);
+assert.equal(finalRow.finalIndex.field,6);
+assert.equal(finalRow.finalIndex.method,'final-total-midrank-percentile-v1');
+assert.deepEqual(Array.from(finalRow.finalIndex.horses,h=>[h.number,h.index]),[[1,0],[2,20],[3,100],[4,70],[5,70],[6,40]]);
+assert.ok(!JSON.stringify(finalWithIndex).includes('架空騎手')&&!JSON.stringify(finalWithIndex).includes('rating'));
+const mismatchedHot={...hotFull,getPlainBody:()=>hotFull.getPlainBody().replace('　　　◎ 3','　　　○ 3')};
+stageHotMessages=[mismatchedHot];
+assert.equal(post({action:'stage_forecasts',date:'2026-11-08',token}).final[0].finalIndex,undefined);
+stageHotMessages=[{...hotFull,getPlainBody:()=>hotFull.getPlainBody().replace('60: 20','欠測')}];
+assert.equal(post({action:'stage_forecasts',date:'2026-11-08',token}).final[0].finalIndex,undefined);
+stageHotMessages=[{...hotFull,getDate:()=>new Date('2026-11-08T00:24:00Z')}];
+assert.equal(post({action:'stage_forecasts',date:'2026-11-08',token}).final[0].finalIndex,undefined);
+assert.equal(ctx.keibaFinalHotIndex_(hotFull,'2026-11-08',new Date('2026-11-08T00:45:00Z')),null);
+stageMiniMessages=[mini];stageHotMessages=[hot];
+
 // Synthetic 枠速 has an optional race name, a B flag, and one 前評 mark.
 const wakuBody='■枠確定速報\n2026年11月08日（日） 2回京都4日目 15:40発走\n11Ｒ 架空記念\n芝・右2500M 6頭\n前評    B 馬名                性 齢  騎手       斤量 IDM　 厩舎\n'+
   ['◎','○','▲','注','△','　'].map((m,i)=>' '+m+'   '+(i+1)+(i===1?' B ':'   ')+'架空馬  牡  2  架空騎手 56 30 架空厩舎').join('\n');

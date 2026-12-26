@@ -2,7 +2,9 @@
  * KEIBA NINE - private JRDB mail summarizer (standalone Google Apps Script).
  *
  * Runs INSIDE the owner's Google account. No paid email text, provider metrics,
- * odds, credentials, indices, mark glyphs or raw mail is sent to Render.
+ * odds, credentials, raw indices, mark glyphs or raw mail is sent to Render.
+ * Only the owner's approved candidate-only relative percentile projection
+ * may accompany a validated same-edition final reference.
  * The authenticated owner-only reference can also read derived horse-number
  * candidate groups from the explicitly identified preday mark column.
  * No underlying mail, paid scores or actual bets are persisted.
@@ -641,15 +643,16 @@ function keibaFinalMini_(message,day,now){
   const subject=String(message.getSubject()||'').match(/^\[Jrdb-minig2\s+\d+\]\s+(?:\d+回)?(札幌|函館|福島|新潟|東京|中山|中京|京都|阪神|小倉)\d+日([1-9]|1[0-2])R$/i);
   if(!subject)return null;
   const stamp=message.getDate();
-  if(!stamp||!Number.isFinite(stamp.getTime())||stamp>now||keibaDate_(stamp)!==day)return null;
+  if(!stamp||!Number.isFinite(stamp.getTime())||stamp>now||now-stamp>1800000||keibaDate_(stamp)!==day)return null;
   const body=String(message.getPlainBody()||'');
   if(body.length>30000)return null;
   const lines=body.split(/\r?\n/);
   const head=lines[0].trim().match(/^(札幌|函館|福島|新潟|東京|中山|中京|京都|阪神|小倉)\s+([1-9]|1[0-2])R$/);
   const clock=body.match(/([01]?\d|2[0-3]):([0-5]\d)\s*発走/);
   if(!head||head[1]!==subject[1]||head[2]!==subject[2]||!clock)return null;
-  const time=clock[1].padStart(2,'0')+':'+clock[2],delta=keibaMinutes_(time)-keibaMinutes_(keibaClock_(stamp));
-  if(delta<2||delta>30||keibaMinutes_(keibaClock_(now))>=keibaMinutes_(time))return null;
+  const time=clock[1].padStart(2,'0')+':'+clock[2];
+  const off=Date.parse(day+'T'+time+':00+09:00'),delta=(off-stamp.getTime())/60000;
+  if(!Number.isFinite(off)||delta<2||delta>30||now.getTime()>=off)return null;
   const hs=lines.map((l,i)=>/^\s*総合\s+パドック点\s*$/.test(l)?i:-1).filter(i=>i>=0);
   if(hs.length!==1)return null;
   const a={'◎':[],'○':[],'▲':[],'注':[],'△':[]},b={'◎':[],'○':[],'▲':[]};
@@ -657,17 +660,72 @@ function keibaFinalMini_(message,day,now){
   for(const l of lines.slice(hs[0]+1)){
     if(/^\s*(?:パドック☆|激走[：:]|馬具変[：:]|番変)/.test(l))break;
     if(!l.trim())continue;
-    const m=l.match(/^\s*([◎○▲注△])\s*([1-9]|1[0-8])[\t 　]+([◎○▲注△])\s*([1-9]|1[0-8])(?:\s|\(|$)/);
+    // A valid mail may have six total marks but fewer paddock marks.
+    // Accept an empty right-hand column, never invent a paddock mark.
+    const m=l.match(/^\s*([◎○▲注△])\s*(1[0-8]|[1-9])(?:[\t 　]+([◎○▲注△])\s*(1[0-8]|[1-9])(?:\s*\([^)]*\))?)?\s*$/);
     if(!m)return null;
-    const x=Number(m[2]),y=Number(m[4]);
-    if(seenA.has(x)||seenB.has(y))return null;
-    seenA.add(x);seenB.add(y);a[m[1]].push(x);
-    if(Object.prototype.hasOwnProperty.call(b,m[3]))b[m[3]].push(y);
+    const x=Number(m[2]);
+    if(seenA.has(x))return null;
+    seenA.add(x);a[m[1]].push(x);
+    if(m[3]){
+      const y=Number(m[4]);
+      if(seenB.has(y))return null;
+      seenB.add(y);
+      if(Object.prototype.hasOwnProperty.call(b,m[3]))b[m[3]].push(y);
+    }
   }
   if(['◎','○','▲'].some(k=>a[k].length!==1||b[k].length!==1))return null;
   return {track:subject[1],race:Number(subject[2]),time,receivedAt:stamp.toISOString(),
     lead:a['◎'][0],next:a['○'][0],third:a['▲'][0],support:[...a['注'],...a['△']].sort((x,y)=>x-y),
     paddock:[b['◎'][0],b['○'][0],b['▲'][0]]};
+}
+// Full-field hot mail: the first number in the explicitly labelled 総:IDM
+// column is the total rating. Compute relative midranks in memory; return
+// only the actual marked candidate numbers and derived percentile integers.
+function keibaFinalHotIndex_(message,day,now){
+  const sender=String(message.getFrom()||'').trim().toLowerCase(),addr=sender.match(/<([^<>]+)>$/);
+  if((addr?addr[1]:sender)!=='jrdb-hotg3@mailman.jrdb.com')return null;
+  const subject=String(message.getSubject()||'').match(/^\[Jrdb-hotg3\s+\d+\]\s+(?:\d+回)?(札幌|函館|福島|新潟|東京|中山|中京|京都|阪神|小倉)\d+日([1-9]|1[0-2])R$/i);
+  if(!subject)return null;
+  const stamp=message.getDate();
+  if(!stamp||!Number.isFinite(stamp.getTime())||stamp>now||now-stamp>1800000||keibaDate_(stamp)!==day)return null;
+  const body=String(message.getPlainBody()||'');
+  if(body.length>40000)return null;
+  const lines=body.split(/\r?\n/);
+  const heads=lines.map((l,i)=>/^\s*\d{4}年\d{1,2}月\d{1,2}日\s+\d+回(?:札幌|函館|福島|新潟|東京|中山|中京|京都|阪神|小倉)\d+日\s+\d{1,2}:\d{2}発走\s*$/.test(l)?i:-1).filter(i=>i>=0);
+  if(heads.length!==1)return null;
+  const h=lines[heads[0]].match(/^\s*(\d{4})年(\d{1,2})月(\d{1,2})日\s+\d+回(札幌|函館|福島|新潟|東京|中山|中京|京都|阪神|小倉)\d+日\s+(\d{1,2}:\d{2})発走\s*$/);
+  const raceLine=String(lines[heads[0]+1]||'').match(/^\s*([0-9０-９]{1,2})[ＲR](?:\s|$)/);
+  if(!h||!raceLine||h[1]+'-'+h[2].padStart(2,'0')+'-'+h[3].padStart(2,'0')!==day||
+    h[4]!==subject[1]||Number(raceLine[1].replace(/[０-９]/g,c=>String(c.charCodeAt(0)-0xff10)))!==Number(subject[2]))return null;
+  const time=h[5].padStart(5,'0'),off=Date.parse(day+'T'+time+':00+09:00'),delta=(off-stamp.getTime())/60000;
+  if(!Number.isFinite(off)||delta<2||delta>30||now.getTime()>=off)return null;
+  const header=lines.map((l,i)=>/^\s*騎情ID総\s+.*総:IDM\s/.test(l)?i:-1).filter(i=>i>=0);
+  if(header.length!==1||header[0]<=heads[0])return null;
+  const end=lines.findIndex((l,i)=>i>header[0]&&!l.trim());
+  if(end<0)return null;
+  const rows=lines.slice(header[0]+1,end);
+  if(rows.length<3||rows.length>18)return null;
+  const a={'◎':[],'○':[],'▲':[],'注':[],'△':[]},all=[];
+  for(const [i,line] of rows.entries()){
+    const horse=line.match(/^([◎○▲注△☆　 ]{4})\s*(1[0-8]|[1-9])(?=[B*?@ 　\t])/);
+    // Exactly one numeric pair in this column; missing/withdrawn rows
+    // invalidate this optional projection rather than invent a number.
+    const pair=[...line.matchAll(/\s(-?\d{1,3}):\s*(-?\d{1,3})(?=\s)/g)];
+    if(!horse||Number(horse[2])!==i+1||pair.length!==1)return null;
+    const n=Number(horse[2]),rating=Number(pair[0][1]),mark=horse[1][3];
+    all.push({n,rating});
+    if(Object.prototype.hasOwnProperty.call(a,mark))a[mark].push(n);
+  }
+  if(['◎','○','▲'].some(k=>a[k].length!==1))return null;
+  const support=[...a['注'],...a['△']].sort((x,y)=>x-y);
+  const candidates=[a['◎'][0],a['○'][0],a['▲'][0],...support].sort((x,y)=>x-y);
+  const horses=candidates.map(n=>{
+    const x=all[n-1].rating,less=all.filter(r=>r.rating<x).length,tied=all.filter(r=>r.rating===x).length;
+    return {number:n,index:Math.floor(100*(less+(tied-1)/2)/(all.length-1)+0.5)};
+  });
+  return {track:subject[1],race:Number(subject[2]),time,receivedAt:stamp.toISOString(),lead:a['◎'][0],next:a['○'][0],third:a['▲'][0],support,
+    finalIndex:{method:'final-total-midrank-percentile-v1',field:all.length,receivedAt:stamp.toISOString(),horses}};
 }
 function keibaReadStageForecast_(day,now){
   const cache=CacheService.getScriptCache(),key='ARC_STAGE_EARLY_'+day.replace(/-/g,'');
@@ -694,6 +752,27 @@ function keibaReadStageForecast_(day,now){
         if(!latest[k]||r.receivedAt>latest[k].receivedAt)latest[k]=r;
       }
     }
+  }
+  // Read HOT only when a current mini has already established the final
+  // marks. Attach the optional percentile only when the complete marks,
+  // race time and close receipt timestamps agree.
+  const hotLatest={};
+  if(Object.keys(latest).length){
+    for(const thread of GmailApp.search('from:jrdb-hotg3@mailman.jrdb.com newer_than:1d',0,80)){
+      for(const msg of thread.getMessages()){
+        const r=keibaFinalHotIndex_(msg,day,now);
+        if(!r)continue;
+        const k=r.track+':'+r.race;
+        if(latest[k]&&(!hotLatest[k]||r.receivedAt>hotLatest[k].receivedAt))hotLatest[k]=r;
+      }
+    }
+  }
+  for(const [k,r] of Object.entries(latest)){
+    const h=hotLatest[k];
+    if(h&&r.time===h.time&&r.lead===h.lead&&r.next===h.next&&r.third===h.third&&
+      JSON.stringify(r.support)===JSON.stringify(h.support)&&
+      Math.abs(Date.parse(r.receivedAt)-Date.parse(h.receivedAt))<=120000)
+      r.finalIndex=h.finalIndex;
   }
   return {ok:true,schema:KEIBA_STAGE_SCHEMA,date:day,early,final:Object.values(latest)};
 }

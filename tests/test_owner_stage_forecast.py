@@ -35,6 +35,31 @@ class StageTests(unittest.TestCase):
             bad=sample();bad["final"][0][k]=v
             with self.assertRaises(BridgeUnavailable):validate_stage_feed(bad,DAY,now=NOW)
 
+    def test_optional_final_percentile_requires_exact_edition(self):
+        feed=sample()
+        index={"method":"final-total-midrank-percentile-v1","field":9,
+               "receivedAt":"2026-11-08T02:45:02.000Z",
+               "horses":[{"number":n,"index":v} for n,v in
+                         [(1,50),(2,88),(3,88),(4,100),(5,25),(6,0)]]}
+        feed["final"][0]["finalIndex"]=index
+        checked=validate_stage_feed(feed,DAY,now=NOW)
+        self.assertEqual(checked["final"][0]["finalIndex"],index)
+        self.assertEqual(checked["final"][0]["formation"]["points"],40)
+        for change in ({"receivedAt":"2026-11-08T02:42:00.000Z"},
+                       {"receivedAt":"2026-11-08T02:51:00.000Z"},
+                       {"field":5},{"method":"raw"},
+                       {"horses":index["horses"][:-1]},
+                       {"horses":[{**index["horses"][0],"raw":77}]+index["horses"][1:]},
+                       {"horses":[{**index["horses"][0],"index":101}]+index["horses"][1:]}):
+            with self.subTest(change=change):
+                bad=sample()
+                bad["final"][0]["finalIndex"]={**index,**change}
+                report=validate_stage_feed(bad,DAY,now=NOW)
+                self.assertEqual(report["finalCount"],1)
+                self.assertNotIn("finalIndex",report["final"][0])
+        self.assertEqual(validate_stage_feed(feed,DAY,now=datetime.fromisoformat(
+            "2026-11-08T12:00:00+09:00"))["finalCount"],0)
+
     def test_private_fallback_only_early_and_3_days(self):
         f=sample();f["final"]=[]
         settings={**SETTINGS,"KEIBA_RENDER_PRIVATE_ONLY":"1",KEY:json.dumps(f)}
