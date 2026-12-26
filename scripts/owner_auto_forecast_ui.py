@@ -436,14 +436,14 @@ JRDBはJRA公式から独立した結果確認ではないので、表示は暫�
 <p id="autoTenStatus" class="muted" role="status">予想資料の取得後に表示します。</p>
 <p id="autoFormalShadowStatus" class="muted" role="status">正式10項目エンジンと当日資料の接続は未確認。発走前の実資料が揃うまで正式得点・買い目は出しません。</p>
 <div id="autoTenWeights" class="ten-weights"></div>
-<p class="muted">総合S：85点以上／A：70点以上／B：55点以上／C：55点未満。
+<p class="muted">新しい総合評価：S 90〜100点／A 80〜89点／B 70〜79点／C 60〜69点／D 50〜59点／E 49点以下（小数は各下限以上・次の評価の下限未満）。旧研究の評価帯は変更しません。
 10項目の根拠がそろうまでは総合点・総合順位は「未評価」です。</p>
 <details><summary>0.01点単位の細分化採点（研究段階・実レース未接続）</summary>
-<p class="muted">S/A/B/Cは画面用の評価帯に残し、内部では調教30点の例ならS：27.00〜30.00点、A：22.00〜26.99点、B：15.00〜21.99点、C：0〜14.99点と細かく区別する試験エンジンを用意しています。10項目の配点合計100点は変更せず、正式な総合S/A/B/Cの境界は85／70／55点のままです。</p>
+<p class="muted">S/A/B/Cは画面用の評価帯に残し、内部では調教30点の例ならS：27.00〜30.00点、A：22.00〜26.99点、B：15.00〜21.99点、C：0〜14.99点と細かく区別する試験エンジンを用意しています。10項目の配点合計100点は変更せず、この細分化研究は旧評価帯のまま保持し、新しい総合表示はS〜Eの基準です。</p>
 <p class="muted">これは架空データでの計算テストだけです。実馬の調教タイム・コース適性・展開・馬場などを検証済みの採点基準へつなぐ作業は未完了。JRDBのコードが存在するだけで29.5点などを作らず、根拠の欠ける馬には内部100点や順位を表示しません。現行の調教・近走2項目による下書き、署名済み買い目、購入記録、仮想収支は変更していません。</p>
 </details>
 <details><summary>正式100点の計算方法・安全確認</summary>
-<p class="muted">各項目の配点に対してS＝満点、A＝2/3、B＝1/3、C＝0として足し合わせます。新100点配点（research-6）：コース・距離17／展開・脚質17／血統6／騎手・厩舎10。合計100点満点。旧70点・82点・85点の署名済み研究履歴は旧配点のまま保持し、正式100点とは混ぜません。例えば調教A＝20/30点・近走C＝0/3点・残り8項目がすべてS＝67/67点なら、合計87点のS。近走だけで総合を決めません。</p>
+<p class="muted">各項目の配点に対してS＝満点、A＝2/3、B＝1/3、C＝0として足し合わせます。新100点配点（research-6）：コース・距離17／展開・脚質17／血統6／騎手・厩舎10。合計100点満点。旧70点・82点・85点の署名済み研究履歴は旧配点のまま保持し、正式100点とは混ぜません。例えば調教A＝20/30点・近走C＝0/3点・残り8項目がすべてS＝67/67点なら、旧research-6では合計87点。新しい総合表示基準ならA相当。近走だけで総合を決めません。</p>
 <p class="muted">ただしこれは<b>独立した根拠で10項目を検証できた時だけ</b>動く正式採点エンジンの計算式です。現在のJRDB調教・近走ランクは仮評価で、正式採点には昇格していません。8項目の能力判定、JRA公式の出走・取消・馬場・発走時刻の独立照合、当日馬体重、発走前の照合が不足する間は総合点・正式買い目を出しません。</p>
 <p class="muted">根拠不足、発走済み、取消・出走確認の保留、点数同点の候補境界では正式3連単を作りません。表示中の3連単は引き続き2項目による研究用下書きです。</p>
 </details>
@@ -964,7 +964,8 @@ function validateTen(data){
   const policy=p.approvedFormalPolicy;
   const expected={training:30,recent:3,course_distance:17,pace:17,ground:15,
    pedigree:6,draw_weight:5,jockey_stable:10,rotation:1,body_condition:1};
-  if(policy?.policyVersion!=='owner-100-normalized-20261224-v1'||
+  if((!['owner-100-normalized-20261224-v1','owner-100-normalized-20261226-v2'].includes(policy?.policyVersion))||
+     (policy.policyVersion==='owner-100-normalized-20261226-v2'&&Object.entries({S:90,A:80,B:70,C:60,D:50,E:0}).some(([k,v])=>policy.gradeThresholds?.[k]!==v))||
      policy.rawWeightTotal!==105||policy.totalWeight!==100||
      policy.normalization!=='raw_weight_times_100_over_105'||
      Object.keys(policy.rawWeights||{}).length!==10||
@@ -2036,7 +2037,8 @@ function formalGateShadowStatus(data,day){
   const policy=p.approvedFormalPolicy;
   if(policy!==undefined){
    weights.ground=15;weights.draw_weight=5;
-   if(policy?.policyVersion!=='owner-100-normalized-20261224-v1'||
+   if((!['owner-100-normalized-20261224-v1','owner-100-normalized-20261226-v2'].includes(policy?.policyVersion))||
+     (policy.policyVersion==='owner-100-normalized-20261226-v2'&&Object.entries({S:90,A:80,B:70,C:60,D:50,E:0}).some(([k,v])=>policy.gradeThresholds?.[k]!==v))||
       policy.rawWeightTotal!==105||policy.totalWeight!==100||
       policy.normalization!=='raw_weight_times_100_over_105'||
       Object.keys(policy.rawWeights||{}).length!==10||
