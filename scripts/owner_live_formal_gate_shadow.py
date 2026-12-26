@@ -16,7 +16,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from evaluation_policy import (OWNER_FORMAL_FACTORS as FACTORS,
-    OWNER_APPROVED_POLICY_VERSION, OWNER_APPROVED_RAW_FACTORS, approved_formal_policy)
+    OWNER_CURRENT_FORMAL_POLICY_VERSION, OWNER_APPROVED_RAW_FACTORS, approved_formal_policy)
 from jrdb_coverage import CoverageError
 from jrdb_evidence_readiness import _valid_date
 from jrdb_owner_auto_draft import VERSION as DRAFT_VERSION
@@ -180,7 +180,7 @@ def live_formal_gate_shadow(report, day, *, now):
         candidates.append({"track": key[0], "race": key[1],
                            "snapshot": snapshot})
     checked = full_ten_day_research(day, candidates, now=now,
-                                    policy_version=OWNER_APPROVED_POLICY_VERSION)
+                                    policy_version=OWNER_CURRENT_FORMAL_POLICY_VERSION)
     if (checked["raceCount"] != len(candidates)
             or checked["fullTenResearchRankRaces"] != 0
             or checked["researchFormationRaces"] != 0
