@@ -8,8 +8,9 @@ Incomplete, late, tied-boundary, or unverified evidence yields zero tickets.
 from datetime import datetime
 
 from evaluation_policy import (OWNER_FORMAL_FACTORS as FACTORS,
-    OWNER_FORMAL_POLICY_VERSION as POLICY_VERSION, POINTS, SCORE_THRESHOLDS,
-    supported, timestamp, formal_policy_weights, OWNER_APPROVED_POLICY_VERSION)
+    OWNER_FORMAL_POLICY_VERSION as POLICY_VERSION, POINTS,
+    supported, timestamp, formal_policy_weights, OWNER_APPROVED_POLICY_VERSION,
+    OWNER_CURRENT_FORMAL_POLICY_VERSION, formal_grade_thresholds)
 from jrdb_coverage import CoverageError
 from owner_formal_formation import formal_formation_sizes
 from keiba_trifecta_builder import REQUIRED_EVIDENCE, build_trifecta
@@ -33,15 +34,13 @@ def _clock(value):
     return dt
 
 
-def _grade(weighted, raw_total=100):
-    # Compare integers, not the rounded display score.
-    if 100 * weighted >= 3 * raw_total * SCORE_THRESHOLDS["S"]:
-        return "S"
-    if 100 * weighted >= 3 * raw_total * SCORE_THRESHOLDS["A"]:
-        return "A"
-    if 100 * weighted >= 3 * raw_total * SCORE_THRESHOLDS["B"]:
-        return "B"
-    return "C"
+def _grade(weighted, raw_total=100, *, policy_version=POLICY_VERSION):
+    # Compare exact integers, not rounded display scores. Policy version
+    # distinguishes new bands from immutable historical grades.
+    for grade, threshold in formal_grade_thresholds(policy_version).items():
+        if 100 * weighted >= 3 * raw_total * threshold:
+            return grade
+    return UNASSESSED
 
 
 def _empty_recheck():
@@ -112,7 +111,7 @@ def _empty(status, *, missing=None, missing_reasons=None, evidence=None,
         "upsetAlternative": hold_upset("full_ten_not_ready"),
         "trifecta": build_trifecta([1, 2, 3, 4], evidence=evidence),
     }
-    if policy_version == OWNER_APPROVED_POLICY_VERSION:
+    if policy_version in (OWNER_APPROVED_POLICY_VERSION, OWNER_CURRENT_FORMAL_POLICY_VERSION):
         result.update(rawWeightTotal=sum(formal_policy_weights(policy_version).values()), totalWeight=100)
     return result
 
@@ -128,7 +127,7 @@ def full_ten_factor_preview(snapshot, *, now, policy_version=POLICY_VERSION):
     # selects the owner-approved 105-raw-weight version.
     weights = formal_policy_weights(policy_version)
     raw_total = sum(weights.values())
-    updated = policy_version == OWNER_APPROVED_POLICY_VERSION
+    updated = policy_version in (OWNER_APPROVED_POLICY_VERSION, OWNER_CURRENT_FORMAL_POLICY_VERSION)
 
     def empty(status, **kwargs):
         return _empty(status, policy_version=policy_version, **kwargs)
@@ -283,7 +282,7 @@ def full_ten_factor_preview(snapshot, *, now, policy_version=POLICY_VERSION):
                 == horse["weightedPoints"]
                 and sum(row["weight"]
                         for row in horse["factorContributions"].values()) == raw_total)
-        horse["overallGrade"] = _grade(horse["weightedPoints"], raw_total)
+        horse["overallGrade"] = _grade(horse["weightedPoints"], raw_total, policy_version=policy_version)
         horse["rank"] = (ranking[pos - 1]["rank"]
                          if pos and ranking[pos - 1]["weightedPoints"] == horse["weightedPoints"]
                          else pos + 1)
