@@ -631,6 +631,10 @@ const firstReference=initialPreday.receipts.find(r=>r.snapshot.race===1);
 assert.deepEqual(firstReference.snapshot.formation,
  {first:[2,4],second:[2,4,5,1,3,6],third:[2,4,5,1,3,6],points:40});
 assert.equal(firstReference.snapshot.index.horses.length,6);
+assert.deepEqual(firstReference.snapshot.adaptive,
+ {version:'arc-mail-adaptive-v1',formation:{first:[2],second:[2,4,5,6,3,1],third:[2,4,5,6,3,1],points:20}});
+assert.equal(initialFinal.receipts[0].snapshot.adaptive.formation.first.length,3);
+assert.equal(initialFinal.receipts[0].snapshot.adaptive.formation.points,36);
 assert.equal(firstReference.snapshot.sourceKind,'jrdb-preday-reference-locked');
 assert.equal(initialFinal.receipts[0].snapshot.formation.points,40);
 assert.equal(initialFinal.receipts[0].snapshot.index.horses.length,6);
@@ -667,6 +671,7 @@ const close=ctx.keibaReferenceFinalRows_('2026-11-08',new Date('2026-11-08T00:42
 assert.equal(close.length,1);
 const miniReceipt=ctx.keibaReferenceReceipt_('referenceFinal','2026-11-08',close[0],new Date('2026-11-08T00:42:00Z'));
 assert.equal(miniReceipt.snapshot.index,undefined);
+assert.equal(miniReceipt.snapshot.adaptive,undefined);
 assert.equal(miniReceipt.snapshot.field,null);
 now='2026-11-08T00:45:00Z';
 assert.equal(ctx.keibaReferenceReceipt_('referenceFinal','2026-11-08',close[0],new Date(now)),null);
