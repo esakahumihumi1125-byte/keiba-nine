@@ -85,6 +85,40 @@ class MailReferenceReviewTests(unittest.TestCase):
         self.assertNotIn("signature",json.dumps(report))
         self.assertNotIn("tickets",json.dumps(report))
 
+    def test_signed_adaptive_projection_compared_separately_on_same_result(self):
+        pre = receipt("preday",picks=[7,8,2,3,4,5])
+        s = pre["snapshot"]
+        s["formation"]["points"] = 40
+        s["index"] = {"method":"preday-rating-midrank-percentile-v1","horses":[
+            {"number":n,"index":i} for n,i in [(2,70),(3,65),(4,40),(5,20),(7,100),(8,75)]]}
+        s["adaptive"] = {"version":"arc-mail-adaptive-v1","formation":{
+            "first":[7],"second":[7,8,2,3,4,5],"third":[7,8,2,3,4,5],"points":20}}
+        archives=decoded([pre])
+        probe=Mock(side_effect=candidate)
+        report=review_mail_reference_batch({},DAY,now=NOW,read=lambda *a,**k:archives,
+                                           resolve=links,probe=probe)
+        original=report["races"][0]["preday"]
+        self.assertEqual(original["points"],40)
+        self.assertEqual(original["adaptive"]["points"],20)
+        self.assertEqual(original["adaptive"]["status"],"candidate_compared")
+        probe.assert_called_once()
+        for bad in ("missing-index","out-of-field","wrong-count","split-tier","unchanged","version"):
+            broken=copy.deepcopy(pre)
+            bs=broken["snapshot"]
+            f=bs["adaptive"]["formation"]
+            if bad=="missing-index": del bs["index"]
+            elif bad=="out-of-field": f["third"][-1]=17
+            elif bad=="wrong-count": f["points"]=19
+            elif bad=="split-tier": bs["index"]["horses"][-1]["index"]=100
+            elif bad=="unchanged": bs["adaptive"]["formation"]=bs["formation"]
+            else: bs["adaptive"]["version"]="unrecognized"
+            with self.subTest(bad=bad),self.assertRaises(MailReferenceUnavailable):
+                decoded([broken])
+        earlier=decoded([pre],now=EARLY)
+        report=review_mail_reference_batch({},DAY,now=EARLY,read=lambda *a,**k:earlier)
+        self.assertEqual(report["races"][0]["preday"]["adaptive"]["status"],"race_not_started")
+        self.assertIsNone(report["races"][0]["preday"]["adaptive"]["candidateReturnedYen"])
+
     def test_absent_and_unstarted_are_not_losses_and_no_source_read(self):
         archives=decoded([receipt("preday")],now=EARLY)
         resolve=Mock()
