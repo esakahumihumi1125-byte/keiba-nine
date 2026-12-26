@@ -25,6 +25,36 @@ function checkFrameChips(table,formation,field){
   for(const chip of row.children[1].children)assert.equal(chip.className,want[chip.textContent]);
  }
 }
+// Independent offline checks of the actual owner UI's pure adaptive calculation.
+const adaptive=vm.runInNewContext(
+  js.slice(js.indexOf('function alphaTickets('),js.indexOf('function alphaBasisEqual('))+
+  js.slice(js.indexOf('function adaptiveMailFormation('),js.indexOf('function appendAdaptiveMailFormation('))+
+  ';adaptiveMailFormation');
+const six={first:[1,2],second:[1,2,3,4,5,6],third:[1,2,3,4,5,6],points:40};
+const trialInfo=(values,extra={})=>({kind:'preday-mail-index',horses:values.map((index,i)=>({number:i+1,index})),hasFinal:false,...extra});
+const before=JSON.stringify(six);
+for(const [scores,axes,points] of [
+ [[100,75,70,65,60,55],1,20],
+ [[97,97,83,83,73,67],2,32],
+ [[100,90,90,80,73,63],3,48],
+ [[90,89,79,69,59,49],2,24]
+]){
+ const f=adaptive(six,trialInfo(scores));
+ assert.equal(f.first.length,axes);
+ assert.equal(f.points,points);
+ const tickets=new Set();
+ for(const a of f.first)for(const b of f.second)for(const c of f.third)
+  if(a!==b&&a!==c&&b!==c)tickets.add([a,b,c].join('-'));
+ assert.equal(tickets.size,points);
+ assert.ok(f.third.every(n=>six.third.includes(n)));
+ assert.equal(f.third.length,6);
+}
+assert.equal(JSON.stringify(six),before,'adaptive never mutates original');
+for(const bad of [null,trialInfo([100,90,90,90,70,60]),trialInfo([95,95,95,95,95,95]),
+  trialInfo([100,90,80,70,60,101]),trialInfo([100,90,80,70,60])])assert.equal(adaptive(six,bad),null);
+const finalScores=[100,75,70,65,60,55].map((index,i)=>({number:i+1,index}));
+assert.equal(adaptive(six,trialInfo([100,75,70,65,60,55],{hasFinal:true,finalHorses:finalScores,paddock:[1,2,3]})).first.length,1);
+assert.equal(adaptive(six,trialInfo([75,100,70,65,60,55],{hasFinal:true,finalHorses:finalScores,paddock:[2,3,4]})).first.length,2);
 const KEY='keiba-nine-owner-preday-analysis-v1';
 class TestDate extends Date {constructor(...args){super(...(args.length?args:['2026-11-07T01:00:00Z']));}static now(){return Date.parse('2026-11-07T01:00:00Z');}}
 const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
@@ -569,7 +599,14 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   ['88','100','+12'],['88','90','+2'],['100','75','-25'],['25','50','+25'],['50','50','0'],['0','25','+25']]);
  assert.equal(directRows()[1].children[5].children[0].textContent,'昇格');
  assert.equal(directRows()[2].children[5].children[0].textContent,'降格');
- assert.equal(directCard().children.find(x=>x.className==='bet arc-stage-forecast').children[1].children[1].children.map(n=>n.textContent).join(' '),'5 4');
+ const directOriginal=directCard().children.find(x=>x.className==='arc-original-mail-formation');
+ assert.ok(directOriginal);
+ assert.equal(directOriginal.children[1].children[1].children[1].children.map(n=>n.textContent).join(' '),'5 4');
+ const directAdaptive=directCard().children.find(x=>x.className==='bet arc-adaptive-formation');
+ assert.ok(directAdaptive);
+ assert.match(directAdaptive.children[1].textContent,/2頭軸/);
+ assert.match(directAdaptive.children[5].children[0].textContent,/32点/);
+ assert.match(directAdaptive.children[6].textContent,/収支集計対象外/);
  assert.ok(directCard().children.some(x=>x.textContent?.includes('能力点の増減ではありません')));
  assert.equal(directView.writes.length,0);
  // A headcount mismatch preserves the final marks, but not the index.
@@ -784,7 +821,13 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(rankedRows()[1].children[2].children[0].className,'arc-mail-grade arc-mail-grade-a');
  assert.equal(rankedRows()[3].children[2].children[0].className,'arc-mail-grade arc-mail-grade-d');
  assert.deepEqual(rankedRows().map(r=>r.children[2].children[1].textContent),['本命','対抗','単穴','相手','相手','相手']);
- const indexBet=()=>indexCard().children.find(n=>n.className==='bet arc-mark-bet');
+ const indexBet=()=>indexCard().children.find(n=>n.className==='bet arc-mark-bet')||
+  indexCard().children.find(n=>n.className==='arc-original-mail-formation')?.children[1];
+ const predayAdaptive=indexCard().children.find(n=>n.className==='bet arc-adaptive-formation');
+ assert.ok(predayAdaptive);
+ assert.match(predayAdaptive.children[1].textContent,/3頭軸/);
+ assert.equal(predayAdaptive.children[5].children[0].textContent,'36点');
+ assert.match(predayAdaptive.children[6].textContent,/固定保存・収支集計対象外/);
  assert.equal(indexBet().children[1].children[1].children.map(n=>n.textContent).join(' '),'2 4');
  assert.equal(indexRank().children[1].children[0].children[3].textContent,'100');
  assert.equal(indexRank().children[1].children[0].children[4].textContent,'—');
