@@ -90,6 +90,34 @@ def _tickets(formation, maximum):
     return tickets
 
 
+def _adaptive_tickets(s, original, maximum, final):
+    """Validate the signed projection; never calculate a replacement after off."""
+    value = s["adaptive"]
+    if ("index" not in s or type(value) is not dict
+            or set(value) != {"version","formation"}
+            or value["version"] != "arc-mail-adaptive-v1"):
+        raise MailReferenceUnavailable("Invalid adaptive receipt")
+    f = value["formation"]
+    if (type(f) is not dict or set(f) != {"first","second","third","points"}
+            or not all(_numbers(f[k], maximum) for k in ("first","second","third"))):
+        raise MailReferenceUnavailable("Invalid adaptive formation")
+    a,b,c = (f[k] for k in ("first","second","third"))
+    rank = {h["number"]:h["index"] for h in s["index"]["horses"]}
+    order = sorted(s["formation"]["third"],key=lambda n:-rank[n])
+    if (c != order or len(a) not in (1,2,3) or len(b) < max(3,len(a))
+            or a != c[:len(a)] or b != c[:len(b)]
+            or any(n < len(c) and rank[c[n-1]] <= rank[c[n]] for n in (len(a),len(b)))):
+        raise MailReferenceUnavailable("Invalid adaptive tiers")
+    if len(a)==1 and (rank[c[0]] < 90 or rank[c[0]]-rank[c[1]] < 20
+            or c[0] != s["formation"]["third"][0] or (final and c[0] not in s["paddock"])):
+        raise MailReferenceUnavailable("Invalid single axis")
+    tickets = {(x,y,z) for x in a for y in b for z in c if len({x,y,z})==3}
+    if (type(f["points"]) is not int or f["points"] != len(tickets)
+            or not 1 <= len(tickets) <= 48 or tickets == original):
+        raise MailReferenceUnavailable("Invalid adaptive points")
+    return tickets
+
+
 def validate_archive_reply(raw, stage, day, *, now):
     kind, source = KINDS[stage]
     selected = _day(day, now)
@@ -110,7 +138,7 @@ def validate_archive_reply(raw, stage, day, *, now):
                 or not isinstance(item["signature"], str) or not _SIG.fullmatch(item["signature"])):
             raise MailReferenceUnavailable("Invalid archive receipt")
         s = item["snapshot"]
-        if (type(s) is not dict or set(s) - {"index"} != required
+        if (type(s) is not dict or set(s) - {"index","adaptive"} != required
                 or s["version"] != "arc-mail-reference-receipt-v1"
                 or s["date"] != day or s["sourceKind"] != source
                 or s["referenceOnly"] is not True or s["formalScoreReady"] is not False
@@ -151,8 +179,11 @@ def validate_archive_reply(raw, stage, day, *, now):
                 if (ix > locked or abs((ix-received).total_seconds()) > 120
                         or not 120 <= (off-ix).total_seconds() <= 1800):
                     raise MailReferenceUnavailable("Invalid final index timestamp")
-        records.append({"track":s["track"], "race":s["race"], "lockedAt":locked,
-                        "off":off,"tickets":tickets,"signature":item["signature"]})
+        record = {"track":s["track"], "race":s["race"], "lockedAt":locked,
+                  "off":off,"tickets":tickets,"signature":item["signature"]}
+        if "adaptive" in s:
+            record["adaptiveTickets"] = _adaptive_tickets(s,tickets,field or 18,final)
+        records.append(record)
     if len({r["track"] for r in records}) > 3:
         raise MailReferenceUnavailable("Too many archived venues")
     return records
@@ -242,6 +273,10 @@ def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=N
                 "points":len(r["tickets"]),
                 "status":"result_pending" if r["off"] < now else "race_not_started",
                 "candidateHit":None,"candidateReturnedYen":None}
+            if r is not None and "adaptiveTickets" in r:
+                row[stage]["adaptive"] = {
+                    "points":len(r["adaptiveTickets"]),"status":row[stage]["status"],
+                    "candidateHit":None,"candidateReturnedYen":None}
             if r is not None and r["off"] < now:
                 eligible[stage] = r
         rows.append(row)
@@ -281,8 +316,18 @@ def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=N
                     continue
                 row[stage].update(status="candidate_compared",candidateHit=matched>0,
                                   candidateReturnedYen=amount)
+                if "adaptiveTickets" in r:
+                    alt_matched, alt_amount = _comparison(candidate,day,*k,r["adaptiveTickets"])
+                    row[stage]["adaptive"].update(status="candidate_compared",
+                        candidateHit=alt_matched>0,candidateReturnedYen=alt_amount)
             except (JraPublicProbeError,ValueError,TypeError):
                 continue
+    # A pending or unavailable official source affects both sealed plans.
+    for row in rows:
+        for stage in KINDS:
+            p = row[stage]
+            if p and "adaptive" in p and p["status"] != "candidate_compared":
+                p["adaptive"]["status"] = p["status"]
     return {"version":VERSION,"date":day,"offset":offset,"archiveRevision":digest,
         "archiveRaceCount":len(coords),"savedCounts":{s:len(indexed[s]) for s in KINDS},
         "nextOffset":offset+len(batch) if offset+len(batch)<len(coords) else None,

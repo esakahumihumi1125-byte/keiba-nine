@@ -1447,12 +1447,15 @@ function resetMailReference(){
 }
 function checkedMailRow(r){
  const states=['race_not_started','result_pending','source_access_pending','refund_pending','timing_pending','candidate_compared'];
- return r&&JRA_TRACKS.has(r.track)&&Number.isInteger(r.race)&&r.race>=1&&r.race<=12&&
-  mailStages.every(s=>{const p=r[s];return p===null||(p&&Number.isInteger(p.points)&&p.points>=1&&p.points<=48&&
+ const valid=p=>p&&Number.isInteger(p.points)&&p.points>=1&&p.points<=48&&
    states.includes(p.status)&&(p.status==='candidate_compared'?
    typeof p.candidateHit==='boolean'&&Number.isSafeInteger(p.candidateReturnedYen)&&p.candidateReturnedYen>=0&&
     (p.candidateHit?p.candidateReturnedYen>=100:p.candidateReturnedYen===0):
-   p.candidateHit===null&&p.candidateReturnedYen===null));})&&(r.preday!==null||r.final!==null);
+   p.candidateHit===null&&p.candidateReturnedYen===null);
+ return r&&JRA_TRACKS.has(r.track)&&Number.isInteger(r.race)&&r.race>=1&&r.race<=12&&
+  mailStages.every(s=>{const p=r[s];return p===null||(valid(p)&&
+    (p.adaptive===undefined||(valid(p.adaptive)&&p.adaptive.adaptive===undefined)));})&&
+    (r.preday!==null||r.final!==null);
 }
 function mailValue(n){return n===null?'—':n.toLocaleString('ja-JP')+'円';}
 function paintMailReview(rows,saved){
@@ -1482,6 +1485,35 @@ function paintMailReview(rows,saved){
   const row=body.insertRow();for(const val of [title,stats[0][i],stats[1][i]])row.insertCell().textContent=val;
  }
  host.append(table);
+ const adaptiveHeading=document.createElement('h3');adaptiveHeading.textContent='ARC可変案 vs JRDB原案';
+ host.append(adaptiveHeading);
+ for(const s of mailStages){
+  const savedAdaptive=rows.filter(r=>r[s]?.adaptive);
+  const pairs=savedAdaptive.filter(r=>r[s].status==='candidate_compared'&&r[s].adaptive.status==='candidate_compared');
+  const note=document.createElement('p');note.className='muted';
+  note.textContent=(s==='preday'?'前情':'直前')+'：変更案の保存 '+savedAdaptive.length+'R／同じRの比較 '+pairs.length+'R';
+  host.append(note);
+  if(!pairs.length)continue;
+  const at=document.createElement('table');at.className='arc-mail-review-table';
+  const ah=at.createTHead().insertRow();
+  for(const title of ['同一R','JRDB原案','ARC可変案']){const th=document.createElement('th');th.textContent=title;ah.append(th);}
+  const ab=at.createTBody();
+  const vals=[false,true].map(alt=>{
+   const checked=pairs.map(r=>alt?r[s].adaptive:r[s]);
+   const stake=checked.reduce((n,p)=>n+p.points*100,0);
+   const received=checked.reduce((n,p)=>n+p.candidateReturnedYen,0);
+   const hits=checked.filter(p=>p.candidateHit).length;
+   return [(hits*100/pairs.length).toFixed(1)+'% ('+hits+'/'+pairs.length+'R)',mailValue(stake),mailValue(received),
+      mailValue(received-stake),(100*received/stake).toFixed(1)+'%'];
+  });
+  for(const [i,label] of ['的中率候補','仮想投資','仮想払戻','参考収支','参考回収率'].entries()){
+   const tr=ab.insertRow();for(const v of [label,vals[0][i],vals[1][i]])tr.insertCell().textContent=v;
+  }
+  host.append(at);
+ }
+ const explanation=document.createElement('p');explanation.className='muted';
+ explanation.textContent='発走前に固定された変更案だけを同一時点の原案と比較します。未保存・変更なし・結果保留は比較対象外です。確定収支には含めません。';
+ host.append(explanation);
  const detail=$('arcMailRows');detail.replaceChildren();$('arcMailDetails').hidden=!rows.length;
  if(rows.length){
   const rt=document.createElement('table');rt.className='arc-mail-review-table';
@@ -1494,6 +1526,13 @@ function paintMailReview(rows,saved){
    for(const s of mailStages){const p=r[s],c=tr.insertCell();
     c.textContent=!p?'未保存':p.status==='candidate_compared'?
      (p.candidateHit?'的中候補 ':'不的中候補 ')+mailValue(p.candidateReturnedYen-p.points*100):labels[p.status];
+    if(p?.adaptive){
+     const a=p.adaptive,alt=document.createElement('small');
+     alt.style.display='block';
+     alt.textContent='可変 '+a.points+'点：'+(a.status==='candidate_compared'?
+       (a.candidateHit?'的中候補 ':'不的中候補 ')+mailValue(a.candidateReturnedYen-a.points*100):labels[a.status]);
+     c.append(alt);
+    }
    }
   }
   detail.append(rt);
