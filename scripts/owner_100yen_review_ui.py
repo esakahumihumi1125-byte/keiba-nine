@@ -1840,7 +1840,7 @@ $('load').onclick=async()=>{
   if(!body.available){
    $('accuracyCoverage').textContent='この日の精度検証は未集計です。';
    showResearch79Index(day);
-   $('status').textContent='正式収支用の固定記録は未確認です。保存済み参考予想の仮想収支は別枠で表示します。';
+   $('status').textContent='正式収支用の固定記録は未登録または未確認です。保存済み参考予想の仮想収支は別枠で表示します。';
    return;
   }
   draw(body.review,day,signed);
