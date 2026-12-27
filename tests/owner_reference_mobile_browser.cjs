@@ -344,10 +344,10 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
             archiveRevision:'a'.repeat(64),archiveRaceCount:2,savedCounts:{preday:2,final:1},nextOffset:null,
             sourceAccess:'available_or_unchecked',researchOnly:true,officialJraVerified:false,
             settlementReady:false,actualPurchase:false,changesExistingReceipts:false,newJrdbRequests:0,races:[
-              {track:'阪神',race:1,preday:{points:4,status:'candidate_compared',candidateHit:true,candidateReturnedYen:2500,coverageReason:'hit',
+              {track:'阪神',race:1,preday:{points:4,status:'candidate_compared',candidateHit:true,candidateReturnedYen:2500,coverageReason:'hit',podiumCovered:3,paddockOutsidePodium:null,
                 adaptive:{points:2,status:'candidate_compared',candidateHit:true,candidateReturnedYen:2500,coverageReason:'hit'}},
-               final:{points:4,status:'candidate_compared',candidateHit:false,candidateReturnedYen:0,coverageReason:'candidate_missing'}},
-              {track:'阪神',race:2,preday:{points:4,status:'result_pending',candidateHit:null,candidateReturnedYen:null,coverageReason:null},final:null}
+               final:{points:4,status:'candidate_compared',candidateHit:false,candidateReturnedYen:0,coverageReason:'candidate_missing',podiumCovered:1,paddockOutsidePodium:[7]}},
+              {track:'阪神',race:2,preday:{points:4,status:'result_pending',candidateHit:null,candidateReturnedYen:null,coverageReason:null,podiumCovered:null,paddockOutsidePodium:null},final:null}
             ]})};
         };
       },selectedDay);
@@ -364,6 +364,12 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.deepEqual(await causeRow.locator('td').allTextContents(),['候補馬漏れ','0R','1R']);
       const coverageRow=page.locator('#arcMailSummary table').first().locator('tr').filter({hasText:'敗因分析対象'});
       assert.deepEqual(await coverageRow.locator('td').allTextContents(),['敗因分析対象','1R','1R']);
+      const poolRow=page.locator('#arcMailSummary table tr').filter({hasText:'上位3頭の捕捉数が減少'});
+      assert.deepEqual(await poolRow.locator('td').allTextContents(),['上位3頭の捕捉数が減少','1R']);
+      const padRow=page.locator('#arcMailSummary table tr').filter({hasText:'パドック注目馬の候補漏れ（3着内）'});
+      assert.deepEqual(await padRow.locator('td').allTextContents(),['パドック注目馬の候補漏れ（3着内）','1/1R']);
+      assert.match(await page.locator('#arcMailRows').textContent(),/上位3頭中 3頭捕捉/);
+      assert.match(await page.locator('#arcMailRows').textContent(),/候補外の注目馬：7番/);
       assert.equal(await page.locator('#arcMailRows tbody tr').count(),2);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
       await page.screenshot({path:`${screenshotDir}/mail-reference-${width}.png`,fullPage:true});
