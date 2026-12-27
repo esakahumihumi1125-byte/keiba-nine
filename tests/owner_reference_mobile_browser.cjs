@@ -302,8 +302,8 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.evaluate(async()=>{document.getElementById('day').value='2099-01-02';await document.getElementById('load').onclick();});
       assert.equal(await page.locator('#summary .stat').count(),5);
       assert.equal(await page.locator('img.arc-horse-mark').getAttribute('src'),ownerHorse);
-      assert.equal(await page.locator('img.arc-hero-horse').getAttribute('src'),ownerHorse);
-      assert.equal(await page.locator('img.arc-hero-horse').evaluate(async img=>{await img.decode();return img.naturalWidth}),280);
+      assert.equal(await page.locator('#arcOfficialHero img.arc-hero-horse').getAttribute('src'),ownerHorse);
+      assert.equal(await page.locator('#arcOfficialHero img.arc-hero-horse').evaluate(async img=>{await img.decode();return img.naturalWidth}),280);
       assert.equal(await page.locator('.arc-review-admin .weekend-actions').count(),1);
       assert.deepEqual(await page.locator('.arc-paddock-row strong').allTextContents(),['未集計','未集計']);
       assert.equal(await page.locator('.arc-paddock-track[aria-hidden=true]').count(),2);
@@ -372,7 +372,26 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.match(await page.locator('#arcMailRows').textContent(),/候補外の注目馬：7番/);
       assert.equal(await page.locator('#arcMailRows tbody tr').count(),2);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+      assert.equal(await page.locator('#arcReferenceHero').isVisible(),false,'verified formal ledger takes priority');
+      assert.equal(await page.locator('#arcOfficialHero').isVisible(),true);
+      await page.evaluate(()=>document.getElementById('day').onchange());
+      await page.locator('#arcOfficialHeroRefresh').click();
+      await page.locator('#arcReferenceHero').waitFor({state:'visible'});
+      assert.equal(await page.locator('#arcOfficialHero').isVisible(),false);
+      assert.equal(await page.locator('#arcHeroPlan').inputValue(),'final-adaptive');
+      assert.deepEqual(await page.locator('#arcReferenceHeroSummary .stat strong').allTextContents(),['−¥400','400円','0円','0.0%','0.0%（0/1R）']);
+      assert.match(await page.locator('#arcReferenceHeroCoverage').textContent(),/保存 1R／照合 1R／未照合 0R/);
+      await page.locator('#arcHeroPlan').selectOption('preday-adaptive');
+      assert.deepEqual(await page.locator('#arcReferenceHeroSummary .stat strong').allTextContents(),['+¥2,300','200円','2,500円','1250.0%','100.0%（1/1R）']);
+      assert.match(await page.locator('#arcReferenceHeroCoverage').textContent(),/保存 2R／照合 1R／未照合 1R/);
+      await page.locator('#arcHeroPlan').selectOption('preday-original');
+      assert.equal(await page.locator('#arcReferenceHeroSummary .stat strong').first().textContent(),'+¥2,100');
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
       await page.screenshot({path:`${screenshotDir}/mail-reference-${width}.png`,fullPage:true});
+      await page.evaluate(()=>document.getElementById('day').onchange());
+      assert.equal(await page.locator('#arcReferenceHero').isVisible(),false);
+      assert.equal(await page.locator('#arcOfficialHero').isVisible(),true);
+      assert.equal(await page.locator('#arcReferenceHeroSummary .stat').count(),0);
 
       const win5=JSON.parse(execFileSync('python',['-c','import json; from scripts.owner_win5_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'],{encoding:'utf8'}));
       const win5Page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
