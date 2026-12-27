@@ -691,14 +691,15 @@ console.log('Independent preday/final reference capture and immutable archive PA
 console.log('Gmail bridge synthetic mail parser, secret gate and cutoff PASS');
 
  // Synthetic result data only. No actual JRDB email in this repository.
- const resultSubject='[jrdb-news.999] 【成績】 2026年 11月 8日（日） 3回福島 2日目';
- const resultBody=['2026年11月8日（日） 3回福島2日目 09:45発走','１Ｒ テスト',
+ const testTrack=firstReference.snapshot.track,testClock=ctx.keibaClock_(new Date(firstReference.snapshot.scheduledOffAt));
+ const resultSubject='[jrdb-news.999] 【成績】 2026年 11月 8日（日） 3回'+testTrack+' 2日目';
+ const resultBody=['2026年11月8日（日） 3回'+testTrack+'2日目 '+testClock+'発走','１Ｒ テスト',
  'IDM本 着 枠 馬 馬名 性齢 斤量 騎手 タイム 着差 IDM 人',
  ' ◎◎  1 |1| 2 架空一',' ○○  2 |2| 4 架空二',' △△  3 |3| 5 架空三',
  '*****≪ 払戻情報 ≫*****','３連単: 2-4-5  12,340円'].join('\n');
  const resultDate=new Date('2026-11-08T07:50:00Z');
  const meta=ctx.arcResultSubject_(resultSubject);
- assert.equal(meta.track,'福島');
+ assert.equal(meta.track,testTrack);
  assert.equal(ctx.arcResultMailRows_(resultBody,meta,resultDate.valueOf()).length,1);
  for(const invalid of [resultBody.replace('2-4-5','2-5-4'),
    resultBody.replace('12,340円','invalid'),
@@ -715,7 +716,7 @@ console.log('Gmail bridge synthetic mail parser, secret gate and cutoff PASS');
  const resultProjection=post(resultRequest);
  assert.equal(resultProjection.ok,true);
  assert.equal(resultProjection.source,'jrdb_result_mail');
- const projectedRace=resultProjection.races.find(r=>r.track==='福島'&&r.race===1);
+ const projectedRace=resultProjection.races.find(r=>r.track===testTrack&&r.race===1);
  assert.equal(projectedRace.preday.candidateHit,true);
  assert.equal(projectedRace.preday.candidateReturnedYen,12340);
  assert.deepEqual(Object.keys(projectedRace.preday).sort(),['adaptive','candidateHit','candidateReturnedYen','points','status']);
@@ -725,7 +726,7 @@ console.log('Gmail bridge synthetic mail parser, secret gate and cutoff PASS');
   assert.ok(!raw.includes(forbidden));
  // Updated or conflicting whole-venue result mail is held, not silently trusted.
  resultMessages.push({...resultMessages[0],getPlainBody:()=>resultBody.replace('12,340円','12,350円')});
- const conflicting=post(resultRequest).races.find(r=>r.race===1&&r.track==='福島');
+ const conflicting=post(resultRequest).races.find(r=>r.race===1&&r.track===testTrack);
  assert.equal(conflicting.preday.candidateHit,null);
  ctx.disableArcResultMailReview();assert.equal(post(resultRequest).code,'disabled');
  console.log('Owner-local opt-in result mail comparison, privacy and conservative holds PASS');
