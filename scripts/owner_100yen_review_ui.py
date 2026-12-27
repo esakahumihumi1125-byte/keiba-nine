@@ -1447,6 +1447,20 @@ function resetMailReference(){
 }
 const mailCoverageLabels={hit:'的中候補',candidate_missing:'候補馬漏れ',winner_missing:'1着候補漏れ',order_missing:'2・3着候補漏れ',multiple_results:'複数の結果候補'};
 const mailCoverageKeys=['candidate_missing','winner_missing','order_missing','multiple_results'];
+function validMailPool(p,stage){
+ const cover=p.podiumCovered, outside=p.paddockOutsidePodium;
+ if(cover!==undefined&&cover!==null){
+  if(p.status!=='candidate_compared'||!Number.isInteger(cover)||cover<0||cover>3||
+     (p.candidateHit&&cover!==3)||
+     (p.coverageReason==='candidate_missing'&&cover===3)||
+     (['winner_missing','order_missing'].includes(p.coverageReason)&&cover!==3))return false;
+ }
+ if(outside!==undefined&&outside!==null&&
+    (stage!=='final'||p.status!=='candidate_compared'||!Number.isInteger(cover)||
+     !Array.isArray(outside)||outside.length>3-cover||new Set(outside).size!==outside.length||
+     outside.some(n=>!Number.isInteger(n)||n<1||n>18)))return false;
+ return true;
+}
 function checkedMailRow(r){
  const states=['race_not_started','result_pending','source_access_pending','refund_pending','timing_pending','candidate_compared'];
  const valid=p=>p&&Number.isInteger(p.points)&&p.points>=1&&p.points<=48&&
@@ -1458,7 +1472,7 @@ function checkedMailRow(r){
     (p.candidateHit?p.candidateReturnedYen>=100:p.candidateReturnedYen===0):
    p.candidateHit===null&&p.candidateReturnedYen===null);
  return r&&JRA_TRACKS.has(r.track)&&Number.isInteger(r.race)&&r.race>=1&&r.race<=12&&
-  mailStages.every(s=>{const p=r[s];return p===null||(valid(p)&&
+  mailStages.every(s=>{const p=r[s];return p===null||(valid(p)&&validMailPool(p,s)&&
     (p.adaptive===undefined||(valid(p.adaptive)&&p.adaptive.adaptive===undefined)));})&&
     (r.preday!==null||r.final!==null);
 }
@@ -1467,6 +1481,25 @@ function mailCoverageCounts(checked){
  const known=checked.filter(p=>typeof p.coverageReason==='string');
  return [known.length?known.length+'R':'—',...mailCoverageKeys.map(k=>known.length?
   known.filter(p=>p.coverageReason===k).length+'R':'—')];
+}
+function appendMailPoolComparison(host,rows){
+ const pairs=rows.filter(r=>Number.isInteger(r.preday?.podiumCovered)&&Number.isInteger(r.final?.podiumCovered));
+ const pad=rows.filter(r=>Array.isArray(r.final?.paddockOutsidePodium));
+ const heading=document.createElement('h3');heading.textContent='前情→直前の候補選定検証';host.append(heading);
+ const t=document.createElement('table');t.className='arc-mail-review-table';
+ const h=t.createTHead().insertRow();
+ for(const title of ['候補の検証','レース数']){const th=document.createElement('th');th.textContent=title;h.append(th);}
+ const b=t.createTBody();
+ const data=[['同一R比較対象',pairs.length?pairs.length+'R':'未集計'],
+  ['上位3頭の捕捉数が増加',pairs.length?pairs.filter(r=>r.final.podiumCovered>r.preday.podiumCovered).length+'R':'—'],
+  ['上位3頭の捕捉数が減少',pairs.length?pairs.filter(r=>r.final.podiumCovered<r.preday.podiumCovered).length+'R':'—'],
+  ['上位3頭の捕捉数が同数',pairs.length?pairs.filter(r=>r.final.podiumCovered===r.preday.podiumCovered).length+'R':'—'],
+  ['パドック注目馬の候補漏れ（3着内）',pad.length?pad.filter(r=>r.final.paddockOutsidePodium.length>0).length+'/'+pad.length+'R':'未集計']];
+ for(const [label,value] of data){const tr=b.insertRow();tr.insertCell().textContent=label;tr.insertCell().textContent=value;}
+ host.append(t);
+ const note=document.createElement('p');note.className='muted';
+ note.textContent='各段階で発走前に固定した候補と結果ページの上位3頭を比較。同着など複数の着順候補・結果保留は対象外。パドック注目は直前の保存記録に基づき、補正単独の効果ではありません。';
+ host.append(note);
 }
 function paintMailReview(rows,saved){
  const paired=rows.filter(r=>mailStages.every(s=>r[s]?.status==='candidate_compared'));
@@ -1495,6 +1528,7 @@ function paintMailReview(rows,saved){
   const row=body.insertRow();for(const val of [title,stats[0][i],stats[1][i]])row.insertCell().textContent=val;
  }
  host.append(table);
+ appendMailPoolComparison(host,rows);
  const adaptiveHeading=document.createElement('h3');adaptiveHeading.textContent='ARC可変案 vs JRDB原案';
  host.append(adaptiveHeading);
  for(const s of mailStages){
@@ -1536,6 +1570,16 @@ function paintMailReview(rows,saved){
    for(const s of mailStages){const p=r[s],c=tr.insertCell();
     c.textContent=!p?'未保存':p.status==='candidate_compared'?
      (mailCoverageLabels[p.coverageReason]||(p.candidateHit?'的中候補':'不的中候補'))+' '+mailValue(p.candidateReturnedYen-p.points*100):labels[p.status];
+    if(Number.isInteger(p?.podiumCovered)){
+     const cover=document.createElement('small');cover.style.display='block';
+     cover.textContent='上位3頭中 '+p.podiumCovered+'頭捕捉';
+     c.append(cover);
+    }
+    if(Array.isArray(p?.paddockOutsidePodium)&&p.paddockOutsidePodium.length){
+     const missed=document.createElement('small');missed.style.display='block';
+     missed.textContent='候補外の注目馬：'+p.paddockOutsidePodium.map(n=>n+'番').join('・');
+     c.append(missed);
+    }
     if(p?.adaptive){
      const a=p.adaptive,alt=document.createElement('small');
      alt.style.display='block';
