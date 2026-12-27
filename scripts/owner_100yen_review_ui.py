@@ -15,9 +15,12 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <link rel="stylesheet" href="/owner-100yen-review.css"></head><body><main>
 <header class="arc-owner-brand"><div><strong>ARC RACE</strong><small>OWNER</small></div>__ARC_OWNER_HORSE_MARK__<span>結果</span></header>
 <div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"><button id="load" type="button">表示</button><a class="arc-result-win5" href="/owner-win5">WIN5</a></div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
-<p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><section class="arc-total">__ARC_OWNER_HERO_HORSE__<h2>本日の仮想収支</h2>
-<div id="summary" class="summary"></div><p class="muted" id="coverage"></p></section>
-<section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="arcResultRacePicker" class="arc-result-race-picker" hidden><label for="arcResultRace">選択R</label><select id="arcResultRace"><option value="">全R</option></select></div><div id="races"></div></section><section class="arc-paddock-effect" id="arcMailReferencePanel" data-auto-mail-reference="0" aria-labelledby="arcPaddockHeading"><h2 id="arcPaddockHeading">前情・直前の参考比較</h2><div class="arc-paddock-row"><span>前情の的中率（同一R）</span><strong id="arcMailPreHit">未集計</strong><div id="arcMailPreBar" class="arc-paddock-track" aria-hidden="true"></div></div><div class="arc-paddock-row"><span>直前の的中率（同一R）</span><strong id="arcMailFinalHit">未集計</strong><div id="arcMailFinalBar" class="arc-paddock-track" aria-hidden="true"></div></div><p id="arcMailPair" class="muted">両段階の発走前固定記録と結果が必要です。未集計は0%ではありません。</p><div id="arcMailSummary"></div><p id="arcMailStatus" class="muted" role="status">前情・直前の自動保存後に確認できます。</p><button type="button" id="arcMailReview">参考照合を更新</button><details id="arcMailDetails" hidden><summary>レース別の参考照合</summary><div id="arcMailRows"></div></details><p class="muted">JRA結果ページの候補を用いた1点100円の仮想比較です。確定・返還確認前の参考値で、上の確定収支とは混ぜません。直前には総合印の変更も含まれ、パドック単独の効果ではありません。</p></section>
+<p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><p id="arcMailHeroStatus" class="muted arc-reference-hero-note" role="status"></p><section class="arc-total" id="arcReferenceHero" hidden>__ARC_OWNER_HERO_HORSE__<h2>本日の参考仮想収支</h2>
+<div class="arc-reference-hero-controls"><label for="arcHeroPlan">集計対象</label><select id="arcHeroPlan"><option value="final-adaptive">直前・ARC可変案優先</option><option value="final-original">直前・JRDB原案</option><option value="preday-adaptive">前情・ARC可変案優先</option><option value="preday-original">前情・JRDB原案</option></select></div>
+<div id="arcReferenceHeroSummary" class="summary"></div><p class="muted" id="arcReferenceHeroCoverage"></p><p class="muted arc-reference-hero-note">正式収支：未確定。参考値は確定・返還未確認。保存済み可変案がなければ同段階の原案を使用。</p><button type="button" id="arcReferenceHeroRefresh">参考照合を更新</button></section>
+<section class="arc-total" id="arcOfficialHero">__ARC_OWNER_HERO_HORSE__<h2>本日の仮想収支</h2>
+<div id="summary" class="summary"></div><p class="muted" id="coverage"></p><button type="button" id="arcOfficialHeroRefresh">保存済み参考予想を照合</button></section>
+<section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="arcResultRacePicker" class="arc-result-race-picker" hidden><label for="arcResultRace">選択R</label><select id="arcResultRace"><option value="">全R</option></select></div><div id="races"></div></section><section class="arc-paddock-effect" id="arcMailReferencePanel" data-auto-mail-reference="0" aria-labelledby="arcPaddockHeading"><h2 id="arcPaddockHeading">前情・直前の参考比較</h2><div class="arc-paddock-row"><span>前情の的中率（同一R）</span><strong id="arcMailPreHit">未集計</strong><div id="arcMailPreBar" class="arc-paddock-track" aria-hidden="true"></div></div><div class="arc-paddock-row"><span>直前の的中率（同一R）</span><strong id="arcMailFinalHit">未集計</strong><div id="arcMailFinalBar" class="arc-paddock-track" aria-hidden="true"></div></div><p id="arcMailPair" class="muted">両段階の発走前固定記録と結果が必要です。未集計は0%ではありません。</p><div id="arcMailSummary"></div><p id="arcMailStatus" class="muted" role="status">前情・直前の自動保存後に確認できます。</p><button type="button" id="arcMailReview">参考照合を更新</button><details id="arcMailDetails" hidden><summary>レース別の参考照合</summary><div id="arcMailRows"></div></details><p class="muted">JRA結果ページの候補を用いた1点100円の仮想比較です。確定・返還確認前の参考値で、正式収支とは混ぜません。直前には総合印の変更も含まれ、パドック単独の効果ではありません。</p></section>
 <details class="arc-review-admin"><summary>集計詳細・照合・設定</summary><div class="weekend-actions">
 <button id="recentSaturday" type="button">直近の土曜を確認</button>
 <button id="recentSunday" type="button">直近の日曜を確認</button>
@@ -216,11 +219,12 @@ function check(v,day){
  return v;
 }
 function clear(){
+ formalHeroReviewed=false;
  $('arcResultRacePicker').hidden=true;$('arcResultRace').onchange=null;
  for(const k of ['summary','summaryDetail','venue','races','raceDetail','research79Index','arcResultTracks'])$(k).replaceChildren();
  $('summary').append(stat('仮想収支','未確定'),stat('仮想投資（結果確認済みのみ）','未集計'),stat('仮想払戻（確認済みのみ）','未集計'),stat('仮想回収率','未確定'),stat('3連単的中率（確認済みのみ）','未集計'));
  $('coverage').textContent='確認済みの集計データがありません。';
- $('accuracyCoverage').textContent='';
+ $('accuracyCoverage').textContent='';syncReferenceHero();
 }
 function draw(input,day,signed){
  const v=check(input,day),total=$('summary');clear();total.replaceChildren();
@@ -244,6 +248,7 @@ function draw(input,day,signed){
   stat('固定済み100円仮想投資（結果待ち含む）',yen(v.totalInvestedYen+v.pendingStakeYen)),
   stat('1着候補の的中',eligible?v.firstCandidateHits+'/'+eligible+'R':'未集計'));
  $('coverage').textContent='確認済み '+v.reviewedRaces+'R ／ 結果待ち '+v.pendingRaces+'R（'+yen(v.pendingStakeYen)+'分は集計対象外）';
+ formalHeroReviewed=v.reviewedRaces>0;syncReferenceHero();
  if(v.venueBreakdown.length){
   for(const x of v.venueBreakdown){
    const card=el('article',undefined,'venue-card');
@@ -1434,12 +1439,60 @@ archiveCheckButton.onclick=async()=>{
 };
 
 let mailReviewRequest=0,mailReviewStopped=false;
+let formalHeroReviewed=false,mailHeroReport=null;
+function setMailStatus(message){
+ $('arcMailStatus').textContent=message;$('arcMailHeroStatus').textContent=message;
+}
+function setMailButtons(disabled){
+ for(const id of ['arcMailReview','arcOfficialHeroRefresh','arcReferenceHeroRefresh'])$(id).disabled=disabled;
+}
+function selectedReferencePlans(rows,choice){
+ const [stage,mode]=choice.split('-');
+ return rows.map(r=>r[stage]).filter(Boolean).map(p=>mode==='adaptive'&&p.adaptive?p.adaptive:p);
+}
+function syncReferenceHero(){
+ const panel=$('arcReferenceHero'),official=$('arcOfficialHero'),summary=$('arcReferenceHeroSummary');
+ const report=mailHeroReport?.day===$('day').value?mailHeroReport:null;
+ const show=Boolean(!formalHeroReviewed&&report&&(report.saved.preday||report.saved.final));
+ panel.hidden=!show;official.hidden=show;$('arcOfficialHeroRefresh').hidden=formalHeroReviewed;
+ summary.replaceChildren();
+ if(!show)return;
+ const select=$('arcHeroPlan'),choice=select.value,stage=choice.split('-')[0];
+ const valid=['final-adaptive','final-original','preday-adaptive','preday-original'];
+ if(!valid.includes(choice)||!report.saved[stage])return;
+ const checked=selectedReferencePlans(report.rows,choice).filter(p=>p.status==='candidate_compared');
+ const saved=report.saved[stage],stake=checked.reduce((n,p)=>n+p.points*100,0),
+  returned=checked.reduce((n,p)=>n+p.candidateReturnedYen,0),hits=checked.filter(p=>p.candidateHit).length;
+ const profit=stat('参考仮想収支',checked.length?signedYen(returned-stake):'未集計');
+ if(checked.length&&returned!==stake)profit.className+=' '+(returned>stake?'arc-profit-positive':'arc-profit-negative');
+ const roi=stat('参考回収率',stake?pct(returned/stake*100):'未集計');
+ if(stake&&returned>stake)roi.className+=' arc-profit-positive';
+ summary.append(profit,stat('参考仮想投資',checked.length?yen(stake):'未集計'),
+  stat('参考仮想払戻',checked.length?yen(returned):'未集計'),roi,
+  stat('3連単参考的中率',checked.length?pct(hits/checked.length*100)+'（'+hits+'/'+checked.length+'R）':'未集計'));
+ $('arcReferenceHeroCoverage').textContent='保存 '+saved+'R／照合 '+checked.length+'R／未照合 '+(saved-checked.length)+'R。未照合・未保存のRは対象外。';
+}
+function publishReferenceHero(rows,saved){
+ const previous=mailHeroReport;
+ mailHeroReport={day:$('day').value,rows,saved};
+ const select=$('arcHeroPlan');
+ for(const option of select.options)option.disabled=!saved[option.value.split('-')[0]];
+ if(!previous||previous.day!==mailHeroReport.day||select.selectedOptions[0]?.disabled){
+  const finalChecked=selectedReferencePlans(rows,'final-adaptive').some(p=>p.status==='candidate_compared');
+  const predayChecked=selectedReferencePlans(rows,'preday-adaptive').some(p=>p.status==='candidate_compared');
+  select.value=finalChecked||(!predayChecked&&saved.final)?'final-adaptive':'preday-adaptive';
+ }
+ syncReferenceHero();
+}
+$('arcHeroPlan').onchange=syncReferenceHero;
+$('arcOfficialHeroRefresh').onclick=()=> $('arcMailReview').onclick();
+$('arcReferenceHeroRefresh').onclick=()=> $('arcMailReview').onclick();
 const mailReviewDays=new Set();
 const mailStages=['preday','final'];
 function resetMailReference(){
  mailReviewRequest++;
- $('arcMailReview').disabled=false;
- $('arcMailStatus').textContent='前情・直前の自動保存後に確認できます。';
+ mailHeroReport=null;syncReferenceHero();setMailButtons(false);
+ setMailStatus('前情・直前の自動保存後に確認できます。');
  $('arcMailPair').textContent='両段階の発走前固定記録と結果が必要です。未集計は0%ではありません。';
  for(const id of ['arcMailPreHit','arcMailFinalHit'])$(id).textContent='未集計';
  for(const id of ['arcMailPreBar','arcMailFinalBar','arcMailSummary','arcMailRows'])$(id).replaceChildren();
@@ -1502,6 +1555,7 @@ function appendMailPoolComparison(host,rows){
  host.append(note);
 }
 function paintMailReview(rows,saved){
+ publishReferenceHero(rows,saved);
  const paired=rows.filter(r=>mailStages.every(s=>r[s]?.status==='candidate_compared'));
  for(const [s,hitId,barId] of [['preday','arcMailPreHit','arcMailPreBar'],['final','arcMailFinalHit','arcMailFinalBar']]){
   const hits=paired.filter(r=>r[s].candidateHit).length;
@@ -1595,11 +1649,11 @@ function paintMailReview(rows,saved){
 $('arcMailReview').onclick=async()=>{
  const day=$('day').value;
  resetMailReference();const seq=mailReviewRequest;
- const button=$('arcMailReview'),status=$('arcMailStatus');
+ 
  if(!validDay(day)||Date.parse(today)-Date.parse(day)>7*86400000||Date.parse(day)-Date.parse(today)>86400000){
-  status.textContent='過去7日以内または明日の開催日を選択してください。';return;
+  setMailStatus('過去7日以内または明日の開催日を選択してください。');return;
  }
- button.disabled=true;status.textContent='前情・直前の固定記録を確認中…';
+ setMailButtons(true);setMailStatus('前情・直前の固定記録を確認中…');
  let offset=0,revision=null,total=null,saved=null,rows=[],seen=new Set(),denied=false;
  try{
   while(true){
@@ -1607,8 +1661,8 @@ $('arcMailReview').onclick=async()=>{
     {credentials:'same-origin',cache:'no-store',headers:{'X-Keiba-Request':'private','Accept':'application/json'}});
    if(seq!==mailReviewRequest||day!==$('day').value)return;
    if(!res.ok){
-    if(res.status===503){status.textContent='自動保存の有効化・GAS接続を確認してください。既存の収支には影響ありません。';return;}
-    if(res.status===409){status.textContent='保存記録が増えました。もう一度更新してください。';return;}
+    if(res.status===503){setMailStatus('自動保存の有効化・GAS接続を確認してください。既存の収支には影響ありません。');return;}
+    if(res.status===409){setMailStatus('保存記録が増えました。もう一度更新してください。');return;}
     throw Error();
    }
    const b=await res.json();
@@ -1633,13 +1687,13 @@ $('arcMailReview').onclick=async()=>{
     if(mailStages.some(s=>rows.filter(r=>r[s]!==null).length!==saved[s]))throw Error();
     break;
    }
-   offset=b.nextOffset;status.textContent='結果ページと照合中（'+rows.length+'/'+total+'R）…';
+   offset=b.nextOffset;setMailStatus('結果ページと照合中（'+rows.length+'/'+total+'R）…');
   }
-  if(!total){status.textContent='保存済み参考予想は未確認です（自動保存の有効化・受信状況を確認）。';return;}
+  if(!total){setMailStatus('保存済み参考予想は未確認です（自動保存の有効化・受信状況を確認）。');return;}
   paintMailReview(rows,saved);
-  status.textContent=denied?'JRA結果ページへのアクセス制限により未確認分は保留です。':'保存済みの参考予想だけ照合しました。未確認分は集計対象外です。';
- }catch(_){if(seq===mailReviewRequest)status.textContent='参考照合を確認できませんでした。既存の記録は変更しません。';}
- finally{if(seq===mailReviewRequest)button.disabled=false;}
+  setMailStatus(denied?'JRA結果ページへのアクセス制限により未確認分は保留です。':'保存済みの参考予想だけ照合しました。未確認分は集計対象外です。');
+ }catch(_){if(seq===mailReviewRequest)setMailStatus('参考照合を確認できませんでした。既存の記録は変更しません。');}
+ finally{if(seq===mailReviewRequest)setMailButtons(false);}
 };
 function autoMailReference(day){
  if($('arcMailReferencePanel').getAttribute('data-auto-mail-reference')!=='1'||mailReviewStopped||
@@ -1786,7 +1840,7 @@ $('load').onclick=async()=>{
   if(!body.available){
    $('accuracyCoverage').textContent='この日の精度検証は未集計です。';
    showResearch79Index(day);
-   $('status').textContent='この日の100円仮想収支の集計対象は未登録です（この端末・接続先で未確認）。別端末の記録は未確認です。仮想収支を作成していません。';
+   $('status').textContent='正式収支用の固定記録は未登録または未確認です。保存済み参考予想の仮想収支は別枠で表示します。';
    return;
   }
   draw(body.review,day,signed);
@@ -1870,3 +1924,5 @@ CSS += "\n.arc-horse-mark{width:88px;height:44px;flex:0 1 88px;min-width:46px;ob
 CSS += """
 .arc-mail-review-table{table-layout:fixed;font-size:12px;margin:8px 0;width:100%}.arc-mail-review-table th,.arc-mail-review-table td{white-space:normal;overflow-wrap:anywhere;padding:6px 4px;text-align:right}.arc-mail-review-table th:first-child,.arc-mail-review-table td:first-child{text-align:left;width:32%}.arc-mail-bar-fill{display:block;height:100%;background:linear-gradient(90deg,#2576c5,#7bddff);border-radius:5px}.arc-paddock-effect #arcMailReview{min-height:44px;margin:8px 0}.arc-paddock-effect #arcMailDetails{margin:8px 0;padding:8px}
 """
+
+CSS += "#arcReferenceHero[hidden],#arcOfficialHero[hidden],#arcOfficialHeroRefresh[hidden]{display:none!important}.arc-reference-hero-controls{display:flex;align-items:center;gap:7px;margin:8px 0 5px;position:relative}.arc-reference-hero-controls label{font-size:11px;white-space:nowrap}.arc-reference-hero-controls select{min-height:44px;min-width:0;flex:1;border:1px solid #69a3b4;border-radius:6px;background:#112e39;color:#e9f8ff;padding:5px;font-size:12px}.arc-total #arcReferenceHeroCoverage,.arc-reference-hero-note{font-size:11px;line-height:1.45;margin:5px 0}.arc-total #arcReferenceHeroRefresh,.arc-total #arcOfficialHeroRefresh{min-height:44px;margin:5px 0 0;background:#173c51;color:#e5f7ff;border:1px solid #6ba3bf;border-radius:8px}"
