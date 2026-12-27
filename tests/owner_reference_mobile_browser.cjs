@@ -321,10 +321,10 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
             archiveRevision:'a'.repeat(64),archiveRaceCount:2,savedCounts:{preday:2,final:1},nextOffset:null,
             sourceAccess:'available_or_unchecked',researchOnly:true,officialJraVerified:false,
             settlementReady:false,actualPurchase:false,changesExistingReceipts:false,newJrdbRequests:0,races:[
-              {track:'阪神',race:1,preday:{points:4,status:'candidate_compared',candidateHit:true,candidateReturnedYen:2500,
-                adaptive:{points:2,status:'candidate_compared',candidateHit:true,candidateReturnedYen:2500}},
-               final:{points:4,status:'candidate_compared',candidateHit:false,candidateReturnedYen:0}},
-              {track:'阪神',race:2,preday:{points:4,status:'result_pending',candidateHit:null,candidateReturnedYen:null},final:null}
+              {track:'阪神',race:1,preday:{points:4,status:'candidate_compared',candidateHit:true,candidateReturnedYen:2500,coverageReason:'hit',
+                adaptive:{points:2,status:'candidate_compared',candidateHit:true,candidateReturnedYen:2500,coverageReason:'hit'}},
+               final:{points:4,status:'candidate_compared',candidateHit:false,candidateReturnedYen:0,coverageReason:'candidate_missing'}},
+              {track:'阪神',race:2,preday:{points:4,status:'result_pending',candidateHit:null,candidateReturnedYen:null,coverageReason:null},final:null}
             ]})};
         };
       },selectedDay);
@@ -336,6 +336,11 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.match(await page.locator('#arcMailSummary').textContent(),/ARC可変案 vs JRDB原案/);
       assert.match(await page.locator('#arcMailSummary').textContent(),/前情：変更案の保存 1R／同じRの比較 1R/);
       assert.match(await page.locator('#arcMailRows').textContent(),/可変 2点/);
+      assert.match(await page.locator('#arcMailRows').textContent(),/候補馬漏れ/);
+      const causeRow=page.locator('#arcMailSummary table').first().locator('tr').filter({hasText:'候補馬漏れ'});
+      assert.deepEqual(await causeRow.locator('td').allTextContents(),['候補馬漏れ','0R','1R']);
+      const coverageRow=page.locator('#arcMailSummary table').first().locator('tr').filter({hasText:'敗因分析対象'});
+      assert.deepEqual(await coverageRow.locator('td').allTextContents(),['敗因分析対象','1R','1R']);
       assert.equal(await page.locator('#arcMailRows tbody tr').count(),2);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
       await page.screenshot({path:`${screenshotDir}/mail-reference-${width}.png`,fullPage:true});

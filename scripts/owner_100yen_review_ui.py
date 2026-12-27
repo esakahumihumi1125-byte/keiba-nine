@@ -1445,10 +1445,15 @@ function resetMailReference(){
  for(const id of ['arcMailPreBar','arcMailFinalBar','arcMailSummary','arcMailRows'])$(id).replaceChildren();
  $('arcMailDetails').hidden=true;
 }
+const mailCoverageLabels={hit:'的中候補',candidate_missing:'候補馬漏れ',winner_missing:'1着候補漏れ',order_missing:'2・3着候補漏れ',multiple_results:'複数の結果候補'};
+const mailCoverageKeys=['candidate_missing','winner_missing','order_missing','multiple_results'];
 function checkedMailRow(r){
  const states=['race_not_started','result_pending','source_access_pending','refund_pending','timing_pending','candidate_compared'];
  const valid=p=>p&&Number.isInteger(p.points)&&p.points>=1&&p.points<=48&&
-   states.includes(p.status)&&(p.status==='candidate_compared'?
+   states.includes(p.status)&&
+   (p.coverageReason===undefined||(p.status==='candidate_compared'?
+     Object.prototype.hasOwnProperty.call(mailCoverageLabels,p.coverageReason)&&
+       (p.coverageReason==='hit')===p.candidateHit:p.coverageReason===null))&&(p.status==='candidate_compared'?
    typeof p.candidateHit==='boolean'&&Number.isSafeInteger(p.candidateReturnedYen)&&p.candidateReturnedYen>=0&&
     (p.candidateHit?p.candidateReturnedYen>=100:p.candidateReturnedYen===0):
    p.candidateHit===null&&p.candidateReturnedYen===null);
@@ -1458,6 +1463,11 @@ function checkedMailRow(r){
     (r.preday!==null||r.final!==null);
 }
 function mailValue(n){return n===null?'—':n.toLocaleString('ja-JP')+'円';}
+function mailCoverageCounts(checked){
+ const known=checked.filter(p=>typeof p.coverageReason==='string');
+ return [known.length?known.length+'R':'—',...mailCoverageKeys.map(k=>known.length?
+  known.filter(p=>p.coverageReason===k).length+'R':'—')];
+}
 function paintMailReview(rows,saved){
  const paired=rows.filter(r=>mailStages.every(s=>r[s]?.status==='candidate_compared'));
  for(const [s,hitId,barId] of [['preday','arcMailPreHit','arcMailPreBar'],['final','arcMailFinalHit','arcMailFinalBar']]){
@@ -1479,9 +1489,9 @@ function paintMailReview(rows,saved){
   const hits=checked.filter(p=>p.candidateHit).length;
   return [saved[s]+'R',checked.length+'R',saved[s]-checked.length+'R',checked.length?hits+'R':'—',
    mailValue(checked.length?stake:null),mailValue(checked.length?returned:null),
-   mailValue(checked.length?returned-stake:null),stake?(100*returned/stake).toFixed(1)+'%':'—'];
+   mailValue(checked.length?returned-stake:null),stake?(100*returned/stake).toFixed(1)+'%':'—',...mailCoverageCounts(checked)];
  });
- for(const [i,title] of ['保存済み','照合済み','保留','的中候補','仮想投資','仮想払戻','参考収支','参考回収率'].entries()){
+ for(const [i,title] of ['保存済み','照合済み','保留','的中候補','仮想投資','仮想払戻','参考収支','参考回収率','敗因分析対象',...mailCoverageKeys.map(k=>mailCoverageLabels[k])].entries()){
   const row=body.insertRow();for(const val of [title,stats[0][i],stats[1][i]])row.insertCell().textContent=val;
  }
  host.append(table);
@@ -1504,15 +1514,15 @@ function paintMailReview(rows,saved){
    const received=checked.reduce((n,p)=>n+p.candidateReturnedYen,0);
    const hits=checked.filter(p=>p.candidateHit).length;
    return [(hits*100/pairs.length).toFixed(1)+'% ('+hits+'/'+pairs.length+'R)',mailValue(stake),mailValue(received),
-      mailValue(received-stake),(100*received/stake).toFixed(1)+'%'];
+      mailValue(received-stake),(100*received/stake).toFixed(1)+'%',...mailCoverageCounts(checked)];
   });
-  for(const [i,label] of ['的中率候補','仮想投資','仮想払戻','参考収支','参考回収率'].entries()){
+  for(const [i,label] of ['的中率候補','仮想投資','仮想払戻','参考収支','参考回収率','敗因分析対象',...mailCoverageKeys.map(k=>mailCoverageLabels[k])].entries()){
    const tr=ab.insertRow();for(const v of [label,vals[0][i],vals[1][i]])tr.insertCell().textContent=v;
   }
   host.append(at);
  }
  const explanation=document.createElement('p');explanation.className='muted';
- explanation.textContent='発走前に固定された変更案だけを同一時点の原案と比較します。未保存・変更なし・結果保留は比較対象外です。確定収支には含めません。';
+ explanation.textContent='発走前に固定された変更案だけを同一時点の原案と比較します。未保存・変更なし・結果保留は比較対象外です。確定収支には含めません。敗因は候補馬漏れ→1着候補漏れ→2・3着候補漏れの順に1件だけ分類します。同着などで理由が異なる場合は別集計です。';
  host.append(explanation);
  const detail=$('arcMailRows');detail.replaceChildren();$('arcMailDetails').hidden=!rows.length;
  if(rows.length){
@@ -1525,12 +1535,12 @@ function paintMailReview(rows,saved){
    const tr=rb.insertRow();tr.insertCell().textContent=r.track+r.race+'R';
    for(const s of mailStages){const p=r[s],c=tr.insertCell();
     c.textContent=!p?'未保存':p.status==='candidate_compared'?
-     (p.candidateHit?'的中候補 ':'不的中候補 ')+mailValue(p.candidateReturnedYen-p.points*100):labels[p.status];
+     (mailCoverageLabels[p.coverageReason]||(p.candidateHit?'的中候補':'不的中候補'))+' '+mailValue(p.candidateReturnedYen-p.points*100):labels[p.status];
     if(p?.adaptive){
      const a=p.adaptive,alt=document.createElement('small');
      alt.style.display='block';
      alt.textContent='可変 '+a.points+'点：'+(a.status==='candidate_compared'?
-       (a.candidateHit?'的中候補 ':'不的中候補 ')+mailValue(a.candidateReturnedYen-a.points*100):labels[a.status]);
+       (mailCoverageLabels[a.coverageReason]||(a.candidateHit?'的中候補':'不的中候補'))+' '+mailValue(a.candidateReturnedYen-a.points*100):labels[a.status]);
      c.append(alt);
     }
    }
