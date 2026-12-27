@@ -210,6 +210,28 @@ def read_reference_archives(settings, day, *, now, opener=urlopen):
     return reports
 
 
+def _coverage_reason(candidate, tickets, matched):
+    """Explain a validated result against a frozen ticket set, never reconstruct picks.
+
+    Dead heats may have several valid podium orders; don't assign an arbitrary
+    failure reason when those orders imply different explanations.
+    """
+    if matched:
+        return "hit"
+    all_horses = {n for ticket in tickets for n in ticket}
+    first_horses = {ticket[0] for ticket in tickets}
+    reasons = set()
+    for row in candidate["trifectaCandidates"]:
+        podium = row["ticket"]
+        if not set(podium) <= all_horses:
+            reasons.add("candidate_missing")
+        elif podium[0] not in first_horses:
+            reasons.add("winner_missing")
+        else:
+            reasons.add("order_missing")
+    return reasons.pop() if len(reasons) == 1 else "multiple_results"
+
+
 def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=None,
                                 read=None, resolve=None, probe=None):
     """One bounded slice of a two-stage day; each public result read once."""
@@ -272,11 +294,11 @@ def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=N
             row[stage] = None if r is None else {
                 "points":len(r["tickets"]),
                 "status":"result_pending" if r["off"] < now else "race_not_started",
-                "candidateHit":None,"candidateReturnedYen":None}
+                "candidateHit":None,"candidateReturnedYen":None,"coverageReason":None}
             if r is not None and "adaptiveTickets" in r:
                 row[stage]["adaptive"] = {
                     "points":len(r["adaptiveTickets"]),"status":row[stage]["status"],
-                    "candidateHit":None,"candidateReturnedYen":None}
+                    "candidateHit":None,"candidateReturnedYen":None,"coverageReason":None}
             if r is not None and r["off"] < now:
                 eligible[stage] = r
         rows.append(row)
@@ -315,11 +337,13 @@ def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=N
                     row[stage]["status"] = "timing_pending"
                     continue
                 row[stage].update(status="candidate_compared",candidateHit=matched>0,
-                                  candidateReturnedYen=amount)
+                                  candidateReturnedYen=amount,
+                                  coverageReason=_coverage_reason(candidate,r["tickets"],matched))
                 if "adaptiveTickets" in r:
                     alt_matched, alt_amount = _comparison(candidate,day,*k,r["adaptiveTickets"])
                     row[stage]["adaptive"].update(status="candidate_compared",
-                        candidateHit=alt_matched>0,candidateReturnedYen=alt_amount)
+                        candidateHit=alt_matched>0,candidateReturnedYen=alt_amount,
+                         coverageReason=_coverage_reason(candidate,r["adaptiveTickets"],alt_matched))
             except (JraPublicProbeError,ValueError,TypeError):
                 continue
     # A pending or unavailable official source affects both sealed plans.
