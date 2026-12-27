@@ -411,6 +411,62 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.equal(await page.locator('#arcReferenceHeroSummary .stat strong').first().textContent(),'+¥2,100');
       assert.match(await page.locator('#arcReferenceHeroCoverage').textContent(),/JRDB成績メール・JRA公式未照合/);
       assert.match(await page.locator('#arcMailSummary').textContent(),/敗因の詳細は未集計/);
+      // Same-cohort analysis, independent of the hero's selected policy.
+      assert.equal(await page.locator('#arcMailResultReview').isVisible(),false,'hide duplicate mail refresh');
+      assert.equal(await page.locator('#arcReferenceHeroRefresh').textContent(),'成績メールで更新');
+      assert.equal(await page.locator('#arcReferenceHeroSummary .arc-hit-count').textContent(),'（1/1R）');
+      assert.match(await page.locator('#arcAnalysisStatus').textContent(),/同一R 1R/);
+      assert.equal(await page.locator('#arcAnalysisTable tbody tr').count(),4);
+      const baseRow=page.locator('#arcAnalysisTable tbody tr').first();
+      assert.equal(await baseRow.locator('td').nth(2).textContent(),'4.0');
+      assert.equal(await baseRow.locator('td').nth(3).textContent(),'0.0%');
+      assert.equal(await baseRow.locator('td').nth(4).textContent(),'−400');
+      await page.locator('#arcAnalysisCohort').selectOption('strict');
+      assert.equal(await page.locator('#arcAnalysisTable tbody tr').count(),0,'no actual paired adaptive sample');
+      assert.match(await page.locator('#arcAnalysisNotes').textContent(),/未集計は0%ではありません/);
+      await page.locator('#arcAnalysisCohort').selectOption('paired');
+      await page.evaluate(day=>{
+        window.weekReads=[];
+        const previous=new Date(Date.parse(day)-86400000).toISOString().slice(0,10);
+        const extra=new Date(Date.parse(day)-2*86400000).toISOString().slice(0,10);
+        const plan=(points,hit)=>({points,status:'candidate_compared',candidateHit:hit,candidateReturnedYen:hit?2500:0});
+        window.fetch=async url=>{
+          if(!url.startsWith('/api/owner-mail-result-comparison?date='))throw Error('Unexpected weekly source');
+          const date=url.split('=')[1];window.weekReads.push(date);
+          const races=date===previous?[{track:'阪神',race:1,preday:{...plan(4,false),adaptive:plan(2,true)},
+             final:{...plan(4,true),adaptive:plan(2,false)}}]:
+            date===extra?[{track:'阪神',race:1,preday:plan(4,true),final:null}]:[];
+          return {ok:true,json:async()=>({version:'arc-mail-result-comparison-v1',date,source:'jrdb_result_mail',
+            researchOnly:true,officialJraVerified:false,settlementReady:false,actualPurchase:false,
+            changesExistingReceipts:false,newJrdbRequests:0,savedCounts:{preday:races.filter(r=>r.preday).length,final:races.filter(r=>r.final).length},races})};
+        };
+      },olderDay);
+      await page.evaluate(async()=>{await document.getElementById('arcAnalysisWeek').onclick();});
+      assert.equal(await page.evaluate(()=>window.weekReads.length),6,'reuse selected date, no duplicate reads');
+      assert.match(await page.locator('#arcAnalysisStatus').textContent(),/取得 7\/7日・保存あり 3日/);
+      assert.match(await page.locator('#arcAnalysisStatus').textContent(),/同一R 2R/);
+      const methods=page.locator('#arcAnalysisTable tbody tr');
+      assert.deepEqual(await methods.nth(0).locator('td').allTextContents(),['前情 JRDB','0.0%0/2R','4.0','0.0%','−800']);
+      assert.deepEqual(await methods.nth(1).locator('td').allTextContents(),['前情 ARC可変 1/2R','50.0%1/2R','3.0','416.7%','+1,900']);
+      assert.deepEqual(await methods.nth(2).locator('td').allTextContents(),['直前 JRDB','100.0%2/2R','4.0','625.0%','+4,200']);
+      assert.deepEqual(await methods.nth(3).locator('td').allTextContents(),['直前 ARC可変 1/2R','50.0%1/2R','3.0','416.7%','+1,900']);
+      await page.locator('#arcAnalysisCohort').selectOption('strict');
+      assert.match(await page.locator('#arcAnalysisStatus').textContent(),/同一R 1R（全2R中）/);
+      assert.deepEqual(await methods.nth(1).locator('td').allTextContents(),['前情 ARC可変 1/1R','100.0%1/1R','2.0','1250.0%','+2,300']);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+      await page.screenshot({path:`${screenshotDir}/analysis-${width}.png`,fullPage:true});
+      // Stop safely on an unavailable day and never count missing races as losses.
+      await page.locator('#arcAnalysisCohort').selectOption('paired');
+      await page.locator('#arcAnalysisDay').click();
+      await page.evaluate(()=>{window.weekReads=[];window.fetch=async url=>{window.weekReads.push(url);return {ok:false,status:503};};});
+      await page.evaluate(async()=>{await document.getElementById('arcAnalysisWeek').onclick();});
+      assert.equal(await page.evaluate(()=>window.weekReads.length),1);
+      assert.match(await page.locator('#arcAnalysisStatus').textContent(),/取得 1\/7日.*未取得日あり/);
+      assert.match(await page.locator('#arcAnalysisStatus').textContent(),/同一R 1R/);
+      await page.evaluate(()=>document.getElementById('day').onchange());
+      assert.equal(await page.locator('#arcAnalysisTable tbody tr').count(),0);
+      assert.equal(await page.locator('#arcMailResultReview').isVisible(),true);
+
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
 
       const win5=JSON.parse(execFileSync('python',['-c','import json; from scripts.owner_win5_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'],{encoding:'utf8'}));
