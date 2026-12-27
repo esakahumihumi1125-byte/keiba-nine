@@ -71,7 +71,7 @@ class _HorseTableCells(HTMLParser):
             self.tables.pop()
 
 
-def _effective_horse_rows(html):
+def _effective_horse_rows(html, *, require_win_odds=False):
     """Resolve only explicit frame-column rowspans in one current horse table.
 
     JRA may display a frame cell once for two or three horses. Restore the
@@ -94,7 +94,8 @@ def _effective_horse_rows(html):
                 and all(tag == "th" for tag, _ in cells[:3])
                 and cells[0][1].replace(" ", "") in ("枠", "枠番")
                 and cells[1][1].replace(" ", "") == "馬番"
-                and cells[2][1].replace(" ", "").startswith("馬名")):
+                and cells[2][1].replace(" ", "").startswith("馬名")
+                and (not require_win_odds or "単勝オッズ" in cells[2][1])):
             targets.add(row["table"])
     if len(targets) != 1:
         return None
@@ -163,3 +164,31 @@ def racecard_number_candidates(html):
             return None
         numbers.add(number)
     return sorted(numbers) if 2 <= len(numbers) <= 18 else None
+
+
+def racecard_win_odds_candidates(html):
+    """Display-only decimal odds in the explicitly labelled current horse cell.
+
+    Popularity text is only a format boundary; it is never returned. A missing
+    or ambiguous value is omitted, not substituted from past performance.
+    A damaged identity column or duplicate runner invalidates the entire list.
+    """
+    rows = _effective_horse_rows(html, require_win_odds=True)
+    if rows is None:
+        return None
+    numbers, result = set(), []
+    for cells in rows:
+        number = re.sub(r"\s+", "", cells[1][1])
+        if not re.fullmatch(r"(?:0?[1-9]|1[0-8])", number, re.ASCII):
+            return None
+        n = int(number)
+        if n in numbers:
+            return None
+        numbers.add(n)
+        values = re.findall(
+            r"(?<![0-9.])([1-9][0-9]{0,4}\.[0-9])\s*[（(]\s*(?:[1-9]|1[0-8])\s*番人気\s*[）)]",
+            cells[2][1],
+        )
+        if len(values) == 1 and not any(marker in cells[2][1] for marker in SCRATCH_MARKERS):
+            result.append({"number": n, "odds": values[0]})
+    return sorted(result, key=lambda row: row["number"]) if len(numbers) >= 2 and result else None
