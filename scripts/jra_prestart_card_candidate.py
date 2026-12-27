@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from jra_racecard_cancellation_cue import (
-    racecard_cancellation_cue, racecard_number_candidates,
+    racecard_cancellation_cue, racecard_number_candidates, racecard_win_odds_candidates,
 )
 from jra_official_result_probe import JraSourceAccessDenied
 
@@ -137,7 +137,7 @@ def validate_racecard_url(url, requested_date, track, race):
     return day
 
 
-def parse_prestart_card_candidate(html, url, requested_date, track, race):
+def parse_prestart_card_candidate(html, url, requested_date, track, race, *, include_win_odds=False):
     """A candidate must unambiguously contain the matching dated race header.
 
     A visible status or entrant list alone is never proof of an independently
@@ -193,6 +193,7 @@ def parse_prestart_card_candidate(html, url, requested_date, track, race):
         raise JraPrestartCardError("Ambiguous JRA displayed going")
     going = next(iter(shown_going)) if shown_going else None
     return {
+        **({"winOddsCandidate": racecard_win_odds_candidates(html)} if include_win_odds else {}),
         "version": VERSION, "date": requested_date, "track": track,
         "race": race, "postTimeCandidate": f"{hour:02d}:{minute:02d}",
         "courseSurfaceCandidate": surface, "distanceMCandidate": distance,
@@ -214,7 +215,7 @@ def parse_prestart_card_candidate(html, url, requested_date, track, race):
 
 
 def probe_prestart_card(url, requested_date, track, race, *,
-                        now=None, opener=None):
+                        now=None, opener=None, include_win_odds=False):
     """One opt-in GET, no retries/redirects, no provider or secret read."""
     day = validate_racecard_url(url, requested_date, track, race)
     today = now if now is not None else datetime.now(JST).date()
@@ -248,4 +249,4 @@ def probe_prestart_card(url, requested_date, track, race, *,
         # Never serialize remote exceptions, URLs or HTML to the owner UI.
         raise JraPrestartCardError("JRA racecard could not be read") from None
     return parse_prestart_card_candidate(
-        html, url, requested_date, track, race)
+        html, url, requested_date, track, race, include_win_odds=include_win_odds)
