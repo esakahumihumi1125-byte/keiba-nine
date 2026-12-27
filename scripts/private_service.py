@@ -1708,7 +1708,7 @@ def create_app(settings=None):
             except (OSError, UnicodeError):
                 return response('503 Service Unavailable',
                                 {'error': 'セットアップコードを取得できません。'})
-            if not 1000 <= len(script_code) <= 65536:
+            if not 1000 <= len(script_code) <= 98304:
                 return response('503 Service Unavailable',
                                 {'error': 'セットアップコードの検査に失敗しました。'})
             return response('200 OK', script_code, 'text/plain; charset=utf-8')
