@@ -696,13 +696,22 @@ function keibaFinalMini_(message,day,now){
   if(hs.length!==1)return null;
   const a={'◎':[],'○':[],'▲':[],'注':[],'△':[]},b={'◎':[],'○':[],'▲':[]};
   const seenA=new Set(),seenB=new Set();
+  let paddockOnly=false;
   for(const l of lines.slice(hs[0]+1)){
     if(/^\s*(?:パドック☆|激走[：:]|馬具変[：:]|番変)/.test(l))break;
     if(!l.trim())continue;
     // A valid mail may have six total marks but fewer paddock marks.
     // Accept an empty right-hand column, never invent a paddock mark.
     const m=l.match(/^\s*([◎○▲注△])\s*(1[0-8]|[1-9])(?:[\t 　]+([◎○▲注△])\s*(1[0-8]|[1-9])(?:\s*\([^)]*\))?)?\s*$/);
-    if(!m)return null;
+    if(!m){
+      // Some editions have trailing unmarked paddock-only score rows.
+      // Require a blank left column and a strict numeric right column;
+      // validate the horse identity but never store the raw score or mark it.
+      const extra=l.match(/^[\t 　]{2,}(1[0-8]|[1-9])\s*\(-?\d{1,3}(?:\.\d{1,3})?\)\s*$/);
+      if(!extra||!seenA.size||seenB.has(Number(extra[1])))return null;
+      seenB.add(Number(extra[1]));paddockOnly=true;continue;
+    }
+    if(paddockOnly)return null;
     const x=Number(m[2]);
     if(seenA.has(x))return null;
     seenA.add(x);a[m[1]].push(x);
