@@ -1126,6 +1126,7 @@ function doPost(e) {
 /**
  * Result-mail comparison: optional, read-only inside the owner's Google account.
  * No mail text, raw JRDB indices, horse names, result combinations or odds leave GAS.
+ * Only a coarse derived coverage reason accompanies the existing result metrics.
  * A unique non-refund result must agree with the first three finish rows.
  * The projection is research only and never certifies JRA settlement.
  */
@@ -1193,12 +1194,20 @@ function arcResultMailRows_(body,meta,received) {
 }
 function arcResultPlan_(formation, result, off, locked) {
   if(!formation||![formation.first,formation.second,formation.third].every(a=>Array.isArray(a)&&a.length&&new Set(a).size===a.length&&a.every(n=>Number.isInteger(n)&&n>=1&&n<=18)))throw new Error('Invalid saved reference plan');
-  const points=formation.first.reduce((n,a)=>n+formation.second.reduce((s,b)=>s+formation.third.filter(c=>a!==b&&a!==c&&b!==c).length,0),0);
+  // Use only horses that appear in a valid distinct-horse frozen ticket.
+  // Classify locally; the outgoing projection never contains actual finish rows.
+  const tickets=[];
+  for(const a of formation.first)for(const b of formation.second)for(const c of formation.third)
+    if(a!==b&&a!==c&&b!==c)tickets.push([a,b,c]);
+  const points=tickets.length;
   if(points!==formation.points||points<1||points>48)throw new Error('Invalid saved reference points');
-  const value={points,status:'result_pending',candidateHit:null,candidateReturnedYen:null};
+  const value={points,status:'result_pending',candidateHit:null,candidateReturnedYen:null,coverageReason:null};
   if(!result||!Number.isFinite(off)||!Number.isFinite(locked)||locked>=off||off!==result.off||result.received<=off)return value;
-  const [a,b,c]=result.order, hit=formation.first.includes(a)&&formation.second.includes(b)&&formation.third.includes(c);
-  return {points,status:'candidate_compared',candidateHit:hit,candidateReturnedYen:hit?result.amount:0};
+  const [a,b,c]=result.order, hit=tickets.some(t=>t[0]===a&&t[1]===b&&t[2]===c);
+  const pool=new Set(tickets.flat()),first=new Set(tickets.map(t=>t[0]));
+  const coverageReason=hit?'hit':![a,b,c].every(n=>pool.has(n))?'candidate_missing':
+    !first.has(a)?'winner_missing':'order_missing';
+  return {points,status:'candidate_compared',candidateHit:hit,candidateReturnedYen:hit?result.amount:0,coverageReason};
 }
 function arcResultMailComparison_(day,now) {
   // Requires explicit owner opt-in. Read-only; no trigger changes or record writes.
@@ -1243,7 +1252,7 @@ function arcResultMailComparison_(day,now) {
       const s=row[stage];if(!s)continue;
       const off=Date.parse(s.scheduledOffAt),locked=Date.parse(s.lockedAt);
       const p=arcResultPlan_(s.formation,result,off,locked);
-      // Only the saved points, hit flag and derived return leave GAS.
+      // Only points, hit flag, derived return and coarse coverage reason leave GAS.
       if(s.adaptive)p.adaptive=arcResultPlan_(s.adaptive.formation,result,off,locked);
       projected[stage]=p;
     }

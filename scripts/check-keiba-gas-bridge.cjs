@@ -719,7 +719,22 @@ console.log('Gmail bridge synthetic mail parser, secret gate and cutoff PASS');
  const projectedRace=resultProjection.races.find(r=>r.track===testTrack&&r.race===1);
  assert.equal(projectedRace.preday.candidateHit,true);
  assert.equal(projectedRace.preday.candidateReturnedYen,12340);
- assert.deepEqual(Object.keys(projectedRace.preday).sort(),['adaptive','candidateHit','candidateReturnedYen','points','status']);
+ assert.equal(projectedRace.preday.coverageReason,'hit');
+ // The classification is a finite derived label; no finish order is exported.
+ const plan={first:[1],second:[2],third:[2,3],points:1};
+ const off=1000,locked=999;
+ for(const [order,reason] of [[[1,2,3],'hit'],[[1,2,4],'candidate_missing'],
+   [[2,1,3],'winner_missing'],[[1,3,2],'order_missing']]){
+   const projection=ctx.arcResultPlan_(plan,{order,off,received:2000,amount:12340},off,locked);
+   assert.equal(projection.coverageReason,reason);
+   assert.equal('order' in projection,false);
+ }
+ assert.equal(ctx.arcResultPlan_(plan,{order:[1,2,3],off,received:2000,amount:12340},off,off).coverageReason,null);
+ // The horse in the second slot cannot appear in any valid ticket.
+ const impossible={first:[1],second:[1,2],third:[3],points:1};
+ assert.equal(ctx.arcResultPlan_(impossible,{order:[1,2,3],off,received:2000,amount:12340},off,locked).coverageReason,'hit');
+
+ assert.deepEqual(Object.keys(projectedRace.preday).sort(),['adaptive','candidateHit','candidateReturnedYen','coverageReason','points','status']);
  assert.equal(firstPreTab.getLastRow(),13);assert.equal(firstFinalTab.getLastRow(),2);
  const raw=JSON.stringify(resultProjection);
  for(const forbidden of ['架空一','3連単','2-4-5','formation','signature',token])
