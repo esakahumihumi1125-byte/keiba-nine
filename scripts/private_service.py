@@ -2681,7 +2681,12 @@ def create_app(settings=None):
                 return response('502 Bad Gateway', {
                     'error': '公式サイトのリンクを安全に特定できませんでした。JRA出馬表を直接確認してください。'})
             return response('200 OK', result)
-        if method == 'GET' and path == '/api/jra/prestart-card-candidate':
+        if method == 'GET' and path in ('/api/jra/prestart-card-candidate', '/api/jra/selected-race-win-odds'):
+            odds_only = path == '/api/jra/selected-race-win-odds'
+            if odds_only and (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
+                    or settings.get('GITHUB_ACTIONS') == 'true'):
+                return response('404 Not Found', {'error': '本人専用サービスでのみ利用できます。'})
             # One opt-in HTTPS JRA racecard page, exact date/venue/R.
             # This has NO JRDB reads and CANNOT independently authenticate
             # the official source or approve any ten-factor prediction.
@@ -2699,11 +2704,14 @@ def create_app(settings=None):
                     raise JraPrestartCardError('Invalid race number')
                 race = int(number)
                 validate_racecard_url(url, date, track, race)
+                if odds_only and date != _now_in_jst()[:10]:
+                    raise JraPrestartCardError('Only current day odds')
             except (ValueError, TypeError, JraPrestartCardError):
                 return response('400 Bad Request', {
                     'error': 'JRA公式出馬表のURL・開催日・競馬場・レース番号を確認してください。'})
             try:
-                result = probe_prestart_card(url, date, track, race)
+                result = (probe_prestart_card(url, date, track, race, include_win_odds=True)
+                          if odds_only else probe_prestart_card(url, date, track, race))
             except JraSourceAccessDenied:
                 return response('503 Service Unavailable', {
                     'code': 'official_source_access_denied',
@@ -2711,6 +2719,16 @@ def create_app(settings=None):
             except JraPrestartCardError:
                 return response('502 Bad Gateway', {
                     'error': 'JRA出馬表の候補情報を安全に読み取れませんでした。公式ページを直接確認してください。'})
+            if odds_only:
+                # Only a display projection of public racecard odds; no
+                # scoring inputs, popularity, tickets or persistence.
+                return response('200 OK', {
+                    'version': 'owner-jra-win-odds-v1', 'date': date,
+                    'track': track, 'race': race,
+                    'readAt': _now_in_jst()[11:16],
+                    'odds': result.get('winOddsCandidate'),
+                    'displayOnly': True, 'officialFreshnessVerified': False,
+                })
             return response('200 OK', result)
         if method == 'POST' and path == '/api/jra/day-result-links':
             # Private, bounded link discovery; never settlement or a paid read.
