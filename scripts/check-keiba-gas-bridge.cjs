@@ -8,7 +8,7 @@ class TestDate extends Date {
  static now(){return Date.parse(now);}
 }
 const db=new Map(),books=new Map(),calendarCache=new Map();
-let calendarMessages=[],calendarSearches=0,sokakuMessages=[],sokakuSearches=0,wakuMessages=[];
+let calendarMessages=[],calendarSearches=0,sokakuMessages=[],sokakuSearches=0,wakuMessages=[],resultMessages=[],resultSearches=0;
 const props={
  getProperty:k=>db.get(k)||null,
  setProperty:(k,v)=>db.set(k,v),
@@ -47,6 +47,7 @@ const ctx={
  CacheService:{getScriptCache:()=>({get:k=>calendarCache.get(k)||null,
   put:(k,v,ttl)=>{assert.ok([60,300,900].includes(ttl));calendarCache.set(k,v);}})},
  GmailApp:{search:(q,start,count)=>{
+  if(q.includes('subject:成績')){assert.equal(start,0);assert.equal(count,30);resultSearches++;return [{getMessages:()=>resultMessages}];}
   if(q.includes('subject:枠速')){assert.equal(start,0);assert.equal(count,24);return [{getMessages:()=>wakuMessages}];}
   if(q.includes('subject:想確')){assert.equal(start,0);assert.equal(count,24);sokakuSearches++;return [{getMessages:()=>sokakuMessages}];}
   if(q.includes('subject:前情')){
@@ -688,3 +689,43 @@ assert.equal(ctx.keibaReferenceFinalRows_('2026-11-08',new Date(now),justMini).l
 assert.equal(firstFinalTab.getLastRow(),2);
 console.log('Independent preday/final reference capture and immutable archive PASS');
 console.log('Gmail bridge synthetic mail parser, secret gate and cutoff PASS');
+
+ // Synthetic result data only. No actual JRDB email in this repository.
+ const resultSubject='[jrdb-news.999] 【成績】 2026年 11月 8日（日） 3回福島 2日目';
+ const resultBody=['2026年11月8日（日） 3回福島2日目 09:45発走','１Ｒ テスト',
+ 'IDM本 着 枠 馬 馬名 性齢 斤量 騎手 タイム 着差 IDM 人',
+ ' ◎◎  1 |1| 2 架空一',' ○○  2 |2| 4 架空二',' △△  3 |3| 5 架空三',
+ '*****≪ 払戻情報 ≫*****','３連単: 2-4-5  12,340円'].join('\n');
+ const resultDate=new Date('2026-11-08T07:50:00Z');
+ const meta=ctx.arcResultSubject_(resultSubject);
+ assert.equal(meta.track,'福島');
+ assert.equal(ctx.arcResultMailRows_(resultBody,meta,resultDate.valueOf()).length,1);
+ for(const invalid of [resultBody.replace('2-4-5','2-5-4'),
+   resultBody.replace('12,340円','invalid'),
+   resultBody.replace('*****≪ 払戻情報 ≫*****','取消\n*****≪ 払戻情報 ≫*****'),
+   resultBody+'\n３連単: 2-5-4  1,200円',
+   resultBody+'\n'+resultBody])
+  assert.equal(ctx.arcResultMailRows_(invalid,meta,resultDate.valueOf()).length,0);
+ now='2026-11-08T08:00:00Z';
+ const resultRequest={action:'mail_result_review',date:'2026-11-08',token};
+ assert.equal(post(resultRequest).code,'disabled');assert.equal(resultSearches,0);
+ ctx.enableArcResultMailReview();
+ resultMessages=[{getFrom:()=> 'JRDB <jrdb@jrdb.com>',getSubject:()=>resultSubject,
+  getPlainBody:()=>resultBody,getDate:()=>resultDate}];
+ const resultProjection=post(resultRequest);
+ assert.equal(resultProjection.ok,true);
+ assert.equal(resultProjection.source,'jrdb_result_mail');
+ const projectedRace=resultProjection.races.find(r=>r.track==='福島'&&r.race===1);
+ assert.equal(projectedRace.preday.candidateHit,true);
+ assert.equal(projectedRace.preday.candidateReturnedYen,12340);
+ assert.deepEqual(Object.keys(projectedRace.preday).sort(),['adaptive','candidateHit','candidateReturnedYen','points','status']);
+ assert.equal(firstPreTab.getLastRow(),13);assert.equal(firstFinalTab.getLastRow(),2);
+ const raw=JSON.stringify(resultProjection);
+ for(const forbidden of ['架空一','3連単','2-4-5','formation','signature',token])
+  assert.ok(!raw.includes(forbidden));
+ // Updated or conflicting whole-venue result mail is held, not silently trusted.
+ resultMessages.push({...resultMessages[0],getPlainBody:()=>resultBody.replace('12,340円','12,350円')});
+ const conflicting=post(resultRequest).races.find(r=>r.race===1&&r.track==='福島');
+ assert.equal(conflicting.preday.candidateHit,null);
+ ctx.disableArcResultMailReview();assert.equal(post(resultRequest).code,'disabled');
+ console.log('Owner-local opt-in result mail comparison, privacy and conservative holds PASS');
