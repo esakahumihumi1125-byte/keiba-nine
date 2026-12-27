@@ -60,6 +60,9 @@ from owner_workout_index_order import (
 )
 from owner_workout_order_receipts import (issue_workout_locks, verify_workout_locks,
                                          WorkoutLockError)
+from owner_factor_observation_receipts import (
+    issue_factor_captures, verify_factor_captures, FactorCaptureError,
+)
 from owner_workout_order_provider_pairs import compare_workout_order_with_provider
 from owner_workout_pair_receipts import (
     issue_workout_pair_observations, verify_workout_pair_observations,
@@ -3768,6 +3771,18 @@ def create_app(settings=None):
                     logging.warning('KEIBA_WORKOUT_LOCK=unavailable')
                 report['workoutOrderReceiptCount'] = len(
                     report['workoutOrderReceipts'])
+                # Store only derived, versioned research observations. Fresh
+                # server clock, independent HMAC, no extra provider calls.
+                report['factorObservationReceipts'] = []
+                if 'sevenFactorCoverage' in report:
+                    try:
+                        report['factorObservationReceipts'] = issue_factor_captures(
+                            report, signing_secret, datetime.fromisoformat(_now_in_jst()))
+                    except (FactorCaptureError, CoverageError, ValueError,
+                            TypeError, KeyError, ArithmeticError):
+                        logging.warning('KEIBA_FACTOR_OBSERVATIONS=unavailable')
+                report['factorObservationReceiptCount'] = len(
+                    report['factorObservationReceipts'])
                 # Operator-only one-line evidence of finishing a private
                 # request: one /tra read for empty days or four core reads
                 # plus optional /tka for a populated programme.
@@ -4638,6 +4653,41 @@ def create_app(settings=None):
                 return response('502 Bad Gateway', {
                     'error': 'JRDB暫定結果との比較に失敗しました。発走前記録は無変更です。'})
             return response('200 OK', report)
+        if method == 'POST' and path == '/api/owner-factor-observation-verify':
+            # Offline verification only; never calls any data provider or writes.
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
+                    or settings.get('GITHUB_ACTIONS') == 'true'):
+                return response('404 Not Found', {'error': '本人用の研究記録のみ確認できます。'})
+            if (environ.get('QUERY_STRING','')
+                    or environ.get('CONTENT_TYPE','').split(';')[0].strip().lower()
+                    != 'application/json'):
+                return response('400 Bad Request', {'error': '研究記録の検証形式が不正です。'})
+            try:
+                size = int(environ.get('CONTENT_LENGTH','0'))
+                if not 0 < size <= 250000:
+                    raise FactorCaptureError('Invalid input length')
+                raw = environ['wsgi.input'].read(size)
+                if len(raw) != size:
+                    raise FactorCaptureError('Truncated input')
+                request = json.loads(raw)
+                if type(request) is not dict or set(request) != {'date','receipts'}:
+                    raise FactorCaptureError('Invalid verifier fields')
+                secret = (archive_signing_secret(settings)
+                          if archive_enabled(settings) else password)
+                verified = verify_factor_captures(
+                    request['receipts'], secret, request['date'])
+            except (FactorCaptureError, ValueError, TypeError, KeyError, OverflowError):
+                return response('400 Bad Request', {'error': '研究採点の署名を検証できませんでした。'})
+            return response('200 OK', {
+                'version':'owner-factor-observation-verify-1',
+                'date':request['date'],'verifiedRaceCount':len(verified),
+                'verifiedRunnerCount':sum(s['runnerCount'] for s in verified),
+                'serverSigned':True,'researchOnly':True,
+                'privateOwnerOnly':True,'providerCalls':0,
+                'officialJraVerified':False,'formalScoreReady':False,
+                'actualPurchase':False,'changesExistingReceipts':False,
+            })
         if method == 'POST' and path == '/api/owner-workout-cross-band-verify':
             # Server-only offline HMAC verification of *previous* postrace
             # cross-band observations. No provider requests or writes.

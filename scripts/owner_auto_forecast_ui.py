@@ -435,6 +435,8 @@ JRDBはJRA公式から独立した結果確認ではないので、表示は暫�
 
 <p id="autoTenStatus" class="muted" role="status">予想資料の取得後に表示します。</p>
 <p id="autoFormalShadowStatus" class="muted" role="status">正式10項目エンジンと当日資料の接続は未確認。発走前の実資料が揃うまで正式得点・買い目は出しません。</p>
+<p id="autoFactorCaptureStatus" class="muted" role="status">発走前の研究採点記録は未確認です。</p>
+<button id="autoFactorCaptureVerify" type="button" class="button" disabled>研究採点の署名を確認</button>
 <div id="autoTenWeights" class="ten-weights"></div>
 <p class="muted">新しい総合評価：S 90〜100点／A 80〜89点／B 70〜79点／C 60〜69点／D 50〜59点／E 49点以下（小数は各下限以上・次の評価の下限未満）。旧研究の評価帯は変更しません。
 10項目の根拠がそろうまでは総合点・総合順位は「未評価」です。</p>
@@ -5282,6 +5284,154 @@ function validateWorkoutLockReceipt(receipt){
  }
  return p;
 }
+
+const FACTOR_OBS_STORAGE='keiba-nine-owner-factor-observations-v1';
+const FACTOR_OBS_KEYS=['training','recent','course_distance','pace','ground','pedigree',
+ 'draw_weight','jockey_stable','rotation','body_condition'];
+const FACTOR_OBS_WEIGHTS=[30,3,17,17,12,6,3,10,1,1];
+let factorObservationSeq=0;
+function validateFactorObservation(receipt){
+ const p=receipt?.snapshot;
+ if(!p||Object.keys(receipt).sort().join(',')!=='signature,snapshot'||
+    Object.keys(p).sort().join(',')!==
+    'actualPurchase,capturedAt,date,factorKeys,formalScoreReady,horses,officialJraVerified,policyVersion,race,researchOnly,runnerCount,scheduledOffAt,sourceKind,status,track,version'||
+    !/^[a-f0-9]{64}$/.test(receipt.signature)||
+    p.version!=='owner-factor-observation-lock-1'||p.policyVersion!=='research-6'||
+    p.sourceKind!=='same-request-seven-factor-research'||
+    !['partial','partial_held'].includes(p.status)||p.researchOnly!==true||
+    p.formalScoreReady!==false||p.officialJraVerified!==false||p.actualPurchase!==false||
+    !/^20\d{6}$/.test(p.date)||
+    !['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'].includes(p.track)||
+    !Number.isInteger(p.race)||p.race<1||p.race>12||
+    !Number.isInteger(p.runnerCount)||p.runnerCount<4||p.runnerCount>18||
+    !Array.isArray(p.horses)||p.horses.length!==p.runnerCount||
+    JSON.stringify(p.factorKeys)!==JSON.stringify(FACTOR_OBS_KEYS)||
+    typeof p.capturedAt!=='string'||typeof p.scheduledOffAt!=='string'||
+    !Number.isFinite(Date.parse(p.capturedAt))||!Number.isFinite(Date.parse(p.scheduledOffAt))||
+    Date.parse(p.capturedAt)>=Date.parse(p.scheduledOffAt)||
+    Date.parse(p.scheduledOffAt)-Date.parse(p.capturedAt)>7*86400000||
+    new Date(p.scheduledOffAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).replaceAll('-','')!==p.date)
+  throw Error('研究採点記録の形式不正');
+ let last=0;
+ for(const h of p.horses){
+  if(!h||Object.keys(h).sort().join(',')!=='number,slots'||
+     !Number.isInteger(h.number)||h.number<=last||h.number>18||
+     !Array.isArray(h.slots)||h.slots.length!==10)throw Error('馬の研究採点形式不正');
+  last=h.number;
+  let assessed=0;
+  for(let j=0;j<10;j++){
+   const slot=h.slots[j],weight=FACTOR_OBS_WEIGHTS[j];
+   if(!Array.isArray(slot)||slot.length!==2)throw Error('項目形式不正');
+   const [grade,units]=slot;
+   if(grade==='未評価'){if(units!==null)throw Error('未評価点数不正');continue;}
+   if([5,6,9].includes(j)||!['S','A','B','C'].includes(grade)||
+      !Number.isInteger(units)||units<0||units>weight*10000||
+      (j<2&&units!==Math.floor(({S:3,A:2,B:1,C:0})[grade]*weight/3)*10000))
+    throw Error('研究点数不正');
+   assessed+=weight;
+  }
+  if(assessed<30||assessed>90)throw Error('評価済み配点不正');
+ }
+ return p;
+}
+function savedFactorObservations(day){
+ if(!/^20\d{6}$/.test(day))throw Error('開催日不正');
+ const raw=localStorage.getItem(FACTOR_OBS_STORAGE);
+ if(raw&&raw.length>1500000)throw Error('研究採点容量超過');
+ const all=JSON.parse(raw||'[]');
+ if(!Array.isArray(all)||all.length>360)throw Error('研究採点形式不正');
+ const ids=new Set(),selected=[];
+ for(const receipt of all){
+  const p=validateFactorObservation(receipt),id=p.date+'|'+p.track+'|'+p.race;
+  if(ids.has(id))throw Error('研究採点重複');
+  ids.add(id);if(p.date===day)selected.push(receipt);
+ }
+ if(selected.length>36)throw Error('研究採点日別上限');
+ return {all,selected,ids};
+}
+function showSavedFactorObservations(day){
+ const btn=$('autoFactorCaptureVerify'),status=$('autoFactorCaptureStatus');
+ try{
+  const {selected}=savedFactorObservations(day);
+  const horses=selected.reduce((sum,r)=>sum+r.snapshot.runnerCount,0);
+  const slots=selected.reduce((sum,r)=>sum+r.snapshot.horses.reduce(
+   (n,h)=>n+h.slots.filter(s=>s[1]!==null).length,0),0);
+  btn.disabled=!selected.length;
+  status.textContent=selected.length?
+   'この端末の初回固定：'+selected.length+'R／'+horses+'頭／評価済み '+slots+
+   '項目。研究用 research-6（正式100点は未評価）。':
+   'この日の発走前研究採点は未保存。全日研究資料の取得時に記録します。';
+ }catch(_){btn.disabled=true;status.textContent='研究採点を読み取れません。保存済み記録を消さずに確認してください。';}
+}
+function saveFactorObservations(data,day){
+ if(!Object.hasOwn(data,'factorObservationReceipts')){showSavedFactorObservations(day);return;}
+ const batch=data.factorObservationReceipts;
+ if(!Array.isArray(batch)||batch.length>36||data.factorObservationReceiptCount!==batch.length)
+  throw Error('研究採点件数不正');
+ const {all,ids}=savedFactorObservations(day),next=all.slice(),fresh=new Set();
+ let added=0;
+ for(const receipt of batch){
+  const p=validateFactorObservation(receipt),id=p.date+'|'+p.track+'|'+p.race;
+  const matches=data.races.filter(r=>r.track===p.track&&r.race===p.race);
+  const rows=data.sevenFactorCoverage?.races?.filter(r=>r.track===p.track&&r.race===p.race);
+  if(p.date!==day||fresh.has(id)||matches.length!==1||rows?.length!==1||
+     rows[0].status!==p.status||
+     matches[0].postTime!==new Date(p.scheduledOffAt).toLocaleTimeString('en-GB',{
+       timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hour12:false})||
+     JSON.stringify(matches[0].runners.map(h=>h.number).sort((a,b)=>a-b))!==
+       JSON.stringify(p.horses.map(h=>h.number))||
+     rows[0].horses.length!==p.runnerCount)throw Error('研究採点と取得資料の不一致');
+  for(const h of p.horses){
+   const source=rows[0].horses.filter(x=>x.number===h.number);
+   const points=h.slots.reduce((sum,s)=>sum+(s[1]??0),0)/10000;
+   const missing=FACTOR_OBS_KEYS.filter((_,j)=>h.slots[j][1]===null).sort();
+   const covered=FACTOR_OBS_WEIGHTS.reduce((sum,w,j)=>sum+(h.slots[j][1]===null?0:w),0);
+   if(source.length!==1||source[0].assessedWeight!==covered||
+      !Number.isFinite(source[0].researchSubtotal)||
+      Math.abs(points-source[0].researchSubtotal)>.005001||
+      JSON.stringify(missing)!==JSON.stringify(source[0].unassessedFactors.slice().sort()))
+    throw Error('研究採点の小計不一致');
+  }
+  fresh.add(id);
+  if(!ids.has(id)){next.push(receipt);ids.add(id);added++;}
+ }
+ if(next.length>360)throw Error('研究採点件数上限');
+ if(added){
+  const raw=JSON.stringify(next);
+  if(raw.length>1500000)throw Error('研究採点の容量上限');
+  localStorage.setItem(FACTOR_OBS_STORAGE,raw);
+  if(localStorage.getItem(FACTOR_OBS_STORAGE)!==raw)throw Error('研究採点保存失敗');
+ }
+ showSavedFactorObservations(day);
+ $('autoFactorCaptureStatus').textContent+=' 今回新規 '+added+'R／初回維持 '+(batch.length-added)+'R。';
+}
+$('autoFactorCaptureVerify').onclick=async()=>{
+ const btn=$('autoFactorCaptureVerify'),day=$('autoDay').value.replaceAll('-','');
+ if(btn.disabled)return;
+ btn.disabled=true;
+ const seq=++factorObservationSeq;
+ try{
+  const {selected}=savedFactorObservations(day);
+  const body=JSON.stringify({date:day,receipts:selected});
+  if(!selected.length||body.length>250000)throw Error('invalid verification');
+  const response=await fetch('/api/owner-factor-observation-verify',{
+   method:'POST',credentials:'same-origin',cache:'no-store',
+   headers:{'X-Keiba-Request':'private','Content-Type':'application/json','Accept':'application/json'},body});
+  const result=await response.json();
+  if(seq!==factorObservationSeq||day!==$('autoDay').value.replaceAll('-',''))return;
+  if(!response.ok||result.version!=='owner-factor-observation-verify-1'||result.date!==day||
+     result.verifiedRaceCount!==selected.length||
+     result.verifiedRunnerCount!==selected.reduce((n,r)=>n+r.snapshot.runnerCount,0)||
+     result.serverSigned!==true||result.researchOnly!==true||result.privateOwnerOnly!==true||
+     result.providerCalls!==0||result.officialJraVerified!==false||result.formalScoreReady!==false||
+     result.actualPurchase!==false||result.changesExistingReceipts!==false)throw Error('verification failed');
+  $('autoFactorCaptureStatus').textContent='選択日の '+selected.length+'Rの署名を確認済み。追加データ取得0回。研究用記録（正式100点は未評価）。';
+ }catch(_){
+  if(seq===factorObservationSeq)$('autoFactorCaptureStatus').textContent=
+   '研究採点の署名を確認できません。既存記録は消さずに確認してください。';
+ }finally{if(seq===factorObservationSeq&&day===$('autoDay').value.replaceAll('-',''))btn.disabled=false;}
+};
+
 function savedWorkoutLocksDay(day){
  if(!/^20\d{6}$/.test(day))throw Error('開催日不正');
  const raw=localStorage.getItem(WORKOUT_LOCK_STORAGE);
@@ -8161,6 +8311,7 @@ $('autoDay').value=initialLinkedDay||jstToday();
 updateSavedResultRaceOptions($('autoDay').value.replaceAll('-',''));
 highlightSelectedWeekend();
 showSavedWorkoutLocks($('autoDay').value.replaceAll('-',''));
+factorObservationSeq++;showSavedFactorObservations($('autoDay').value.replaceAll('-',''));
 showSavedWorkoutPairHistory($('autoDay').value.replaceAll('-',''));
 showSavedWorkoutCrossHistory($('autoDay').value.replaceAll('-',''));
 updateJraReleaseGuide();updateJraCrosscheck();
@@ -8188,6 +8339,7 @@ $('autoDay').onchange=()=>{
  $('autoWorkoutProviderSummary').replaceChildren();
  $('autoWorkoutProviderStatus').textContent='選択日の署名付き調教研究記録がある場合のみ暫定結果を照合できます。';
  showSavedWorkoutLocks($('autoDay').value.replaceAll('-',''));
+factorObservationSeq++;showSavedFactorObservations($('autoDay').value.replaceAll('-',''));
  showSavedWorkoutPairHistory($('autoDay').value.replaceAll('-',''));
 showSavedWorkoutCrossHistory($('autoDay').value.replaceAll('-',''));
  ++preflightSeq;
@@ -9231,6 +9383,11 @@ $('autoRun').onclick=async()=>{
    $('autoWorkoutLockStatus').textContent=
     '調教指数の初回固定に失敗。既存の研究予想・購入記録は変更していません。';
    $('autoWorkoutProviderCheck').disabled=true;
+  }
+  try{saveFactorObservations(body,day);}
+  catch(_){
+   $('autoFactorCaptureStatus').textContent='研究採点の初回固定に失敗。既存予想記録は変更していません。';
+   $('autoFactorCaptureVerify').disabled=true;
   }
   const displayed=render(body,day);
   // Keep only a tiny, non-sensitive 0R read marker between Safari
