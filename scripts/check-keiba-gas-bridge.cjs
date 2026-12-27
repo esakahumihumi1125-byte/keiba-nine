@@ -186,7 +186,16 @@ const hotRows=hotMarks.map((m,i)=>'　　　'+m+' '+(i+1)+'  架空馬 牡2 架�
 const hotFull={...hot,getPlainBody:()=>[
  '2026年11月08日 3回福島2日 09:45発走','１Ｒ','天候:曇　馬場:稍重','',
  '騎情ID総 　　　　 　　　　 　　　　   　　総:IDM オ パ :オパ: 重k:   単 (複)',...hotRows,'','単勝'].join('\n')};
-stageMiniMessages=[miniShort];stageHotMessages=[hotFull];
+const miniPaddockOnly={...miniShort,getPlainBody:()=>miniShort.getPlainBody().replace('パドック☆','　　　 6(1.7)\nパドック☆')};
+const parsedExtra=ctx.keibaFinalMini_(miniPaddockOnly,'2026-11-08',new Date(now));
+assert.ok(parsedExtra,'valid trailing unmarked paddock score must not invalidate the total marks');
+assert.deepEqual(parsedExtra,ctx.keibaFinalMini_(miniShort,'2026-11-08',new Date(now)));
+assert.ok(!JSON.stringify(parsedExtra).includes('1.7'));
+for(const extra of ['　　　 3(1.7)','　　　 6(不明)','　　　 19(1.7)','　　　 6(1.7)\n△ 7']){
+ const bad={...miniShort,getPlainBody:()=>miniShort.getPlainBody().replace('パドック☆',extra+'\nパドック☆')};
+ assert.equal(ctx.keibaFinalMini_(bad,'2026-11-08',new Date(now)),null,'invalid or duplicate trailing row is rejected');
+}
+stageMiniMessages=[miniPaddockOnly];stageHotMessages=[hotFull];
 const finalWithIndex=post({action:'stage_forecasts',date:'2026-11-08',token});
 const finalRow=finalWithIndex.final[0];
 assert.deepEqual([...finalRow.support],[1,2,6]);
@@ -611,7 +620,7 @@ assert.equal(Object.keys(late.records).length,0,'never newly publish after cutof
  // Trigger-only mail-reference receipts: separate stages, no change to old archive.
 now='2026-11-08T00:29:00Z';
 calendarCache.clear();
-calendarMessages=[indexedMail];stageMiniMessages=[miniShort];stageHotMessages=[hotFull];
+calendarMessages=[indexedMail];stageMiniMessages=[miniPaddockOnly];stageHotMessages=[hotFull];
 assert.equal(db.has('ARC_REFERENCE_ARCHIVE_ENABLED'),false);
 assert.equal(post({action:'archive_read',kind:'referencePreday',date:'2026-11-08',token}).receipts.length,0);
 const priorPrestart=prestart.getLastRow(),priorResearch=research.getLastRow();
@@ -640,7 +649,7 @@ assert.equal(initialFinal.receipts[0].snapshot.formation.points,40);
 assert.equal(initialFinal.receipts[0].snapshot.index.horses.length,6);
 assert.deepEqual(initialFinal.receipts[0].snapshot.paddock,[3,4,5]);
 assert.equal(initialFinal.receipts[0].snapshot.sourceKind,'jrdb-final-reference-locked');
-for(const forbidden of ['架空騎手','99.9','繰り返し','パドック点',token,localSigningKey])
+for(const forbidden of ['架空騎手','99.9','繰り返し','パドック点','1.7',token,localSigningKey])
  assert.ok(!JSON.stringify([initialPreday,initialFinal]).includes(forbidden));
 assert.equal(prestart.getLastRow(),priorPrestart);
 assert.equal(research.getLastRow(),priorResearch);
