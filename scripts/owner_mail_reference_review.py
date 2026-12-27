@@ -418,7 +418,10 @@ def read_mail_result_comparison(settings, day, *, now=None, opener=urlopen):
     counts={s:0 for s in KINDS}
     def validate_plan(p,outer=False):
         keys={"points","status","candidateHit","candidateReturnedYen"}
-        if (type(p) is not dict or set(p)-({"adaptive"} if outer else set())!=keys
+        # Older GAS deployments return only the original fields. New ones
+        # may add a coarse category, never raw finish order or source data.
+        allowed=keys | {"coverageReason"} | ({"adaptive"} if outer else set())
+        if (type(p) is not dict or not keys <= set(p) <= allowed
                 or type(p["points"]) is not int or not 1<=p["points"]<=48
                 or p["status"] not in ("candidate_compared","result_pending")):
             raise MailReferenceUnavailable("Invalid result mail plan")
@@ -431,6 +434,13 @@ def read_mail_result_comparison(settings, day, *, now=None, opener=urlopen):
                 raise MailReferenceUnavailable("Invalid result mail amounts")
         elif hit is not None or returned is not None:
             raise MailReferenceUnavailable("Uncompared mail result")
+        if "coverageReason" in p:
+            reason=p["coverageReason"]
+            allowed_reasons=("hit",) if hit is True else (
+                "candidate_missing","winner_missing","order_missing")
+            if ((compared and reason not in allowed_reasons)
+                    or (not compared and reason is not None)):
+                raise MailReferenceUnavailable("Invalid result mail coverage reason")
         if outer:
             if "adaptive" in p:
                 validate_plan(p["adaptive"])

@@ -4,6 +4,30 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const js=fs.readFileSync('/tmp/keiba-owner-100yen-review.js','utf8');
+// Exercise the production metric helpers independently of network/browser state.
+{
+ const start=js.indexOf('const methodPlans=['),end=js.indexOf('function renderMethodFailures(');
+ assert.ok(start>=0&&end>start);
+ const code=js.slice(start,end);
+ // The declarations for UI functions are inert in this VM; metric has no side effects.
+ const run=vm.runInNewContext(code+'\n;({methodPlans,methodFailureMetric})',{
+  mailCoverageKeys:['candidate_missing','winner_missing','order_missing','multiple_results']
+ });
+ const compared=(hit,reason)=>({status:'candidate_compared',candidateHit:hit,coverageReason:reason});
+ const hit=compared(true,'hit'),miss=compared(false,'winner_missing'),legacy=compared(false,undefined);
+ const pending={status:'result_pending',candidateHit:null};
+ const rows=[{preday:{...miss,adaptive:hit},final:null},
+  {preday:legacy,final:pending},{preday:null,final:compared(false,'order_missing')}];
+ const m=run.methodFailureMetric(rows,run.methodPlans[0]);
+ assert.equal(m.saved,2);assert.equal(m.compared,2);assert.equal(m.missed,2);
+ assert.equal(m.reasons.winner_missing,1);assert.equal(m.unclassified,1);
+ const a=run.methodFailureMetric(rows,run.methodPlans[1]);
+ assert.equal(a.hits,1);assert.equal(a.unclassified,1);
+ const f=run.methodFailureMetric(rows,run.methodPlans[2]);
+ assert.equal(f.saved,2);assert.equal(f.pending,1);assert.equal(f.reasons.order_missing,1);
+ assert.equal(run.methodFailureMetric([],run.methodPlans[0]).compared,0);
+}
+
 function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=null,
  jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null,dayLinksFixture=null,initialStorage=[],archiveReview=null,resultReportFixture=null,autoReference=false){
  const elements=new Map(),requests=[],storage=new Map(initialStorage);

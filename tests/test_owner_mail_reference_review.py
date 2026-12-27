@@ -282,6 +282,28 @@ class MailReferenceReviewTests(unittest.TestCase):
         self.assertFalse(result["officialJraVerified"])
         self.assertFalse(result["settlementReady"])
         self.assertEqual(result["races"][0]["preday"]["candidateReturnedYen"],12340)
+        # Old GAS replies remain valid; new replies may add only a coarse label.
+        for reason,hit in (("hit",True),("candidate_missing",False),
+                           ("winner_missing",False),("order_missing",False)):
+            labelled=copy.deepcopy(raw)
+            p=labelled["races"][0]["preday"]
+            p.update(coverageReason=reason,candidateHit=hit,
+                     candidateReturnedYen=12340 if hit else 0)
+            self.assertEqual(check(labelled)["races"][0]["preday"]["coverageReason"],reason)
+            p["adaptive"]=dict(p)
+            self.assertEqual(check(labelled)["races"][0]["preday"]["adaptive"]["coverageReason"],reason)
+        for reason in ("candidate_missing","unknown",None,["hit"],{"order":[1,2,3]}):
+            bad=copy.deepcopy(raw)
+            bad["races"][0]["preday"]["coverageReason"]=reason
+            with self.subTest(reason=reason),self.assertRaises(MailReferenceUnavailable):
+                check(bad)
+        pending=copy.deepcopy(raw)
+        p=pending["races"][0]["preday"]
+        p.update(status="result_pending",candidateHit=None,candidateReturnedYen=None,coverageReason=None)
+        self.assertIsNone(check(pending)["races"][0]["preday"]["coverageReason"])
+        p["coverageReason"]="winner_missing"
+        with self.assertRaises(MailReferenceUnavailable):
+            check(pending)
         old=NOW.replace(month=12)
         self.assertEqual(check(raw,old)["date"],DAY)
         for change in ("source","raw","amount","count","duplicate"):
