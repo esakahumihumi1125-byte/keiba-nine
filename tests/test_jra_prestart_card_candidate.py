@@ -341,5 +341,44 @@ class JraPrestartCardCandidateTests(unittest.TestCase):
             self.assertEqual(probe.call_count, 1)
             jrdb.assert_not_called()
 
+    def test_display_only_odds_are_opt_in_and_scoped(self):
+        import json
+        from private_service import create_app
+        from test_private_service import SETTINGS, call
+        table = """<table><tr><th>枠</th><th>馬番</th>
+        <th>馬名 / 単勝オッズ(人気)</th><th>前走</th></tr>
+        <tr><td>1</td><td>1</td><td>合成馬A<span>12.3</span>(2番人気)</td><td>9.8(4番人気)</td></tr>
+        <tr><td>2</td><td>2</td><td>合成馬B<span>4.5</span>（1番人気）</td><td>1.2(1番人気)</td></tr>
+        </table>"""
+        html = MOBILE_HTML.replace("</body>", table+"</body>")
+        basic = parse_prestart_card_candidate(html,MOBILE,DAY,"京都",1)
+        self.assertNotIn("winOddsCandidate",basic)
+        odds = parse_prestart_card_candidate(html,MOBILE,DAY,"京都",1,include_win_odds=True)
+        expected = [{"number":1,"odds":"12.3"},{"number":2,"odds":"4.5"}]
+        self.assertEqual(odds["winOddsCandidate"],expected)
+        self.assertNotIn("番人気",repr(odds))
+        self.assertNotIn("合成馬",repr(odds))
+        path = "/api/jra/selected-race-win-odds"
+        query = urlencode({"date":DAY,"track":"京都","race":"1","url":MOBILE})
+        app = create_app(dict(SETTINGS, KEIBA_RENDER_PRIVATE_ONLY="1",
+                              KEIBA_RENDER_PREVIEW_ONLY="0",GITHUB_ACTIONS="false"))
+        with patch("private_service._now_in_jst",return_value=DAY+"T09:30:00+09:00"), \
+             patch("private_service.probe_prestart_card",return_value=odds) as probe:
+            response = call(app,path,QUERY_STRING=query)
+            self.assertEqual(response["status"],"200 OK")
+            report=json.loads(response["body"])
+            self.assertEqual(report["odds"],expected)
+            self.assertEqual(report["readAt"],"09:30")
+            self.assertTrue(report["displayOnly"])
+            self.assertFalse(report["officialFreshnessVerified"])
+            probe.assert_called_once_with(MOBILE,DAY,"京都",1,include_win_odds=True)
+            self.assertEqual(call(app,path,QUERY_STRING=query,auth="")["status"],"401 Unauthorized")
+            self.assertEqual(call(app,path,QUERY_STRING=query+"&race=2")["status"],"400 Bad Request")
+            self.assertEqual(probe.call_count,1)
+        with patch("private_service._now_in_jst",return_value="2026-11-15T09:30:00+09:00"), \
+             patch("private_service.probe_prestart_card") as probe:
+            self.assertEqual(call(app,path,QUERY_STRING=query)["status"],"400 Bad Request")
+            probe.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
