@@ -28,6 +28,33 @@ const js=fs.readFileSync('/tmp/keiba-owner-100yen-review.js','utf8');
  assert.equal(run.methodFailureMetric([],run.methodPlans[0]).compared,0);
 }
 
+{
+ const start=js.indexOf('function changeDiagnostic('),end=js.indexOf('function renderMethodDiagnostics(');
+ assert.ok(start>=0&&end>start);
+ const run=vm.runInNewContext(js.slice(start,end)+'\n;({changeDiagnostic,failureDetailRows})',{
+  mailCoverageKeys:['candidate_missing','winner_missing','order_missing','multiple_results'],
+  mailCoverageLabels:{hit:'的中',candidate_missing:'候補馬漏れ',winner_missing:'1着候補漏れ',order_missing:'2・3着候補漏れ',multiple_results:'複数結果'}
+ });
+ const plan=(hit,coverageReason)=>({status:'candidate_compared',candidateHit:hit,coverageReason});
+ const hit=plan(true,'hit'),missing=plan(false,'candidate_missing'),winner=plan(false,'winner_missing');
+ const legacy=plan(false,undefined),pending={status:'result_pending',candidateHit:null};
+ const r=(day,race,final)=>({reviewDay:day,track:'阪神',race,final,preday:null});
+ const rows=[r('2026-12-20',1,{...missing,adaptive:hit}),r('2026-12-27',1,{...hit,adaptive:missing}),
+  r('2026-12-27',2,{...missing,adaptive:winner}),r('2026-12-27',3,{...legacy,adaptive:missing}),
+  r('2026-12-27',4,hit),r('2026-12-27',5,{...pending,adaptive:pending}),r('2026-12-27',6,legacy)];
+ const m=run.changeDiagnostic(rows,'final');
+ assert.equal(m.saved,5);assert.equal(m.paired,4);assert.equal(m.originalOnly,1);assert.equal(m.adaptiveOnly,1);
+ assert.equal(m.neither,2);assert.equal(m.coverageResolved,2);assert.equal(m.coverageLost,1);
+ assert.equal(run.changeDiagnostic(rows,'preday').paired,0);
+ const all=run.failureDetailRows(rows,'final','all');
+ assert.equal(all.length,6);assert.equal(all[0].day,'2026-12-27');assert.equal(all.at(-1).day,'2026-12-20');
+ assert.equal(all.find(r=>r.race===4).changed,false);
+ assert.equal(run.failureDetailRows(rows,'final','candidate_missing').length,2);
+ assert.equal(run.failureDetailRows(rows,'final','adaptive_only')[0].day,'2026-12-20');
+ assert.equal(run.failureDetailRows(rows,'final','original_only')[0].day,'2026-12-27');
+ assert.equal(run.failureDetailRows(rows,'final','unclassified').length,1);
+}
+
 function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=null,
  jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null,dayLinksFixture=null,initialStorage=[],archiveReview=null,resultReportFixture=null,autoReference=false){
  const elements=new Map(),requests=[],storage=new Map(initialStorage);

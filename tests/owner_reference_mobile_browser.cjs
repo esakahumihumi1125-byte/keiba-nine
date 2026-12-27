@@ -412,6 +412,7 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.match(await page.locator('#arcReferenceHeroCoverage').textContent(),/JRDB成績メール・JRA公式未照合/);
       assert.match(await page.locator('#arcMailSummary').textContent(),/分類のない旧記録は未分類/);
       assert.match(await page.locator('#arcFailureBreakdown .arc-failure-row').first().textContent(),/不的中 1R.*未分類 1R/);
+      assert.match(await page.locator('#arcChangeDiagnostics').textContent(),/実可変案 0R／同一R照合 0R/);
       // Same-cohort analysis, independent of the hero's selected policy.
       assert.equal(await page.locator('#arcMailResultReview').isVisible(),false,'hide duplicate mail refresh');
       assert.equal(await page.locator('#arcReferenceHeroRefresh').textContent(),'成績メールで更新');
@@ -450,6 +451,20 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.match(await breakdown.nth(0).textContent(),/保存 3R／照合 3R／保留 0R.*不的中 2R.*1着候補漏れ 1R.*未分類 1R/);
       assert.match(await breakdown.nth(1).textContent(),/保存 3R.*不的中 1R.*未分類 1R/);
       assert.match(await breakdown.nth(3).textContent(),/不的中 1R.*1着候補漏れ 1R.*未分類 0R/);
+      const change=page.locator('#arcChangeDiagnostics .arc-failure-row');
+      assert.match(await change.nth(0).textContent(),/実可変案 1R／同一R照合 1R.*JRDBのみ的中 0R／ARCのみ的中 1R/);
+      assert.match(await change.nth(1).textContent(),/実可変案 1R／同一R照合 1R.*JRDBのみ的中 1R／ARCのみ的中 0R/);
+      await page.locator('#arcFailureDetails summary').click();
+      await page.locator('#arcFailureStage').selectOption('final');
+      await page.locator('#arcFailureFilter').selectOption('original_only');
+      const expectedDay=new Date(Date.parse(olderDay)-86400000).toISOString().slice(5,10).replace('-','/');
+      assert.equal(await page.locator('#arcFailureDetailRows strong').textContent(),expectedDay+' 阪神1R');
+      assert.match(await page.locator('#arcFailureDetailRows').textContent(),/JRDB：的中 → ARC：1着候補漏れ（可変案）/);
+      await page.locator('#arcFailureStage').selectOption('preday');
+      await page.locator('#arcFailureFilter').selectOption('unclassified');
+      assert.equal(await page.locator('#arcFailureDetailRows strong').textContent(),olderDay.slice(5).replace('-','/')+' 阪神1R');
+      assert.match(await page.locator('#arcFailureDetailRows').textContent(),/原案を使用/);
+      assert.equal(await page.evaluate(()=>window.weekReads.length),6,'filtering uses in-memory data only');
       const methods=page.locator('#arcAnalysisTable tbody tr');
       assert.deepEqual(await methods.nth(0).locator('td').allTextContents(),['前情 JRDB','0.0%0/2R','4.0','0.0%','−800']);
       assert.deepEqual(await methods.nth(1).locator('td').allTextContents(),['前情 ARC可変 1/2R','50.0%1/2R','3.0','416.7%','+1,900']);
@@ -471,6 +486,8 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.evaluate(()=>document.getElementById('day').onchange());
       assert.equal(await page.locator('#arcAnalysisTable tbody tr').count(),0);
       assert.equal(await page.locator('#arcMailResultReview').isVisible(),true);
+      assert.equal(await page.locator('#arcFailureDetailRows .arc-failure-detail-row').count(),0);
+      assert.equal(await page.locator('#arcFailureDetails').isVisible(),false);
 
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
 
