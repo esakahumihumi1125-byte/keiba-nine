@@ -69,6 +69,54 @@ class StageTests(unittest.TestCase):
         f=sample();settings[KEY]=json.dumps(f)
         self.assertIsNone(fetch_stage_forecasts(settings,DAY,now=NOW))
 
+    def test_preoff_final_archive_fallback_preserves_original_and_index(self):
+        from owner_mail_bridge import BRIDGE_URL,BRIDGE_TOKEN
+        settings={**SETTINGS,"KEIBA_RENDER_PRIVATE_ONLY":"1",BRIDGE_URL:
+            "https://script.google.com/macros/s/AKfycABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmno/exec",
+            BRIDGE_TOKEN:"synthetic-token-0123456789ABCDEFG"}
+        early=sample();early["final"]=[]
+        settings[KEY]=json.dumps(early)
+        f={"first":[4,3],"second":[4,3,2,1,5,6],"third":[4,3,2,1,5,6],"points":40}
+        snap={"version":"arc-mail-reference-receipt-v1","date":DAY,"track":"京都","race":1,
+              "sourceKind":"jrdb-final-reference-locked","lockedAt":"2026-11-08T02:46:00.000Z",
+              "scheduledOffAt":"2026-11-08T03:00:00.000Z","receivedAt":"2026-11-08T02:45:00.000Z",
+              "field":9,"formation":f,"paddock":[3,2,4],"referenceOnly":True,
+              "formalScoreReady":False,"officialJraVerified":False,"actualPurchase":False,
+              "index":{"method":"final-total-midrank-percentile-v1","receivedAt":"2026-11-08T02:45:00.000Z",
+                       "horses":[{"number":n,"index":i} for n,i in [(1,50),(2,88),(3,88),(4,100),(5,25),(6,0)]]}}
+        archive={"ok":True,"schema":"arc-race-google-archive-v1","kind":"referenceFinal","date":DAY,
+                 "receipts":[{"snapshot":snap,"signature":"a"*64}]}
+        calls=[]
+        class Response:
+            def __init__(self,doc):self.doc=doc
+            def __enter__(self):return self
+            def __exit__(self,*_):pass
+            def read(self,n):return json.dumps(self.doc).encode()
+        def opener(req,timeout):
+            action=json.loads(req.data)["action"];calls.append(action)
+            if action=="archive_read":return Response(archive)
+            raise TimeoutError("synthetic slow stage")
+        # Already sealed current archive must display without the slow Gmail scan.
+        checked=fetch_stage_forecasts(settings,DAY,now=NOW,opener=opener)
+        self.assertEqual(calls,["archive_read"])
+        self.assertEqual(checked["earlyCount"],1)
+        self.assertEqual(checked["finalCount"],1)
+        self.assertEqual(checked["final"][0]["formation"],f)
+        self.assertEqual(checked["final"][0]["finalIndex"]["field"],9)
+        self.assertNotIn("signature",json.dumps(checked))
+        # Without a cached early report the archive still rescues a timeout.
+        calls.clear()
+        checked=fetch_stage_forecasts({k:v for k,v in settings.items() if k!=KEY},DAY,now=NOW,opener=opener)
+        self.assertEqual(calls,["stage_forecasts","archive_read"])
+        self.assertEqual(checked["finalCount"],1)
+        # Never show a fixed past-start final as a current prediction.
+        checked=fetch_stage_forecasts(settings,DAY,now=datetime.fromisoformat(
+            DAY+"T12:00:00+09:00"),opener=opener)
+        self.assertEqual(checked["finalCount"],0)
+        snap["formation"]["points"]=41
+        checked=fetch_stage_forecasts(settings,DAY,now=NOW,opener=opener)
+        self.assertEqual(checked["finalCount"],0)
+
     def test_authenticated_read_only(self):
         f=sample();f["final"]=[]
         app=create_app({**SETTINGS,"KEIBA_RENDER_PRIVATE_ONLY":"1",KEY:json.dumps(f)})

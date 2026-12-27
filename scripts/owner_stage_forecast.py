@@ -124,6 +124,47 @@ def validate_stage_feed(raw,day,*,now):
        "formalScoreReady":False,"officialJraVerified":False,"actualPurchase":False,
        "existingReceiptsChanged":False,"newJrdbApiRequests":0}
 
+def _archived_final_report(settings, day, *, now, opener):
+    """Read already sealed pre-off final editions via the same private GAS bridge.
+    An unavailable archive must not prevent the original live mail route.
+    Never reconstruct a missing receipt or expose it after the scheduled off.
+    """
+    from owner_mail_reference_review import validate_archive_reply, MailReferenceUnavailable
+    req=Request(settings[BRIDGE_URL],data=json.dumps({"action":"archive_read","token":settings[BRIDGE_TOKEN],
+        "kind":"referenceFinal","date":day}).encode("utf-8"),
+        headers={"Content-Type":"text/plain; charset=utf-8","Accept":"application/json"},method="POST")
+    try:
+        with opener(req,timeout=8) as resp:
+            raw=resp.read(250001)
+        if len(raw)>250000:raise BridgeUnavailable("Oversize final archive")
+        doc=json.loads(raw.decode("utf-8"))
+        checked=validate_archive_reply(doc,"final",day,now=now)
+        current={(r["track"],r["race"]):r for r in checked if now<r["off"]}
+        final=[]
+        for receipt in doc["receipts"]:
+            s=receipt["snapshot"]
+            item=current.get((s["track"],s["race"]))
+            if item is None:continue
+            r={"track":s["track"],"race":s["race"],"time":item["off"].strftime("%H:%M"),
+               "receivedAt":s["receivedAt"],"observedAt":datetime.fromisoformat(
+                   s["receivedAt"].replace("Z","+00:00")).astimezone(JST).strftime("%H:%M"),
+               "paddock":s["paddock"][:],"formation":s["formation"]}
+            if "index" in s:r["finalIndex"]={**s["index"],"field":s["field"]}
+            final.append(r)
+        return final
+    except (MailReferenceUnavailable,BridgeUnavailable,ValueError,TypeError,KeyError,
+            UnicodeError,HTTPError,URLError,OSError):
+        return None
+
+def _with_archived_final(report, archived):
+    """Prefer fixed captures for matching races, without modifying their tickets."""
+    if not archived:return report
+    final={(r["track"],r["race"]):r for r in report["final"]}
+    for r in archived:final[(r["track"],r["race"])]=r
+    if len(final)>36 or len({r["track"] for r in list(final.values())+report["early"]})>3:
+        return report
+    return {**report,"final":list(final.values()),"finalCount":len(final)}
+
 def fetch_stage_forecasts(settings,day,*,now,opener=urlopen):
     selected=_check_preday_window(day,now,max_lead=3)
     if not configured(settings):return None
@@ -138,13 +179,27 @@ def fetch_stage_forecasts(settings,day,*,now,opener=urlopen):
             stored=validate_stage_feed(obj,day,now=now)
         except (BridgeUnavailable,ValueError,TypeError,AttributeError,UnicodeError):pass
     if bridge_enabled(settings):
+        archived=None
+        # When the day has a validated early fallback, the already recorded
+        # final archive avoids waiting for an expensive live Gmail scan.
+        if selected==now.astimezone(JST).date() and stored is not None:
+            archived=_archived_final_report(settings,day,now=now,opener=opener)
+            if archived and all("finalIndex" in r for r in archived):
+                return _with_archived_final(stored,archived)
         req=Request(settings[BRIDGE_URL],data=json.dumps({"action":"stage_forecasts","token":settings[BRIDGE_TOKEN],"date":day}).encode("utf-8"),
           headers={"Content-Type":"text/plain; charset=utf-8","Accept":"application/json"},method="POST")
         try:
             with opener(req,timeout=5) as resp:raw=resp.read(40001)
             if len(raw)>40000:raise BridgeUnavailable("Oversize stage")
             report=validate_stage_feed(json.loads(raw.decode("utf-8")),day,now=now)
-            return report
+            if selected==now.astimezone(JST).date() and not report["final"]:
+                if archived is None:archived=_archived_final_report(settings,day,now=now,opener=opener)
+            return _with_archived_final(report,archived)
         except (BridgeUnavailable,ValueError,TypeError,UnicodeError,HTTPError,URLError,OSError):
+            if selected==now.astimezone(JST).date() and archived is None:
+                archived=_archived_final_report(settings,day,now=now,opener=opener)
+            if archived:
+                base=stored or validate_stage_feed({"ok":True,"schema":SCHEMA,"date":day,"early":[],"final":[]},day,now=now)
+                return _with_archived_final(base,archived)
             if stored is None:raise BridgeUnavailable("Stage mail unavailable") from None
     return stored
