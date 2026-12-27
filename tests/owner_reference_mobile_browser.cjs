@@ -115,10 +115,22 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
           constructor(...args){super(...(args.length?args:['2026-11-07T01:00:00Z']));}
           static now(){return RealDate.parse('2026-11-07T01:00:00Z');}
         };
-        window.fetch=async url=>({ok:true,json:async()=>url.startsWith('/api/owner-preday-forecast')
+        window.oddsCalls=0;
+        window.fetch=async url=>{
+          if(url.startsWith('/api/jra/selected-race-card-link?')){
+            window.oddsCalls++;
+            return {ok:true,json:async()=>({version:'owner-jra-race-link-resolver-1',date:markData.reference.date,track:'東京',race:12,officialLinkFound:true,
+              officialRacecardUrl:'https://www.jra.go.jp/JRADB/accessD.html?CNAME=synthetic-test'})};
+          }
+          if(url.startsWith('/api/jra/selected-race-win-odds?')){
+            window.oddsCalls++;
+            return {ok:true,json:async()=>({version:'owner-jra-win-odds-v1',date:markData.reference.date,track:'東京',race:12,readAt:'10:00',
+              displayOnly:true,officialFreshnessVerified:false,odds:[{number:2,odds:'3.2'},{number:4,odds:'12.3'}]})};
+          }
+          return {ok:true,json:async()=>url.startsWith('/api/owner-preday-forecast')
           ?{available:false,forecast:null,predayMarkReferenceEnabled:true,predayMailCalendarEnabled:false,scoreReferenceEnabled:true}
           :url.startsWith('/api/owner-score-reference?')?scoreDoc
-          :url.startsWith('/api/owner-preday-mark-reference?')?markData:{available:false}});
+          :url.startsWith('/api/owner-preday-mark-reference?')?markData:{available:false}};};
       },{markData,scoreDoc});
       const forecastJS=execFileSync('python',['-c','from scripts.owner_preday_forecast_ui import JS; print(JS)'],{encoding:'utf8'});
       await markPage.addScriptTag({content:forecastJS});
@@ -171,6 +183,17 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
       assert.equal(await markPage.locator('.arc-original-mail-formation').getAttribute('open'),null);
       assert.match(await adaptiveCard.textContent(),/発走前に固定された変更案のみ結果の参考比較対象/);
       assert.ok(await markPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'six grade layout at '+width);
+      assert.equal(await markPage.evaluate(()=>window.oddsCalls),0,'no automatic odds requests');
+      const beforeOdds=await markPage.locator('.arc-mark-bet').textContent();
+      await markPage.getByRole('button',{name:'単勝オッズを確認（JRA）'}).click();
+      await markPage.locator('.arc-win-odds-grid').waitFor({timeout:10000});
+      assert.match(await markPage.locator('.arc-win-odds-grid').textContent(),/2番 3.2倍/);
+      assert.match(await markPage.locator('.arc-win-odds-grid').textContent(),/4番 12.3倍/);
+      assert.equal(await markPage.locator('.arc-mark-bet').textContent(),beforeOdds,'odds never modify formation');
+      assert.equal(await markPage.evaluate(()=>window.oddsCalls),2);
+      await markPage.locator('#fpMarkRaces button').nth(10).click();
+      assert.equal(await markPage.locator('.arc-win-odds-grid').count(),0,'no cross-race odds');
+      assert.ok(await markPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
       await markPage.close();
       // Actual staged JS with synthetic Japanese candidate names, before horse numbers exist.
       const earlyPage=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
