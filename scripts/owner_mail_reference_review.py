@@ -181,6 +181,8 @@ def validate_archive_reply(raw, stage, day, *, now):
                     raise MailReferenceUnavailable("Invalid final index timestamp")
         record = {"track":s["track"], "race":s["race"], "lockedAt":locked,
                   "off":off,"tickets":tickets,"signature":item["signature"]}
+        if final:
+            record["paddock"] = tuple(s["paddock"])
         if "adaptive" in s:
             record["adaptiveTickets"] = _adaptive_tickets(s,tickets,field or 18,final)
         records.append(record)
@@ -230,6 +232,22 @@ def _coverage_reason(candidate, tickets, matched):
         else:
             reasons.add("order_missing")
     return reasons.pop() if len(reasons) == 1 else "multiple_results"
+
+
+def _pool_coverage(candidate, tickets, paddock=None):
+    """Retrospective capture of the actual podium by the sealed candidate pool.
+
+    Only an unambiguous displayed podium is counted. No missing result is a
+    loss, and no post-race change to the frozen formation is made.
+    """
+    podiums = candidate["trifectaCandidates"]
+    if len(podiums) != 1:
+        return None, None
+    podium = set(podiums[0]["ticket"])
+    pool = {n for ticket in tickets for n in ticket}
+    covered = len(podium & pool)
+    outside = sorted((podium & set(paddock)) - pool) if paddock is not None else None
+    return covered, outside
 
 
 def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=None,
@@ -294,7 +312,8 @@ def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=N
             row[stage] = None if r is None else {
                 "points":len(r["tickets"]),
                 "status":"result_pending" if r["off"] < now else "race_not_started",
-                "candidateHit":None,"candidateReturnedYen":None,"coverageReason":None}
+                "candidateHit":None,"candidateReturnedYen":None,"coverageReason":None,
+                "podiumCovered":None,"paddockOutsidePodium":None}
             if r is not None and "adaptiveTickets" in r:
                 row[stage]["adaptive"] = {
                     "points":len(r["adaptiveTickets"]),"status":row[stage]["status"],
@@ -336,9 +355,11 @@ def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=N
                 if not r["lockedAt"] < displayed < now:
                     row[stage]["status"] = "timing_pending"
                     continue
+                covered, outside = _pool_coverage(candidate,r["tickets"],r.get("paddock"))
                 row[stage].update(status="candidate_compared",candidateHit=matched>0,
                                   candidateReturnedYen=amount,
-                                  coverageReason=_coverage_reason(candidate,r["tickets"],matched))
+                                  coverageReason=_coverage_reason(candidate,r["tickets"],matched),
+                                  podiumCovered=covered,paddockOutsidePodium=outside)
                 if "adaptiveTickets" in r:
                     alt_matched, alt_amount = _comparison(candidate,day,*k,r["adaptiveTickets"])
                     row[stage]["adaptive"].update(status="candidate_compared",

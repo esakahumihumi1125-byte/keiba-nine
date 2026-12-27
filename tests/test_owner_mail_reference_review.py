@@ -10,7 +10,7 @@ from unittest.mock import Mock
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from owner_mail_reference_review import (
     validate_archive_reply, read_reference_archives, review_mail_reference_batch,
-    MailReferenceUnavailable, KINDS, VERSION, _coverage_reason,
+    MailReferenceUnavailable, KINDS, VERSION, _coverage_reason, _pool_coverage,
 )
 from owner_mail_bridge import BRIDGE_URL, BRIDGE_TOKEN
 from owner_research79_archive_reference import ArchiveReviewChanged
@@ -76,6 +76,8 @@ class MailReferenceReviewTests(unittest.TestCase):
         self.assertEqual(pre["points"],4)
         self.assertTrue(pre["candidateHit"])
         self.assertEqual(pre["coverageReason"],"hit")
+        self.assertIsNone(pre["podiumCovered"],"dead heat excluded from pool counts")
+        self.assertIsNone(final["paddockOutsidePodium"])
         self.assertGreater(pre["candidateReturnedYen"],0)
         self.assertFalse(final["candidateHit"])
         self.assertEqual(final["coverageReason"],"candidate_missing")
@@ -86,6 +88,30 @@ class MailReferenceReviewTests(unittest.TestCase):
         self.assertEqual(report["newJrdbRequests"],0)
         self.assertNotIn("signature",json.dumps(report))
         self.assertNotIn("tickets",json.dumps(report))
+
+    def test_pool_comparison_uses_only_preoff_candidates_and_paddock(self):
+        old, late = receipt("preday"), receipt("final")
+        late["snapshot"]["paddock"] = [7,3,4]
+        archives = decoded([old],[late])
+        before = copy.deepcopy(archives)
+        def clear_result(url,day,track,race):
+            html = source().replace("<tr><td>3</td><td>5</td></tr>","")
+            html = html.replace("<tr><th>3連複</th><td>5-7-8</td><td>5,510円</td><td>24番人気</td></tr>","")
+            html = html.replace("<tr><th>3連単</th><td>7-8-5</td><td>48,920円</td><td>158番人気</td></tr>","")
+            report = parse_public_result_candidate(html,url,day,track,race)
+            report["sourceReadCount"] = 1
+            return report
+        probe = Mock(side_effect=clear_result)
+        report = review_mail_reference_batch({},DAY,now=NOW,
+            read=lambda *a,**k:archives,resolve=links,probe=probe)
+        pre,final=(report["races"][0][s] for s in ("preday","final"))
+        self.assertEqual((pre["podiumCovered"],final["podiumCovered"]),(3,0))
+        self.assertIsNone(pre["paddockOutsidePodium"])
+        self.assertEqual(final["paddockOutsidePodium"],[7])
+        self.assertEqual(archives,before)
+        probe.assert_called_once()
+        self.assertEqual(_pool_coverage({"trifectaCandidates":[{"ticket":[1,2,3]}]},
+            {(1,2,4)},[1,3,5]),(2,[3]))
 
     def test_coverage_reason_is_exclusive_for_frozen_tickets(self):
         tickets = {(1,2,3),(1,3,2),(2,1,3),(2,3,1)}
@@ -144,6 +170,7 @@ class MailReferenceReviewTests(unittest.TestCase):
             read=lambda *a,**k:archives,resolve=resolve)
         self.assertEqual(report["races"][0]["preday"]["status"],"race_not_started")
         self.assertIsNone(report["races"][0]["preday"]["candidateReturnedYen"])
+        self.assertIsNone(report["races"][0]["preday"]["podiumCovered"])
         self.assertIsNone(report["races"][0]["final"])
         resolve.assert_not_called()
         empty=review_mail_reference_batch({},DAY,now=NOW,read=lambda *a,**k:decoded(),
