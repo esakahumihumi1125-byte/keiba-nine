@@ -3771,13 +3771,14 @@ def create_app(settings=None):
                     logging.warning('KEIBA_WORKOUT_LOCK=unavailable')
                 report['workoutOrderReceiptCount'] = len(
                     report['workoutOrderReceipts'])
-                # Store only derived, versioned research observations. Fresh
-                # server clock, independent HMAC, no extra provider calls.
+                # Store only derived, versioned research observations of the
+                # same source at the final prestart gate (no reads after it).
+                # Independent HMAC, no extra provider or clock calls.
                 report['factorObservationReceipts'] = []
                 if 'sevenFactorCoverage' in report:
                     try:
                         report['factorObservationReceipts'] = issue_factor_captures(
-                            report, signing_secret, datetime.fromisoformat(_now_in_jst()))
+                            report, signing_secret, final_prestart_checked_at)
                     except (FactorCaptureError, CoverageError, ValueError,
                             TypeError, KeyError, ArithmeticError):
                         logging.warning('KEIBA_FACTOR_OBSERVATIONS=unavailable')
