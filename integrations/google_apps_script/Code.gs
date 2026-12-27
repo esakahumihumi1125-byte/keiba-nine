@@ -1047,8 +1047,14 @@ function doPost(e) {
     check = 'token_mismatch';
     if (!keibaSecureCompare_(body.token, token)) throw new Error('Unauthorized');
     check = 'action_invalid';
-    if (!['read', 'preday_calendar', 'preday_mark_reference', 'sokaku_calendar', 'wakusoku_reference', 'stage_forecasts', 'archive_read', 'archive_write'].includes(body.action))
+    if (!['read', 'preday_calendar', 'preday_mark_reference', 'sokaku_calendar', 'wakusoku_reference', 'stage_forecasts', 'archive_read', 'archive_write', 'mail_result_review'].includes(body.action))
       throw new Error('Unauthorized');
+    if (body.action === 'mail_result_review') {
+      if(Object.keys(body).sort().join(',')!=='action,date,token')throw new Error('Bad result mail request');
+      check='result_mail_review';
+      const report=arcResultMailComparison_(body.date,new Date());
+      return ContentService.createTextOutput(JSON.stringify(report)).setMimeType(ContentService.MimeType.JSON);
+    }
     if (body.action === 'stage_forecasts') {
       const now = new Date();
       if(Object.keys(body).sort().join(',')!=='action,date,token'||!keibaPredayCalendarDayAllowed_(body.date,now,3))throw new Error('Bad stage date');
@@ -1114,4 +1120,141 @@ function doPost(e) {
   }
   return ContentService.createTextOutput(JSON.stringify(outgoing))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+
+/**
+ * Result-mail comparison: optional, read-only inside the owner's Google account.
+ * No mail text, raw JRDB indices, horse names, result combinations or odds leave GAS.
+ * A unique non-refund result must agree with the first three finish rows.
+ * The projection is research only and never certifies JRA settlement.
+ */
+function arcResultSubject_(subject) {
+  const m=String(subject||'').normalize('NFKC').match(/^\[jrdb-news\.\d+\]\s*【成績】\s*(20\d\d)年\s*(\d{1,2})月\s*(\d{1,2})日\s*\([日月火水木金土]\)\s*(\d+)回(札幌|函館|福島|新潟|東京|中山|中京|京都|阪神|小倉)\s*(\d+)日目\s*$/i);
+  if(!m)return null;
+  const day=m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');
+  return arcArchiveDateValid_(day,false)?{day,meeting:Number(m[4]),track:m[5],meetingDay:Number(m[6])}:null;
+}
+function arcResultMailRows_(body,meta,received) {
+  const lines=String(body||'').normalize('NFKC').split(/\r?\n/);
+  if(lines.length>1800||!Number.isFinite(received))return [];
+  const header=/^\s*(20\d\d)年\s*(\d{1,2})月\s*(\d{1,2})日\s*\([日月火水木金土]\)\s*(\d+)回(札幌|函館|福島|新潟|東京|中山|中京|京都|阪神|小倉)\s*(\d+)日目\s*([01]?\d|2[0-3]):([0-5]\d)発走\s*$/;
+  const raceLine=/^\s*([1-9]|1[0-2])R(?:\s|$)/;
+  const payoutLine=/^\s*3連単\s*:\s*(\d{1,2})\s*-\s*(\d{1,2})\s*-\s*(\d{1,2})\s+([0-9,]+)円\s*$/;
+  const finishLine=/^\s*[◎○▲注△☆×\s]*([1-9]|1[0-8])\s+\|\s*([1-8])\s*\|\s*(\d{1,2})(?:\s|$)/;
+  const found=new Map(),duplicates=new Set();
+  let part=null;
+  function finish(){
+    if(!part||!part.race)return;
+    const key=part.race;
+    if(found.has(key)||duplicates.has(key)){found.delete(key);duplicates.add(key);return;}
+    duplicates.add(key);
+    if(!part.valid||part.refund||part.payouts.length!==1||!part.table||!part.payoutHeader)return;
+    const order=[1,2,3].map(n=>part.finish[n]?.length===1?part.finish[n][0]:null);
+    const paid=part.payouts[0];
+    if(order.some(n=>n===null)||new Set(order).size!==3||order.some((n,i)=>n!==paid.order[i]))return;
+    found.set(key,{race:key,track:meta.track,off:part.off,received,order,amount:paid.amount});
+  }
+  for(const line of lines){
+    const m=line.match(header);
+    if(m){
+      finish();
+      const d=m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');
+      const off=Date.parse(d+'T'+m[7].padStart(2,'0')+':'+m[8]+':00+09:00');
+      part={valid:d===meta.day&&Number(m[4])===meta.meeting&&m[5]===meta.track&&Number(m[6])===meta.meetingDay&&Number.isFinite(off)&&off<received,
+        off,race:null,table:false,payoutHeader:false,refund:false,finish:{},payouts:[]};
+      continue;
+    }
+    if(!part)continue;
+    const r=line.match(raceLine);
+    if(r){if(part.race!==null)part.valid=false;else part.race=Number(r[1]);continue;}
+    if(!part.race)continue;
+    // Fail closed for withdrawals, dead heats, refund/non-runners and unusual results.
+    if(/返還|同着|不成立|取消|除外|競走中止|失格/.test(line)&&!part.payoutHeader)part.refund=true;
+    if(/^\s*IDM本\s+着\s+枠\s+馬\s+馬名/.test(line)){part.table=true;continue;}
+    if(/払戻情報/.test(line)){part.payoutHeader=true;continue;}
+    if(part.payoutHeader){
+      if(/^\s*3連単\s*:/.test(line)){
+        const p=line.match(payoutLine);
+        if(!p){part.valid=false;continue;}
+        const order=p.slice(1,4).map(Number),amount=Number(p[4].replace(/,/g,''));
+        if(order.some(n=>n<1||n>18)||new Set(order).size!==3||!Number.isSafeInteger(amount)||amount<100||amount>1000000000||amount%10!==0){part.valid=false;continue;}
+        part.payouts.push({order,amount});
+      }
+      if(/^\s*(?:返還|不成立|同着)/.test(line))part.refund=true;
+    }else if(part.table){
+      const p=line.match(finishLine);
+      if(p){const n=Number(p[1]),horse=Number(p[3]);if(horse<1||horse>18){part.valid=false;continue;}
+        (part.finish[n]||(part.finish[n]=[])).push(horse);}
+    }
+  }
+  finish();
+  return [...found.values()];
+}
+function arcResultPlan_(formation, result, off, locked) {
+  if(!formation||![formation.first,formation.second,formation.third].every(a=>Array.isArray(a)&&a.length&&new Set(a).size===a.length&&a.every(n=>Number.isInteger(n)&&n>=1&&n<=18)))throw new Error('Invalid saved reference plan');
+  const points=formation.first.reduce((n,a)=>n+formation.second.reduce((s,b)=>s+formation.third.filter(c=>a!==b&&a!==c&&b!==c).length,0),0);
+  if(points!==formation.points||points<1||points>48)throw new Error('Invalid saved reference points');
+  const value={points,status:'result_pending',candidateHit:null,candidateReturnedYen:null};
+  if(!result||!Number.isFinite(off)||!Number.isFinite(locked)||locked>=off||off!==result.off||result.received<=off)return value;
+  const [a,b,c]=result.order, hit=formation.first.includes(a)&&formation.second.includes(b)&&formation.third.includes(c);
+  return {points,status:'candidate_compared',candidateHit:hit,candidateReturnedYen:hit?result.amount:0};
+}
+function arcResultMailComparison_(day,now) {
+  // Requires explicit owner opt-in. Read-only; no trigger changes or record writes.
+  if(PropertiesService.getScriptProperties().getProperty('ARC_MAIL_RESULT_REVIEW_ENABLED')!=='1')
+    return {ok:false,schema:'arc-mail-result-comparison-v1',date:day,code:'disabled'};
+  const today=keibaDate_(now),delta=(Date.parse(today)-Date.parse(day))/86400000;
+  if(!arcArchiveDateValid_(day,false)||!Number.isInteger(delta)||delta<0||delta>366)
+    throw new Error('Bad result mail date');
+  const pre=arcArchiveRead_('referencePreday',day), fin=arcArchiveRead_('referenceFinal',day);
+  const rows=new Map();
+  for(const [stage,receipts] of [['preday',pre],['final',fin]])
+    for(const receipt of receipts){
+      const s=receipt.snapshot,key=s.track+':'+s.race;
+      if(!rows.has(key))rows.set(key,{track:s.track,race:s.race,preday:null,final:null});
+      if(rows.get(key)[stage]!==null)throw new Error('Duplicate saved race');
+      rows.get(key)[stage]=s;
+    }
+  const results=new Map(),venueVersions=new Map(),venueConflicts=new Set();
+  if(rows.size){
+    const start=Math.floor(Date.parse(day+'T00:00:00+09:00')/1000),end=start+2*86400;
+    const threads=GmailApp.search('from:jrdb@jrdb.com subject:成績 after:'+start+' before:'+end,0,30);
+    if(threads.length>=30)throw new Error('Ambiguous result messages');
+    let seen=0;
+    for(const thread of threads)for(const message of thread.getMessages()){
+      if(++seen>80)throw new Error('Too many result messages');
+      const sender=String(message.getFrom()||'').trim().toLowerCase(),addr=sender.match(/<([^<>]+)>$/);
+      if((addr?addr[1]:sender)!=='jrdb@jrdb.com')continue;
+      const meta=arcResultSubject_(message.getSubject()),received=message.getDate().valueOf();
+      if(!meta||meta.day!==day||received<start*1000||received>=end*1000||received>now.valueOf())continue;
+      const parsed=arcResultMailRows_(message.getPlainBody(),meta,received);
+      const version=JSON.stringify(parsed.map(r=>[r.race,r.off,r.order,r.amount]).sort((a,b)=>a[0]-b[0]));
+      if(venueVersions.has(meta.track)&&venueVersions.get(meta.track)!==version)venueConflicts.add(meta.track);
+      venueVersions.set(meta.track,version);
+      for(const r of parsed)results.set(r.track+':'+r.race,r);
+    }
+  }
+  const output=[];
+  for(const row of rows.values()){
+    const projected={track:row.track,race:row.race,preday:null,final:null};
+    const result=venueConflicts.has(row.track)?null:results.get(row.track+':'+row.race);
+    for(const stage of ['preday','final']){
+      const s=row[stage];if(!s)continue;
+      const off=Date.parse(s.scheduledOffAt),locked=Date.parse(s.lockedAt);
+      const p=arcResultPlan_(s.formation,result,off,locked);
+      // Only the saved points, hit flag and derived return leave GAS.
+      if(s.adaptive)p.adaptive=arcResultPlan_(s.adaptive.formation,result,off,locked);
+      projected[stage]=p;
+    }
+    output.push(projected);
+  }
+  return {ok:true,schema:'arc-mail-result-comparison-v1',date:day,source:'jrdb_result_mail',
+    savedCounts:{preday:pre.length,final:fin.length},races:output};
+}
+function enableArcResultMailReview(){
+  PropertiesService.getScriptProperties().setProperty('ARC_MAIL_RESULT_REVIEW_ENABLED','1');
+}
+function disableArcResultMailReview(){
+  PropertiesService.getScriptProperties().deleteProperty('ARC_MAIL_RESULT_REVIEW_ENABLED');
 }

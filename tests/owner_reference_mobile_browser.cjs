@@ -392,6 +392,26 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.equal(await page.locator('#arcReferenceHero').isVisible(),false);
       assert.equal(await page.locator('#arcOfficialHero').isVisible(),true);
       assert.equal(await page.locator('#arcReferenceHeroSummary .stat').count(),0);
+      const olderDay=new Date(Date.now()+9*3600000-30*86400000).toISOString().slice(0,10);
+      await page.evaluate(day=>{
+        document.getElementById('day').value=day;
+        document.getElementById('day').onchange();
+        window.fetch=async url=>{
+          if(url!=='/api/owner-mail-result-comparison?date='+day)throw Error('Unexpected result source');
+          return {ok:true,json:async()=>({version:'arc-mail-result-comparison-v1',date:day,source:'jrdb_result_mail',
+            researchOnly:true,officialJraVerified:false,settlementReady:false,actualPurchase:false,
+            changesExistingReceipts:false,newJrdbRequests:0,savedCounts:{preday:1,final:1},races:[
+             {track:'阪神',race:1,preday:{points:4,status:'candidate_compared',candidateHit:false,candidateReturnedYen:0},
+               final:{points:4,status:'candidate_compared',candidateHit:true,candidateReturnedYen:2500}}
+            ]})};
+        };
+      },olderDay);
+      await page.locator('#arcMailResultReview').click();
+      await page.locator('#arcReferenceHero').waitFor({state:'visible'});
+      assert.equal(await page.locator('#arcReferenceHeroSummary .stat strong').first().textContent(),'+¥2,100');
+      assert.match(await page.locator('#arcReferenceHeroCoverage').textContent(),/JRDB成績メール・JRA公式未照合/);
+      assert.match(await page.locator('#arcMailSummary').textContent(),/敗因の詳細は未集計/);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
 
       const win5=JSON.parse(execFileSync('python',['-c','import json; from scripts.owner_win5_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'],{encoding:'utf8'}));
       const win5Page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});

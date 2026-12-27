@@ -11,6 +11,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from owner_mail_reference_review import (
     validate_archive_reply, read_reference_archives, review_mail_reference_batch,
     MailReferenceUnavailable, KINDS, VERSION, _coverage_reason, _pool_coverage,
+    read_mail_result_comparison,
 )
 from owner_mail_bridge import BRIDGE_URL, BRIDGE_TOKEN
 from owner_research79_archive_reference import ArchiveReviewChanged
@@ -258,6 +259,42 @@ class MailReferenceReviewTests(unittest.TestCase):
         with self.assertRaises(MailReferenceUnavailable):
             read_reference_archives({**settings,"KEIBA_RENDER_PRIVATE_ONLY":"0"},DAY,now=NOW,opener=opener)
 
+
+    def test_result_mail_projection_is_opt_in_read_only_and_rejects_raw_data(self):
+        settings={"KEIBA_RENDER_PRIVATE_ONLY":"1",BRIDGE_URL:
+            "https://script.google.com/macros/s/AKfycABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmno/exec",
+            BRIDGE_TOKEN:"synthetic-token-0123456789ABCDEFG"}
+        raw={"ok":True,"schema":"arc-mail-result-comparison-v1","date":DAY,
+             "source":"jrdb_result_mail","savedCounts":{"preday":1,"final":0},
+             "races":[{"track":"京都","race":8,"preday":{"points":4,
+                "status":"candidate_compared","candidateHit":True,"candidateReturnedYen":12340},
+                "final":None}]}
+        class Response:
+            def __init__(self,doc):self.doc=doc
+            def __enter__(self):return self
+            def __exit__(self,*_):return False
+            def read(self,n):return json.dumps(self.doc).encode()
+        def check(doc,now=NOW):
+            return read_mail_result_comparison(settings,DAY,now=now,
+                opener=lambda req,timeout:Response(doc))
+        result=check(raw)
+        self.assertEqual(result["source"],"jrdb_result_mail")
+        self.assertFalse(result["officialJraVerified"])
+        self.assertFalse(result["settlementReady"])
+        self.assertEqual(result["races"][0]["preday"]["candidateReturnedYen"],12340)
+        old=NOW.replace(month=12)
+        self.assertEqual(check(raw,old)["date"],DAY)
+        for change in ("source","raw","amount","count","duplicate"):
+            bad=copy.deepcopy(raw)
+            if change=="source":bad["source"]="official"
+            if change=="raw":bad["races"][0]["preday"]["finish"]=[1,2,3]
+            if change=="amount":bad["races"][0]["preday"]["candidateReturnedYen"]=0
+            if change=="count":bad["savedCounts"]["preday"]=2
+            if change=="duplicate":bad["races"].append(bad["races"][0])
+            with self.subTest(change=change),self.assertRaises(MailReferenceUnavailable):
+                check(bad)
+        with self.assertRaises(MailReferenceUnavailable):
+            check({"ok":False,"schema":"arc-mail-result-comparison-v1","date":DAY,"code":"disabled"})
 
 if __name__=="__main__":
     unittest.main()

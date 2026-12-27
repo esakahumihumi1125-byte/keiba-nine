@@ -380,3 +380,88 @@ def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=N
         "indexReadCount":index_reads,"resultReadAttempts":result_reads,
         "researchOnly":True,"officialJraVerified":False,"settlementReady":False,
         "actualPurchase":False,"changesExistingReceipts":False,"newJrdbRequests":0}
+
+
+RESULT_MAIL_SCHEMA = "arc-mail-result-comparison-v1"
+
+def read_mail_result_comparison(settings, day, *, now=None, opener=urlopen):
+    """Explicit opt-in, full-day comparison calculated inside owner's GAS.
+    This is not JRA settlement. No raw result, provider metrics or tickets.
+    """
+    now = now or datetime.now(JST)
+    if not isinstance(day,str) or not re.fullmatch(r"20\d{2}-\d{2}-\d{2}",day):
+        raise ValueError("Invalid review day")
+    selected = date.fromisoformat(day)
+    today = now.astimezone(JST).date()
+    if not today-timedelta(days=366) <= selected <= today:
+        raise ValueError("Invalid result mail date")
+    if not configured(settings):
+        raise MailReferenceUnavailable("Mail bridge unavailable")
+    payload={"action":"mail_result_review","token":settings[BRIDGE_TOKEN],"date":day}
+    request=Request(settings[BRIDGE_URL], data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type":"text/plain; charset=utf-8","Accept":"application/json"},method="POST")
+    try:
+        with opener(request, timeout=18) as response:
+            data=response.read(80001)
+        if len(data)>80000:
+            raise ValueError()
+        report=json.loads(data.decode("utf-8"))
+    except (HTTPError,URLError,OSError,UnicodeError,ValueError):
+        raise MailReferenceUnavailable("Result mail review unavailable") from None
+    if (type(report) is not dict or set(report)!={"ok","schema","date","source","savedCounts","races"}
+            or report["ok"] is not True or report["schema"]!=RESULT_MAIL_SCHEMA
+            or report["date"]!=day or report["source"]!="jrdb_result_mail"
+            or type(report["races"]) is not list or len(report["races"])>36
+            or type(report["savedCounts"]) is not dict or set(report["savedCounts"])!=set(KINDS)):
+        raise MailReferenceUnavailable("Result mail review not enabled or invalid")
+    seen=set()
+    counts={s:0 for s in KINDS}
+    def validate_plan(p,outer=False):
+        keys={"points","status","candidateHit","candidateReturnedYen"}
+        if (type(p) is not dict or set(p)-({"adaptive"} if outer else set())!=keys
+                or type(p["points"]) is not int or not 1<=p["points"]<=48
+                or p["status"] not in ("candidate_compared","result_pending")):
+            raise MailReferenceUnavailable("Invalid result mail plan")
+        hit,returned=p["candidateHit"],p["candidateReturnedYen"]
+        compared=p["status"]=="candidate_compared"
+        if compared:
+            if (type(hit) is not bool or type(returned) is not int or
+                    not 0<=returned<=1_000_000_000 or returned%10 or
+                    (hit and returned<100) or (not hit and returned!=0)):
+                raise MailReferenceUnavailable("Invalid result mail amounts")
+        elif hit is not None or returned is not None:
+            raise MailReferenceUnavailable("Uncompared mail result")
+        if outer:
+            if "adaptive" in p:
+                validate_plan(p["adaptive"])
+                if p["adaptive"]["status"]!=p["status"]:
+                    raise MailReferenceUnavailable("Inconsistent result mail stage")
+                if compared and hit and p["adaptive"]["candidateHit"] and returned!=p["adaptive"]["candidateReturnedYen"]:
+                    raise MailReferenceUnavailable("Inconsistent result mail payout")
+    for row in report["races"]:
+        if (type(row) is not dict or set(row)!={"track","race","preday","final"}
+                or row["track"] not in TRACKS or type(row["race"]) is not int or
+                not 1<=row["race"]<=12 or (row["track"],row["race"]) in seen or
+                all(row[s] is None for s in KINDS)):
+            raise MailReferenceUnavailable("Invalid result mail race")
+        seen.add((row["track"],row["race"]))
+        hits=[]
+        for stage in KINDS:
+            p=row[stage]
+            if p is None:
+                continue
+            counts[stage]+=1
+            validate_plan(p,True)
+            for plan in [p]+([p["adaptive"]] if "adaptive" in p else []):
+                if plan["candidateHit"] is True:
+                    hits.append(plan["candidateReturnedYen"])
+        if len(set(hits))>1:
+            raise MailReferenceUnavailable("Inconsistent race payout")
+    if (len({k[0] for k in seen})>3 or any(type(report["savedCounts"][s]) is not int or
+            report["savedCounts"][s]!=counts[s] for s in KINDS)):
+        raise MailReferenceUnavailable("Invalid result mail totals")
+    report["races"].sort(key=lambda r:(TRACKS.index(r["track"]),r["race"]))
+    return {"version":RESULT_MAIL_SCHEMA,"date":day,"source":"jrdb_result_mail",
+        "races":report["races"],"savedCounts":counts,
+        "researchOnly":True,"officialJraVerified":False,"settlementReady":False,
+        "actualPurchase":False,"changesExistingReceipts":False,"newJrdbRequests":0}

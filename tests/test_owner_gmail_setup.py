@@ -110,8 +110,9 @@ class SetupTests(unittest.TestCase):
         self.assertIn("function keibaReadPredayCalendar_", code)
         self.assertIn("function keibaReadStageForecast_", code)
         self.assertIn("function enableArcReferenceArchive()", code)
-        self.assertLessEqual(len(code), 65536)
-        self.assertIn("code.length>65536", call(app, "/owner-gmail-setup.js")["body"].decode())
+        self.assertIn("function enableArcResultMailReview()", code)
+        self.assertLessEqual(len(code), 98304)
+        self.assertIn("code.length>98304", call(app, "/owner-gmail-setup.js")["body"].decode())
         self.assertNotIn(SETTINGS["KEIBA_OWNER_PASSWORD"], code)
 
 
