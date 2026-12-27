@@ -10,7 +10,7 @@ from unittest.mock import Mock
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from owner_mail_reference_review import (
     validate_archive_reply, read_reference_archives, review_mail_reference_batch,
-    MailReferenceUnavailable, KINDS, VERSION,
+    MailReferenceUnavailable, KINDS, VERSION, _coverage_reason,
 )
 from owner_mail_bridge import BRIDGE_URL, BRIDGE_TOKEN
 from owner_research79_archive_reference import ArchiveReviewChanged
@@ -75,8 +75,10 @@ class MailReferenceReviewTests(unittest.TestCase):
         pre,final=(report["races"][0][s] for s in ("preday","final"))
         self.assertEqual(pre["points"],4)
         self.assertTrue(pre["candidateHit"])
+        self.assertEqual(pre["coverageReason"],"hit")
         self.assertGreater(pre["candidateReturnedYen"],0)
         self.assertFalse(final["candidateHit"])
+        self.assertEqual(final["coverageReason"],"candidate_missing")
         self.assertEqual(final["candidateReturnedYen"],0)
         self.assertFalse(report["officialJraVerified"])
         self.assertFalse(report["settlementReady"])
@@ -84,6 +86,21 @@ class MailReferenceReviewTests(unittest.TestCase):
         self.assertEqual(report["newJrdbRequests"],0)
         self.assertNotIn("signature",json.dumps(report))
         self.assertNotIn("tickets",json.dumps(report))
+
+    def test_coverage_reason_is_exclusive_for_frozen_tickets(self):
+        tickets = {(1,2,3),(1,3,2),(2,1,3),(2,3,1)}
+        for podium,matched,reason in (
+                ([1,2,3],1,"hit"),([1,2,4],0,"candidate_missing"),
+                ([3,1,2],0,"winner_missing")):
+            with self.subTest(podium=podium):
+                self.assertEqual(_coverage_reason(
+                    {"trifectaCandidates":[{"ticket":podium}]},tickets,matched),reason)
+        narrow = {(1,2,3),(2,1,3)}
+        self.assertEqual(_coverage_reason({"trifectaCandidates":[{"ticket":[1,3,2]}]},
+                         narrow,0),"order_missing")
+        tie = {"trifectaCandidates":[{"ticket":[3,1,2]},{"ticket":[1,3,2]}]}
+        self.assertEqual(_coverage_reason(tie,narrow,0),"multiple_results")
+        self.assertEqual(_coverage_reason(tie,tickets,1),"hit")
 
     def test_signed_adaptive_projection_compared_separately_on_same_result(self):
         pre = receipt("preday",picks=[7,8,2,3,4,5])
@@ -118,6 +135,7 @@ class MailReferenceReviewTests(unittest.TestCase):
         report=review_mail_reference_batch({},DAY,now=EARLY,read=lambda *a,**k:earlier)
         self.assertEqual(report["races"][0]["preday"]["adaptive"]["status"],"race_not_started")
         self.assertIsNone(report["races"][0]["preday"]["adaptive"]["candidateReturnedYen"])
+        self.assertIsNone(report["races"][0]["preday"]["adaptive"]["coverageReason"])
 
     def test_absent_and_unstarted_are_not_losses_and_no_source_read(self):
         archives=decoded([receipt("preday")],now=EARLY)
@@ -143,6 +161,7 @@ class MailReferenceReviewTests(unittest.TestCase):
             for s in ("preday","final"):
                 self.assertEqual(report["races"][0][s]["status"],state)
                 self.assertIsNone(report["races"][0][s]["candidateReturnedYen"])
+                self.assertIsNone(report["races"][0][s]["coverageReason"])
         def earlier(*args):
             c=candidate(*args);c["displayedPostTime"]="13:30";return c
         report=review_mail_reference_batch({},DAY,now=NOW,read=lambda *a,**k:archives,
