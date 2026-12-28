@@ -21,6 +21,13 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <section class="arc-total" id="arcOfficialHero">__ARC_OWNER_HERO_HORSE__<h2>本日の仮想収支</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p><button type="button" id="arcOfficialHeroRefresh">保存済み参考予想を照合</button></section>
 <button type="button" id="arcMailResultReview" class="arc-result-mail-button">JRDB成績メールで照合</button><section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="arcResultRacePicker" class="arc-result-race-picker" hidden><label for="arcResultRace">選択R</label><select id="arcResultRace"><option value="">全R</option></select></div><div id="races"></div></section><section class="arc-paddock-effect arc-method-analysis" id="arcMethodAnalysis" aria-labelledby="arcMethodHeading"><h2 id="arcMethodHeading">予想方法の比較</h2><div class="arc-method-controls"><button type="button" id="arcAnalysisDay" aria-pressed="true">選択日</button><button type="button" id="arcAnalysisWeek" aria-pressed="false">直近7日間</button></div><div class="arc-method-filter"><label for="arcAnalysisCohort">比較対象</label><select id="arcAnalysisCohort"><option value="paired">両段階を照合できた同一R</option><option value="strict">両段階に可変案がある同一R</option></select></div><p id="arcAnalysisStatus" role="status" class="muted">結果照合後、同じレースで比較できます。</p><div id="arcAnalysisTable"></div><p id="arcAnalysisNotes" class="muted"></p><h3>敗因の自動集計</h3><div id="arcFailureBreakdown"></div><p class="muted">方式ごとの全保存Rを個別集計（上の同一R比較とは別）。ARCは可変案がないRでは原案を使用。未照合は不的中に含めません。</p><h3>原案→可変案の検証</h3><div id="arcChangeDiagnostics"></div><p class="muted">発走前に可変案が固定された同じRのみ。前情・直前は別集計。</p><h3>前情→直前の成績変動</h3><div id="arcStageTransitions"></div><p class="muted">上の同一R・期間・比較対象と同じ集計。直前の総合情報反映による結果の差であり、個別馬の点数・パドック単独の効果は判定できません。</p><details class="arc-failure-details" id="arcStageTransitionDetails" hidden><summary>直前で変わったレース一覧</summary><div class="arc-method-filter"><label for="arcStageTransitionMethod">方式</label><select id="arcStageTransitionMethod"><option value="arc">ARC（可変案優先）</option><option value="jrdb">JRDB原案</option></select></div><div class="arc-method-filter"><label for="arcStageTransitionFilter">変動</label><select id="arcStageTransitionFilter"><option value="gained">外れ→的中</option><option value="lost">的中→外れ</option><option value="both_hit">両段階的中</option><option value="both_miss">両段階不的中</option><option value="coverage_resolved">候補馬漏れ解消</option><option value="coverage_lost">新たな候補馬漏れ</option><option value="all">全同一R</option></select></div><p class="muted" id="arcStageTransitionStatus" role="status"></p><div id="arcStageTransitionRows"></div></details><details class="arc-failure-details" id="arcFailureDetails"><summary>分類別・レース一覧</summary><div class="arc-method-filter"><label for="arcFailureStage">段階</label><select id="arcFailureStage"><option value="final">直前</option><option value="preday">前情</option></select></div><div class="arc-method-filter"><label for="arcFailureFilter">分類</label><select id="arcFailureFilter"><option value="candidate_missing">ARC候補馬漏れ</option><option value="winner_missing">ARC 1着候補漏れ</option><option value="order_missing">ARC 2・3着候補漏れ</option><option value="original_only">JRDBのみ的中</option><option value="adaptive_only">ARCのみ的中</option><option value="unclassified">未分類</option><option value="all">全照合R</option></select></div><p id="arcFailureDetailStatus" class="muted" role="status"></p><div id="arcFailureDetailRows"></div></details><p class="muted">分類は候補構成と結果の差です。現在のメール固定記録は全馬10項目採点を含まないため、個別項目の良否や凡走原因は判定していません。</p><p class="muted">参考仮想収支・1点100円。予想方式は変更せず、同じRだけを比較。少数の成績から長期の優劣は判断しません。</p></section><section class="arc-paddock-effect" id="arcMailReferencePanel" data-auto-mail-reference="0" aria-labelledby="arcPaddockHeading"><h2 id="arcPaddockHeading">前情・直前の参考比較</h2><div class="arc-paddock-row"><span>前情の的中率（同一R）</span><strong id="arcMailPreHit">未集計</strong><div id="arcMailPreBar" class="arc-paddock-track" aria-hidden="true"></div></div><div class="arc-paddock-row"><span>直前の的中率（同一R）</span><strong id="arcMailFinalHit">未集計</strong><div id="arcMailFinalBar" class="arc-paddock-track" aria-hidden="true"></div></div><p id="arcMailPair" class="muted">両段階の発走前固定記録と結果が必要です。未集計は0%ではありません。</p><div id="arcMailSummary"></div><p id="arcMailStatus" class="muted" role="status">前情・直前の自動保存後に確認できます。</p><button type="button" id="arcMailReview">JRA結果ページで参考照合</button><details id="arcMailDetails" hidden><summary>レース別の参考照合</summary><div id="arcMailRows"></div></details><p class="muted">JRA結果ページまたは本人用JRDB成績メールを用いた1点100円の仮想比較です。確定・返還確認前の参考値で、正式収支とは混ぜません。直前には総合印の変更も含まれ、パドック単独の効果ではありません。</p></section>
+<section id="integratedStudyPanel" class="arc-paddock-effect"><h2>10項目の研究・正式採点への進捗</h2>
+<p id="integratedStudyStatus" role="status">端末の研究記録を確認します。</p>
+<div id="integratedStudyRows"></div>
+<p class="muted">配点は承認済み素点105を100に換算（個別丸め）。調教〜馬場は保存済み研究評価、血統〜馬体重は区分別の研究資料。件数は保存／全頭資料／比較可の順で、同じRの異なる種類を足しません。比較可はJRDB暫定照合済み・必要条件が確認できるものです。別々の取得時刻の記録を馬番構成で突き合わせるだけで、同一馬の独立確認までは行いません。正式100点・JRA公式照合・自動予想には未反映です。</p>
+<details id="integratedStudyRaceDetail"><summary>選択日のR別・不足項目</summary><div id="integratedStudyRaces"></div></details>
+<p id="integratedStudyPaddock" class="muted"></p>
+</section>
 <details class="arc-failure-details arc-factor-weight-panel" id="factorWeightPanel"><summary>10項目の配点検証（研究）</summary><p id="factorWeightStatus" role="status" class="muted">この端末の発走前研究採点と照合済み成績を確認します。</p><p class="muted">research-6の保存済みS/A/B/C評価を検証。正式仕様は承認済み素点105を100に換算した参考表示です。配点は変更しません。評価順一致率は同じRの1着馬または3着内馬とその他の馬を比べた割合（同点は半分、全同点は50%）。全頭評価・全頭照合のRのみ、各Rを同じ重みで集計します。的中率・勝率・最適配点ではありません。</p><div id="factorWeightRows"></div><p class="muted">比較件数の目安（暫定）：全頭照合30R・5開催日・評価差あり20R・後期間10R以上。到達しても配点の有効性は未確定です。前・後期間は照合済み開催日を古い順に2/3と残りに分けた記述比較で、独立検証ではありません。血統・枠斤量・馬体重の別研究は研究評価点に混ぜません。</p></details>
 <details class="arc-review-admin"><summary>集計詳細・照合・設定</summary><div class="weekend-actions">
 <button id="recentSaturday" type="button">直近の土曜を確認</button>
@@ -1677,6 +1684,98 @@ function saveFactorOutcomeReview(result,requested,day){
  showFactorOutcomeHistory(day,' 今回新規 '+added+'R／初回維持 '+(seen.size-added)+'R／今回保留 '+result.pendingRaceCount+'R。');
 }
 
+// Read-only coordination of separate local research stores. Never promote an
+// aggregate cohort or historical grade to a formal prestart score.
+function integratedReadSource(lockFn,outcomeFn){
+ let locks=null,outcomes=null;
+ try{locks=lockFn();}catch(_){}
+ if(locks!==null)try{outcomes=outcomeFn(locks);}catch(_){}
+ return {locks,outcomes};
+}
+function integratedSources(){
+ return {
+  grade:integratedReadSource(factorPrestartIndex,locks=>new Map(factorOutcomeHistory(locks).rows.map(r=>[factorIdentity(r.snapshot),r]))),
+  pedigree:integratedReadSource(pedigreeLockIndex,pedigreeOutcomeIndex),
+  draw:integratedReadSource(drawLockIndex,drawOutcomeIndex),
+  staff:integratedReadSource(staffCohortLockIndex,staffCohortOutcomeIndex),
+  rotation:integratedReadSource(rotationCohortLockIndex,rotationCohortOutcomeIndex),
+  body:integratedReadSource(bodyLockIndex,bodyOutcomeIndex),
+  paddock:integratedReadSource(paddockLockIndex,paddockOutcomeIndex)
+ };
+}
+const INTEGRATED_SOURCES=['grade','grade','grade','grade','grade','pedigree','draw','staff','rotation','body'];
+function integratedCell(src,id,i){
+ if(src.locks===null)return {saved:null,full:null,compared:null,roster:null};
+ const p=src.locks.get(id)?.snapshot,o=src.outcomes?.get(id)?.snapshot;
+ if(!p)return {saved:false,full:false,compared:false,roster:null};
+ const key=INTEGRATED_SOURCES[i];
+ if(key==='grade'){
+  const n=p.horses.filter(h=>h.slots[i][0]!=='未評価').length,full=n===p.runnerCount;
+  return {saved:n>0,full,compared:src.outcomes===null?null:full&&!!o&&o.counts[i][4][0]===0,
+   roster:p.horses.map(h=>h.number).sort((a,b)=>a-b).join(',')};
+ }
+ const full=key==='rotation'?p.runners.every(r=>r[1]!=='unknown'):
+  key==='body'?p.runners.every(r=>r[2]!=='unknown'):true;
+ const contextOK=!['pedigree','draw','staff','rotation'].includes(key)||p.going!=='未確認';
+ const assignmentOK=key!=='staff'||o?.assignmentStatus==='provider_fields_match';
+ return {saved:true,full,compared:src.outcomes===null?null:full&&!!o&&contextOK&&assignmentOK,
+  roster:p.runners.map(r=>r[0]).sort((a,b)=>a-b).join(',')};
+}
+function integratedStudySummary(sources,compact){
+ const ids=new Set();
+ for(const key of new Set(INTEGRATED_SOURCES)){
+  for(const id of sources[key].locks?.keys()||[])if(!compact||id.split('|')[0]===compact)ids.add(id);
+ }
+ const factors=INTEGRATED_SOURCES.map(key=>({saved:sources[key].locks===null?null:0,
+  full:sources[key].locks===null?null:0,compared:sources[key].outcomes===null?null:0}));
+ let fullR=0,comparedR=0,mismatch=0;
+ const races=[];
+ for(const id of [...ids].sort()){
+  const cells=INTEGRATED_SOURCES.map((key,i)=>integratedCell(sources[key],id,i));
+  cells.forEach((c,i)=>{for(const k of ['saved','full','compared'])if(c[k]===true&&factors[i][k]!==null)factors[i][k]++;});
+  const rosterMatch=new Set(cells.map(c=>c.roster).filter(Boolean)).size<=1;
+  const full=rosterMatch&&cells.every(c=>c.full===true),compared=full&&cells.every(c=>c.compared===true);
+  if(!rosterMatch)mismatch++;
+  if(full)fullR++;
+  if(compared)comparedR++;
+  races.push({id,cells,rosterMatch,full,compared});
+ }
+ const hold=Object.entries(sources).filter(([,s])=>s.locks===null||s.outcomes===null).map(([key])=>key);
+ return {factors,races,fullR,comparedR,mismatch,hold};
+}
+function renderIntegratedStudy(day){
+ const host=$('integratedStudyRows'),detail=$('integratedStudyRaces'),status=$('integratedStudyStatus');
+ host.replaceChildren();detail.replaceChildren();
+ try{
+  const sources=integratedSources(),all=integratedStudySummary(sources,''),picked=integratedStudySummary(sources,day.replaceAll('-','')||'invalid');
+  const fmt=v=>v===null?'保留':String(v),counts=f=>[f.saved,f.full,f.compared].map(fmt).join(' / ');
+  status.textContent='正式100点：未評価（独立したJRA公式照合・採点校正が未完了）。選択日 '+picked.races.length+'R／累計 '+all.races.length+'R（研究保存の重複除外）。'+
+   '10項目全頭資料：選択日 '+picked.fullR+'R／累計 '+all.fullR+'R。全10項目比較可：'+picked.comparedR+'R／'+all.comparedR+'R。'+
+   (all.hold.length?' 一部記録は読取保留のため件数は確認できた範囲のみ。':'')+
+   (all.mismatch?' 馬番構成不一致 '+all.mismatch+'Rは統合対象外。':'');
+  const t=table(['項目・配点','選択日 R','累計 R'],all.factors.map((f,i)=>[
+   FACTOR_OUTCOME_NAMES[i]+' '+(100*FACTOR_STUDY_APPROVED_RAW[i]/FACTOR_STUDY_RAW_TOTAL).toFixed(2),
+   counts(picked.factors[i]),counts(f)]));
+  t.classList.add('arc-integrated-table');host.append(t);
+  for(const r of picked.races){
+   const [,track,race]=r.id.split('|'),missing=r.cells.flatMap((c,i)=>c.full===true?[]:[FACTOR_OUTCOME_NAMES[i]+(c.full===null?'（読取保留）':'')]),
+    pending=r.cells.flatMap((c,i)=>c.full===true&&c.compared!==true?[FACTOR_OUTCOME_NAMES[i]]:[]);
+   const row=el('div',undefined,'arc-failure-row');
+   row.append(el('strong',track+' '+race+'R｜全頭資料 '+r.cells.filter(c=>c.full===true).length+'/10'),
+    el('p',!r.rosterMatch?'馬番構成不一致（統合保留）':missing.length?'不足：'+missing.join('・'):'全10項目の研究資料あり','muted'));
+   if(pending.length)row.append(el('p','比較条件・照合保留：'+pending.join('・'),'muted'));
+   detail.append(row);
+  }
+  if(!picked.races.length)detail.append(el('p','選択日に確認できる研究保存記録はありません。','muted'));
+  const p=sources.paddock;
+  $('integratedStudyPaddock').textContent='パドック（別研究・配点外）：端末累計 保存 '+fmt(p.locks?.size??null)+'R／照合 '+fmt(p.outcomes?.size??null)+'R。区分研究は採点ではありません。保存後の署名再検証は未実施。';
+ }catch(_){
+  host.replaceChildren();detail.replaceChildren();
+  status.textContent='研究記録の統合表示は保留。既存記録は変更・削除しません。正式100点は未評価。';
+  $('integratedStudyPaddock').textContent='';
+ }
+}
+
 let preliminaryRequest=0;
 function clearPreliminary(){
  clearThj();
@@ -1685,7 +1784,7 @@ function clearPreliminary(){
  $('provisionalStatus').textContent='まだ照合していません。自動で成績APIは呼びません。';
  $('provisionalCheck').disabled=false;
  showFactorOutcomeHistory($('day').value);
- showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);showPedigreeOutcomes($('day').value);showStaffCohortOutcomes($('day').value);showRotationCohortOutcomes($('day').value);
+ showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);showPedigreeOutcomes($('day').value);showStaffCohortOutcomes($('day').value);showRotationCohortOutcomes($('day').value);renderIntegratedStudy($('day').value);
 }
 $('provisionalCheck').onclick=async()=>{
  const seq=++preliminaryRequest,day=$('day').value,btn=$('provisionalCheck');
@@ -1779,6 +1878,7 @@ $('provisionalCheck').onclick=async()=>{
    try{saveRotationCohortOutcomes(report.rotationStudyReview,rotationReceipts,day);}
    catch(_){showRotationCohortOutcomes(day,' 今回のローテ研究照合は保留。');}
   }else showRotationCohortOutcomes(day);
+  renderIntegratedStudy(day);
   $('provisionalStatus').textContent=source+'記録 '+expected.size+
    'Rをすべて対象にJRDB暫定着順との参考比較が完了。'+
    'この保存元以外の未固定・別保存レースは含みません。'+
@@ -3412,7 +3512,7 @@ function updateDateNavigation(){
 }
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
 showFactorOutcomeHistory($('day').value);
- showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);showPedigreeOutcomes($('day').value);showStaffCohortOutcomes($('day').value);showRotationCohortOutcomes($('day').value);
+ showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);showPedigreeOutcomes($('day').value);showStaffCohortOutcomes($('day').value);showRotationCohortOutcomes($('day').value);renderIntegratedStudy($('day').value);
 updateDateNavigation();
 $('day').onchange=(event)=>{
  resultTrack=null;resultRace=0;updateDateNavigation();
@@ -3551,4 +3651,12 @@ CSS += """
 .arc-method-table td:nth-child(2),.arc-method-table td:nth-child(3),.arc-method-table td:nth-child(4){white-space:nowrap}
 .arc-method-table .arc-method-changed{display:block;font-size:9px;color:#b9d6e9;line-height:1.3;white-space:nowrap}
 .arc-method-positive{color:#79eeb0}.arc-method-negative{color:#ffadb3}
+"""
+
+CSS += """
+.arc-integrated-table table{table-layout:fixed;width:100%;font-size:clamp(11px,3.3vw,14px)}
+.arc-integrated-table th,.arc-integrated-table td{padding:7px 3px;text-align:center;white-space:normal;overflow-wrap:anywhere}
+.arc-integrated-table th:first-child,.arc-integrated-table td:first-child{width:43%;text-align:left}
+#integratedStudyStatus,#integratedStudyPanel p{font-size:12px;line-height:1.55}
+#integratedStudyRaceDetail summary{min-height:44px;display:list-item;padding:12px 0;box-sizing:border-box}
 """
