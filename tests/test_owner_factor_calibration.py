@@ -7,6 +7,99 @@ from owner_100yen_review_ui import HTML, JS
 
 @unittest.skipUnless(shutil.which("node"), "Node needed for browser metric test")
 class FactorCalibrationTests(unittest.TestCase):
+    def test_recent_grade_order_fit_and_forward_only_discrimination(self):
+        helper=JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
+        script=r"""
+const assert=require('node:assert/strict');
+function factorIdentity(s){return s.date+'|'+s.track+'|'+s.race;}
+""" + helper + r"""
+const close=(a,b)=>assert(Math.abs(a-b)<1e-12,a+' != '+b);
+const fit=recentOrderedRates([.2,.6,.4,.1],[10,30,20,10]);
+close(fit[0],.5);close(fit[1],.5);close(fit[2],.4);close(fit[3],.1);
+const gap=recentOrderedRates([.1,null,.7,.9],[1,0,1,2]);
+for(const i of [0,2,3])close(gap[i],.65);
+assert.equal(gap[1],null);
+assert.throws(()=>recentOrderedRates([.1,.5,.7,.9],[1,0,1,2]));
+assert.throws(()=>recentOrderedRates([.1,.5,.7,.9],[1,-2,1,2]));
+const prestart=new Map(),rows=[];
+const normal=[[2,1,2,2],[2,0,0,1],[2,0,0,0],[2,0,0,0],[0,0,0,0]];
+const reverse=[[2,0,0,0],[2,0,0,0],[2,0,0,1],[2,1,2,2],[0,0,0,0]];
+const tie=[[8,1,2,3],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+assert.deepEqual(recentGradeConcordance(normal,1),{rate:1,pairs:6});
+assert.deepEqual(recentGradeConcordance(reverse,1),{rate:0,pairs:6});
+assert.deepEqual(recentGradeConcordance(normal,3),{rate:1,pairs:14});
+assert.deepEqual(recentGradeConcordance(reverse,3),{rate:0,pairs:14});
+assert.equal(recentGradeConcordance(tie,1),null);
+function add(d,r,cells=normal,opts={}){
+ const date='209901'+String(d).padStart(2,'0'),iso='2099-01-'+String(d).padStart(2,'0');
+ const p={date,track:'東京',race:r,runnerCount:opts.n||8,
+  capturedAt:opts.captured||iso+'T10:00:00+09:00',scheduledOffAt:iso+'T12:00:00+09:00'};
+ const o={date,track:p.track,race:r,runnerCount:p.runnerCount,observedAt:opts.observed||iso+'T14:00:00+09:00',
+  counts:Array.from({length:10},(_,i)=>(i===1?cells:normal).map(c=>[...c]))};
+ prestart.set(factorIdentity(p),{snapshot:p});rows.push({snapshot:o});
+}
+function populate(c){for(let d=1;d<=5;d++)for(let r=1;r<=(d<=2?3:5);r++)add(d,r,c);}
+populate(normal);
+let z=recentGradeStudy(prestart,rows);
+assert.equal(z.complete,21);assert.equal(z.tested,15);assert.equal(z.days,3);
+assert.equal(z.historyHold,3);assert.equal(z.supportHold,3);assert.equal(z.varied,15);
+assert.equal(z.inversions.win,0);assert.equal(z.inversions.top3,0);
+assert.equal(z.concordance.win.rate,1);assert.equal(z.concordance.top3.rate,1);
+assert.equal(z.concordance.win.pairs,90);assert.equal(z.concordance.top3.pairs,210);
+assert.deepEqual(z.bands[0].rates,[.5,1]);
+assert(z.metrics.win[1]<z.metrics.win[0]);close(z.metrics.win[1],z.metrics.win[2]);
+close(z.metrics.top3[1],z.metrics.top3[2]);
+const original=JSON.stringify(rows);
+assert.deepEqual(recentGradeStudy(prestart,[...rows].reverse()),z);
+assert.equal(JSON.stringify(rows),original);
+const select=recentGradeStudy(prestart,rows,new Set(['20990105|東京|1']));
+assert.equal(select.tested,1);assert.equal(select.complete,1);
+assert.equal(select.metrics.win,null);assert.equal(select.concordance.win.rate,null);
+// Reversed order is genuine counterevidence: no automatically better
+// performance claimed from forcing grades to be monotone.
+prestart.clear();rows.length=0;populate(reverse);
+z=recentGradeStudy(prestart,rows);
+assert.equal(z.inversions.win,15);assert.equal(z.inversions.top3,15);
+assert.equal(z.concordance.win.rate,0);assert.equal(z.concordance.top3.rate,0);
+close(z.metrics.win[2],z.metrics.win[0]);close(z.metrics.top3[2],z.metrics.top3[0]);
+assert(z.metrics.win[1]<z.metrics.win[2]);assert(z.metrics.top3[1]<z.metrics.top3[2]);
+// Independently calculate error from earlier observations only.
+for(const [event,col,k] of [['win',1,1],['top3',3,3]]){
+ const expected=[6,11,16].reduce((a,n)=>a+reverse.slice(0,4).reduce((sum,c)=>{
+  const p=(n*c[col]+12*k/8)/(n*c[0]+12);
+  return sum+c[col]*(1-p)**2+(c[0]-c[col])*p*p;
+ },0)/8,0)/3;
+ close(z.metrics[event][1],expected);
+}
+// A target on a later date reversed from prior data is still scored. Extra
+// future dates cannot change the metrics of the earlier selected test set.
+const selectedIds=new Set(rows.map(r=>factorIdentity(r.snapshot)));
+const before=recentGradeStudy(prestart,rows,selectedIds);
+for(let r=1;r<=5;r++)add(6,r,normal);
+assert.deepEqual(recentGradeStudy(prestart,rows,selectedIds),before);
+// Late results (including equality), a different field size, and unknown
+// grades cannot train a target. Same-day results also cannot train.
+prestart.clear();rows.length=0;
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)add(d,r,normal,{observed:'2099-01-03T10:00:00+09:00'});
+add(3,1);
+z=recentGradeStudy(prestart,rows,new Set(['20990103|東京|1']));
+assert.equal(z.tested,0);assert.equal(z.lateHold,1);assert.equal(z.metrics.win,null);
+prestart.clear();rows.length=0;
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)add(d,r,[[1,1,1,1],[1,0,1,1],[1,0,0,1],[1,0,0,0],[0,0,0,0]],{n:4});
+add(3,1);
+add(3,2,[[7,1,2,3],[0,0,0,0],[0,0,0,0],[0,0,0,0],[1,0,0,0]]);
+z=recentGradeStudy(prestart,rows,new Set(['20990103|東京|1','20990103|東京|2']));
+assert.equal(z.complete,1);assert.equal(z.tested,0);assert.equal(z.historyHold,1);
+// Four-way ties are not evidence of useful ranking; loss equals baseline.
+prestart.clear();rows.length=0;populate(tie);
+z=recentGradeStudy(prestart,rows);
+assert.equal(z.tested,15);assert.equal(z.varied,0);
+assert.equal(z.concordance.win.races,0);assert.equal(z.concordance.win.rate,null);
+close(z.metrics.win[0],z.metrics.win[1]);close(z.metrics.win[1],z.metrics.win[2]);
+"""
+        run=subprocess.run(["node","-e",script],text=True,capture_output=True)
+        self.assertEqual(run.returncode,0,run.stderr)
+
     def test_course_context_conditions_have_paired_forward_only_targets(self):
         helper=JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
         script=r"""

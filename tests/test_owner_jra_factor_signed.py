@@ -214,6 +214,8 @@ const study=signedCalibrationStudy(checked);
 assert.equal(study.pairs,1);assert.equal(study.references,1);
 assert.equal(study.factors[0].matched,1);assert.equal(study.factors[0].calibration.tested,0);
 assert.equal(study.training.all.complete,1);
+assert.equal(study.recent.all.complete,1);assert.equal(study.recent.matched.complete,1);
+assert.equal(study.recent.all.tested,0);assert.equal(study.recent.all.metrics.win,null);
 assert.equal(study.pace.all.complete,1);assert.equal(study.pace.matched.complete,1);
 assert.equal(study.pace.all.metrics.win,null);
 assert.equal(study.training.matched.complete,1);
@@ -224,6 +226,7 @@ Object.assign(noRef.records[0],{referenceStatus:'missing',referenceSignature:nul
 const allOnly=signedCalibrationStudy(checkedCalibrationBatch(noRef,[{...data.row,reference:null}]));
 assert.equal(allOnly.training.all.complete,1);
 assert.equal(allOnly.training.matched.complete,0);
+assert.equal(allOnly.recent.all.complete,1);assert.equal(allOnly.recent.matched.complete,0);
 assert.equal(allOnly.pace.all.complete,1);assert.equal(allOnly.pace.matched.complete,0);
 assert.equal(study.factors[4].held,1);
 const course=signedCalibrationStudy(checkedCalibrationBatch(data.courseReport,[data.courseRow]));
@@ -254,6 +257,7 @@ const failed=structuredClone(data.report);Object.assign(failed.records[0],{pairV
 const held=signedCalibrationStudy(checkedCalibrationBatch(failed,[data.row]));
 assert.equal(held.pairs,0);assert.equal(held.references,0);assert.equal(held.factors[0].matched,0);
 assert.equal(held.training.all.complete,0);assert.equal(held.training.matched.complete,0);
+assert.equal(held.recent.all.complete,0);assert.equal(held.recent.matched.complete,0);
 assert.equal(held.pace.all.complete,0);assert.equal(held.pace.matched.complete,0);
 """
         r=subprocess.run(["node","-e",harness],input=json.dumps(dict(row=row,report=report,courseRow=course_row,courseReport=course_report,groundRow=ground_row,groundReport=ground_report),ensure_ascii=False),text=True,capture_output=True)
