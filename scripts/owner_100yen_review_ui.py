@@ -29,6 +29,12 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p id="integratedStudyPaddock" class="muted"></p>
 </section>
 <details class="arc-failure-details arc-factor-weight-panel" id="factorWeightPanel"><summary>10項目の配点検証（研究）</summary><p id="factorWeightStatus" role="status" class="muted">この端末の発走前研究採点と照合済み成績を確認します。</p><p class="muted">research-6の保存済みS/A/B/C評価を検証。正式仕様は承認済み素点105を100に換算した参考表示です。配点は変更しません。評価順一致率は同じRの1着馬または3着内馬とその他の馬を比べた割合（同点は半分、全同点は50%）。全頭評価・全頭照合のRのみ、各Rを同じ重みで集計します。的中率・勝率・最適配点ではありません。</p><div id="factorWeightRows"></div><p class="muted">比較件数の目安（暫定）：全頭照合30R・5開催日・評価差あり20R・後期間10R以上。到達しても配点の有効性は未確定です。前・後期間は照合済み開催日を古い順に2/3と残りに分けた記述比較で、独立検証ではありません。血統・枠斤量・馬体重の別研究は研究評価点に混ぜません。</p></details>
+<details class="arc-failure-details" id="factorCalibrationPanel"><summary>10項目の時系列検証（採点校正・研究）</summary>
+<p id="factorCalibrationStatus" role="status" class="muted">発走前研究評価と結果の取得時刻を確認します。</p>
+<div id="factorCalibrationRows"></div>
+<p class="muted">対象Rより前の開催日、かつ対象Rの発走前保存より前に照合した同じ頭数の成績のみ使用。同日・後日取得の成績は学習に使いません。評価帯ごと12頭・5R・2日以上を必要とし、頭数だけの基準で12頭分の平滑化を行う暫定方式です。</p>
+<p class="muted">3着内の二乗誤差（Brier）を全頭・各R等重みで比較。小さいほど良く、改善幅は頭数基準の誤差−研究評価の誤差。10R・3日未満は誤差を表示しません。30R・5日・評価差20Rは件数目安にすぎません。過去時点の保存済みモデル予測ではなく再計算による研究です。JRDB暫定照合・保存後の署名再検証なし。正式採点・勝率・買い目や配点には不使用。</p>
+</details>
 <details class="arc-review-admin"><summary>集計詳細・照合・設定</summary><div class="weekend-actions">
 <button id="recentSaturday" type="button">直近の土曜を確認</button>
 <button id="recentSunday" type="button">直近の日曜を確認</button>
@@ -1610,6 +1616,81 @@ function factorStudyPeriod(days){
  const fmt=d=>d.slice(0,4)+'/'+d.slice(4,6)+'/'+d.slice(6);
  return days.length===1?fmt(days[0]):fmt(days[0])+'〜'+fmt(days[days.length-1]);
 }
+// Expanding-history evaluation on actual prestart grade locks. A date alone
+// is NOT proof of availability: each earlier result must have been observed
+// strictly before the target lock, including when old results were fetched late.
+// The grade-band model is for diagnostic loss only (not a production probability).
+const FACTOR_CALIBRATION_MIN={heads:12,races:5,days:2,smoothing:12,showRaces:10,showDays:3,
+ targetRaces:30,targetDays:5,variedRaces:20};
+function factorCalibrationTime(value){
+ return typeof value==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN;
+}
+function factorCalibrationCases(prestart,rows,index){
+ const cases=[];
+ for(const row of rows){
+  const o=row.snapshot,p=prestart.get(factorIdentity(o))?.snapshot,cells=o.counts[index];
+  if(!p||factorGradeAgreement(cells,3)===null)continue;
+  const captured=factorCalibrationTime(p.capturedAt),off=factorCalibrationTime(p.scheduledOffAt),
+   observed=factorCalibrationTime(o.observedAt);
+  cases.push({id:factorIdentity(o),date:o.date,runnerCount:p.runnerCount,cells,captured,observed,
+   timeOK:[captured,off,observed].every(Number.isFinite)&&captured<off&&off<=observed});
+ }
+ return cases.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+}
+function factorCalibrationStudy(prestart,rows,index){
+ const cases=factorCalibrationCases(prestart,rows,index),m=FACTOR_CALIBRATION_MIN;
+ const testedDays=new Set();let tested=0,varied=0,timeHold=0,historyHold=0,supportHold=0,lateHold=0,loss=0,baselineLoss=0;
+ for(const target of cases){
+  if(!target.timeOK){timeHold++;continue;}
+  const history=cases.filter(r=>r.timeOK&&r.date<target.date&&r.runnerCount===target.runnerCount);
+  const prior=history.filter(r=>r.observed<target.captured);
+  if(!prior.length){historyHold++;if(history.length)lateHold++;continue;}
+  const support=Array.from({length:4},()=>({heads:0,top3:0,races:0,days:new Set()}));
+  for(const r of prior)r.cells.slice(0,4).forEach((c,g)=>{
+   if(c[0]===0)return;
+   const b=support[g];b.heads+=c[0];b.top3+=c[3];b.races++;b.days.add(r.date);
+  });
+  if(target.cells.slice(0,4).some((c,g)=>c[0]>0&&
+     (support[g].heads<m.heads||support[g].races<m.races||support[g].days.size<m.days))){
+   supportHold++;if(prior.length<history.length)lateHold++;continue;
+  }
+  const n=target.runnerCount,base=3/n;
+  let raceLoss=0,baseLoss=0;
+  target.cells.slice(0,4).forEach((c,g)=>{
+   if(c[0]===0)return;
+   const b=support[g],prob=(b.top3+m.smoothing*base)/(b.heads+m.smoothing);
+   // Exact marginal Brier loss from counts; no individual finishing order.
+   raceLoss+=c[3]*(1-prob)**2+(c[0]-c[3])*prob**2;
+   baseLoss+=c[3]*(1-base)**2+(c[0]-c[3])*base**2;
+  });
+  tested++;testedDays.add(target.date);
+  if(target.cells.slice(0,4).filter(c=>c[0]>0).length>1)varied++;
+  loss+=raceLoss/n;baselineLoss+=baseLoss/n;
+ }
+ const days=testedDays.size,show=tested>=m.showRaces&&days>=m.showDays;
+ const enough=tested>=m.targetRaces&&days>=m.targetDays&&varied>=m.variedRaces;
+ return {complete:cases.length,tested,days,varied,timeHold,historyHold,supportHold,lateHold,
+  loss:tested?loss/tested:null,baseline:tested?baselineLoss/tested:null,show,enough};
+}
+function renderFactorCalibrationStudy(prestart,rows){
+ const status=$('factorCalibrationStatus'),host=$('factorCalibrationRows');
+ host.replaceChildren();
+ status.textContent='対象の保存より前に発行された照合記録から、後日のRを再計算で検証。端末の照合済 '+rows.length+'R（10項目別・同じRの重複加算なし）。';
+ const metric=v=>v.toFixed(3);
+ for(let i=0;i<FACTOR_OUTCOME_FACTORS.length;i++){
+  const f=factorCalibrationStudy(prestart,rows,i),part=el('details',undefined,'arc-failure-row');
+  part.append(el('summary',FACTOR_OUTCOME_NAMES[i]+'｜比較 '+f.tested+'/'+f.complete+'R｜'+
+   (f.enough?'件数目安到達・独立検証前':f.complete?'校正資料不足':'全頭研究評価なし')));
+  part.append(el('p','後日比較 '+f.tested+'R・'+f.days+'日（評価差あり '+f.varied+'R）','muted'),
+   el('p','保留：時刻不明 '+f.timeHold+'R／利用可能な過去同頭数なし '+f.historyHold+'R／評価帯の資料不足 '+f.supportHold+'R。うち過去日だが照合時刻が遅い '+f.lateHold+'R。','muted'));
+  if(f.show){
+   const delta=f.baseline-f.loss;
+   part.append(el('p','頭数基準 '+metric(f.baseline)+'／研究評価 '+metric(f.loss)+'／改善幅 '+(delta>=0?'+':'')+metric(delta)));
+  }else part.append(el('p','誤差比較は10R・3日以上まで保留。','muted'));
+  host.append(part);
+ }
+}
+
 function renderFactorWeightStudy(prestart,rows){
  const host=$('factorWeightRows'),status=$('factorWeightStatus'),study=factorWeightStudy(prestart,rows);
  host.replaceChildren();
@@ -1643,12 +1724,14 @@ function showFactorOutcomeHistory(day,note=''){
   renderFactorOutcomeScope($('factorOutcomeSelected'),'選択日',picked);
   renderFactorOutcomeScope($('factorOutcomeAll'),'端末内の累計',rows);
   renderFactorWeightStudy(prestart,rows);
+  renderFactorCalibrationStudy(prestart,rows);
   node.textContent='選択日：発走前保存 '+captured+'R／照合済 '+picked.length+'R／未照合 '+(captured-picked.length)+
    'R。JRDB暫定着順による研究用 research-6 の集計。初回記録を保持（保存後の署名再検証は未実施）。'+
    '少数の成績から長期の精度や配点変更は判断しません。'+note;
  }catch(_){
   $('factorOutcomeSelected').replaceChildren();$('factorOutcomeAll').replaceChildren();
   $('factorWeightRows').replaceChildren();$('factorWeightStatus').textContent='研究記録を確認できません。既存記録は削除しません。';
+  $('factorCalibrationRows').replaceChildren();$('factorCalibrationStatus').textContent='研究記録を確認できないため校正を保留。既存記録は変更しません。';
   node.textContent='研究採点または照合記録を読み取れません。既存記録を削除せず確認してください。';
  }
 }
