@@ -301,6 +301,13 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.addScriptTag({content:resultPage.js});
       await page.evaluate(async()=>{document.getElementById('day').value='2099-01-02';await document.getElementById('load').onclick();});
       assert.equal(await page.locator('#summary .stat').count(),5);
+      assert.equal(await page.locator('#integratedStudyRows tbody tr').count(),10);
+      assert.match(await page.locator('#integratedStudyStatus').textContent(),/正式100点：未評価/);
+      assert.ok(await page.locator('#integratedStudyRows').evaluate(n=>n.scrollWidth<=n.clientWidth+1),'10-factor panel fits mobile');
+      await page.locator('#integratedStudyRaceDetail summary').click();
+      assert.match(await page.locator('#integratedStudyRaces').textContent(),/研究保存記録はありません/);
+      await page.locator('#integratedStudyRaceDetail summary').click();
+
       assert.equal(await page.locator('img.arc-horse-mark').getAttribute('src'),ownerHorse);
       assert.equal(await page.locator('#arcOfficialHero img.arc-hero-horse').getAttribute('src'),ownerHorse);
       assert.equal(await page.locator('#arcOfficialHero img.arc-hero-horse').evaluate(async img=>{await img.decode();return img.naturalWidth}),280);
