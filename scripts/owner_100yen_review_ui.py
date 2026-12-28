@@ -51,6 +51,9 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">上の「固定3連単とJRDB暫定着順を参考照合」と同じ成績取得で集計します。追加JRDB照会は0回。発走前の研究採点が保存された全頭一致レースのみ。1着率・連対率・3着内率は実測頭数に対する参考値で、正式100点採点やJRA公式照合ではありません。</p>
 <p id="factorOutcomeStatus" class="muted" role="status">端末の研究採点記録を確認します。</p>
 <div id="factorOutcomeSelected"></div><div id="factorOutcomeAll"></div></section>
+<section id="drawOutcomePanel"><h2>枠・斤量の同条件研究</h2>
+<p class="muted">発走前の枠区分と同じレース内の相対斤量を、上の固定3連単の参考照合と同じJRDB成績で比較。追加照会0回。競馬場・芝ダート・距離・回り・馬場・頭数別に集計。クラス・馬の能力等は未調整で、正式採点・有利不利の断定ではありません。</p>
+<p id="drawOutcomeStatus" class="muted" role="status">この端末の枠・斤量研究記録を確認します。</p><div id="drawOutcomeGroups"></div></section>
 <section id="providerPayoffReference"><h2>JRDB払戻で100円仮想収支を参考照合</h2>
 <p class="muted">発走前に保存した署名付き研究用3連単だけを、JRDBの払戻資料（/thj）と照合します。<strong>実購入・JRA公式独立確認・正式な回収率ではありません。</strong>欠損・返還・組番が読めない場合は保留にします。ここを押した時だけJRDBを最大1回照会。既存記録は変更しません。</p>
 <button id="thjCheck" type="button">保存した3連単の仮想払戻を照合（1回）</button>
@@ -528,6 +531,159 @@ function showPreliminary(data){
  }
 }
 
+
+const DRAW_LOCK_KEY='keiba-nine-owner-draw-weight-lock-v1';
+const DRAW_FRAME_BANDS=['inner','middle','outer'],DRAW_KG_BANDS=['lighter','close','heavier'];
+const DRAW_CONTEXT=['track','surface','distanceM','turn','going','runnerCount'];
+function drawId(s){return s.date+'|'+s.track+'|'+s.race;}
+function drawList(key,cap){
+ const raw=localStorage.getItem(key);if(raw&&raw.length>cap)throw Error('研究記録容量上限');
+ const rows=JSON.parse(raw||'[]');if(!Array.isArray(rows)||rows.length>360)throw Error('研究記録形式不正');
+ return rows;
+}
+function drawMode(s,version){
+ return s&&s.version===version&&s.contract==='draw-weight-cohort-1'&&
+  s.researchOnly===true&&s.officialJraVerified===false&&s.formalScoreReady===false&&s.actualPurchase===false&&
+  /^20\d{6}$/.test(s.date)&&['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'].includes(s.track)&&
+  Number.isInteger(s.race)&&s.race>=1&&s.race<=12&&['芝','ダート'].includes(s.surface)&&
+  Number.isInteger(s.distanceM)&&s.distanceM>=800&&s.distanceM<=3600&&['右','左','直線'].includes(s.turn)&&
+  ['良','稍重','重','不良','未確認'].includes(s.going)&&Number.isInteger(s.runnerCount)&&s.runnerCount>=4&&s.runnerCount<=18;
+}
+function drawReceiptShape(item){
+ return item&&Object.keys(item).sort().join(',')==='signature,snapshot'&&
+  typeof item.signature==='string'&&/^[a-f0-9]{64}$/.test(item.signature);
+}
+function validateDrawLock(item){
+ const s=item?.snapshot;
+ if(!drawReceiptShape(item)||!drawMode(s,'owner-draw-weight-lock-1')||
+    Object.keys(s).sort().join(',')!=='actualPurchase,capturedAt,contract,date,distanceM,formalScoreReady,going,officialJraVerified,race,researchOnly,runnerCount,runners,scheduledOffAt,surface,track,turn,version'||
+    !Number.isFinite(Date.parse(s.capturedAt))||!Number.isFinite(Date.parse(s.scheduledOffAt))||
+    Date.parse(s.capturedAt)>=Date.parse(s.scheduledOffAt)||
+    Date.parse(s.scheduledOffAt)-Date.parse(s.capturedAt)>7*86400000||
+    new Date(s.scheduledOffAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).replaceAll('-','')!==s.date||
+    !Array.isArray(s.runners)||s.runners.length!==s.runnerCount)
+  throw Error('枠斤量固定記録不正');
+ let n=0,band=-1;
+ for(const r of s.runners){
+  if(!Array.isArray(r)||r.length!==3||!Number.isInteger(r[0])||r[0]<=n||r[0]>18||
+     !DRAW_FRAME_BANDS.includes(r[1])||!DRAW_KG_BANDS.includes(r[2])||DRAW_FRAME_BANDS.indexOf(r[1])<band)
+   throw Error('枠斤量の馬番/区分不正');
+  n=r[0];band=DRAW_FRAME_BANDS.indexOf(r[1]);
+ }
+ return s;
+}
+function drawLockIndex(){
+ const index=new Map();
+ for(const item of drawList(DRAW_LOCK_KEY,600000)){
+  const s=validateDrawLock(item),id=drawId(s);
+  if(index.has(id))throw Error('枠斤量記録重複');
+  index.set(id,item);
+ }
+ return index;
+}
+
+
+const DRAW_RESULT_KEY='keiba-nine-owner-draw-weight-outcomes-v1';
+function validateDrawOutcome(item,locks){
+ const s=item?.snapshot,p=locks.get(s&&drawId(s)),original=p?.snapshot;
+ if(!drawReceiptShape(item)||!drawMode(s,'owner-draw-weight-outcome-1')||!p||
+    Object.keys(s).sort().join(',')!=='actualPurchase,contract,date,distanceM,formalScoreReady,frameCounts,going,observedAt,officialJraVerified,prestartSignature,race,researchOnly,runnerCount,surface,track,turn,version,weightCounts'||
+    s.prestartSignature!==p.signature||DRAW_CONTEXT.some(k=>s[k]!==original[k])||
+    !Number.isFinite(Date.parse(s.observedAt))||Date.parse(s.observedAt)<Date.parse(original.scheduledOffAt))
+  throw Error('枠斤量結果の署名/対象不一致');
+ for(const [key,j,bands] of [['frameCounts',1,DRAW_FRAME_BANDS],['weightCounts',2,DRAW_KG_BANDS]]){
+  const rows=s[key];
+  if(!Array.isArray(rows)||rows.length!==3)throw Error('枠斤量集計不正');
+  for(let i=0;i<3;i++){
+   const c=rows[i],n=original.runners.filter(r=>r[j]===bands[i]).length;
+   if(!Array.isArray(c)||c.length!==4||c.some(x=>!Number.isInteger(x))||c[0]!==n||
+      c[1]<0||c[1]>c[2]||c[2]>c[3]||c[3]>c[0])throw Error('枠斤量集計件数不正');
+  }
+  if([0,1,2,3].some(k=>rows.reduce((a,c)=>a+c[k],0)!==[s.runnerCount,1,2,3][k]))throw Error('着順不完全');
+ }
+ return s;
+}
+function drawOutcomeIndex(locks){
+ const index=new Map();
+ for(const row of drawList(DRAW_RESULT_KEY,650000)){
+  const s=validateDrawOutcome(row,locks),id=drawId(s);
+  if(index.has(id))throw Error('枠斤量結果重複');
+  index.set(id,row);
+ }
+ return index;
+}
+function drawCohortGroups(rows){
+ const groups=new Map();
+ for(const row of rows){
+  const s=row.snapshot,key=JSON.stringify(DRAW_CONTEXT.map(k=>s[k]));
+  if(!groups.has(key))groups.set(key,{context:s,races:0,frameCounts:Array.from({length:3},()=>[0,0,0,0]),
+   weightCounts:Array.from({length:3},()=>[0,0,0,0]),frameRaces:[0,0,0],weightRaces:[0,0,0]});
+  const g=groups.get(key);g.races++;
+  for(const field of ['frame','weight'])s[field+'Counts'].forEach((c,i)=>{
+   if(c[0])g[field+'Races'][i]++;
+   c.forEach((n,k)=>g[field+'Counts'][i][k]+=n);
+  });
+ }
+ return [...groups.values()].sort((a,b)=>b.races-a.races);
+}
+function showDrawOutcomes(day,note=''){
+ const status=$('drawOutcomeStatus'),box=$('drawOutcomeGroups');
+ try{
+  const locks=drawLockIndex(),rows=[...drawOutcomeIndex(locks).values()],
+   compact=day.replaceAll('-',''),captured=[...locks.values()].filter(r=>r.snapshot.date===compact).length,
+   matched=rows.filter(r=>r.snapshot.date===compact).length;
+  const groups=drawCohortGroups(rows);
+  status.textContent='選択日：保存 '+captured+'R／照合 '+matched+'R／保留 '+(captured-matched)+
+   'R。端末累計 '+rows.length+'R・同条件 '+groups.length+
+   '組。初回記録を維持、保存後の署名再検証は未実施。'+note;
+  box.replaceChildren();
+  if(!groups.length){box.append(el('p','まだ照合できた枠・斤量研究記録はありません。','muted'));return;}
+  for(const g of groups){
+   const s=g.context,d=el('details');
+   d.append(el('summary',s.track+' '+s.surface+s.distanceM+'m '+s.turn+'・馬場'+s.going+
+    '・'+s.runnerCount+'頭｜'+g.races+'R'));
+   for(const [field,title,labels] of [['frame','枠位置',['内（1〜2枠）','中（3〜6枠）','外（7〜8枠）']],
+    ['weight','同一Rの中央値比',['軽め（1kg超軽い）','近い（±1kg）','重め（1kg超重い）']]]){
+    d.append(el('h3',title));
+    for(let i=0;i<3;i++){
+     const [n,w,p,q]=g[field+'Counts'][i],races=g[field+'Races'][i],
+      rate=k=>n?(100*k/n).toFixed(1)+'% ('+k+'/'+n+')':'—';
+     d.append(el('p',labels[i]+'：'+races+'R・'+n+'頭｜1着 '+rate(w)+'｜連対 '+rate(p)+'｜3着内 '+rate(q)+
+      (races<10||n<30?'（少数・参考）':'（記述統計）'),'muted'));
+    }
+   }
+   box.append(d);
+  }
+ }catch(_){box.replaceChildren();status.textContent='枠・斤量の研究記録を確認できません。既存記録は消しません。';}
+}
+function saveDrawOutcomes(report,requested,day){
+ if(!requested.length)return;
+ const compact=day.replaceAll('-','');
+ if(!report||report.version!=='owner-draw-weight-review-1'||report.date!==compact||report.status!=='reviewed'||
+    report.additionalProviderReads!==0||![0,1].includes(report.sourceReadCount)||report.researchOnly!==true||
+    report.officialJraVerified!==false||report.formalScoreReady!==false||report.actualPurchase!==false||
+    report.raceCount!==requested.length||!Array.isArray(report.receipts)||
+    report.observedRaceCount!==report.receipts.length||report.pendingRaceCount!==requested.length-report.receipts.length||
+    report.receipts.length>requested.length||(!report.sourceReadCount&&report.receipts.length))
+  throw Error('枠斤量結果形式不正');
+ const locks=drawLockIndex(),existing=drawOutcomeIndex(locks),allowed=new Map(requested.map(x=>[drawId(x.snapshot),x.signature])),
+  fresh=new Set();
+ let added=0;
+ for(const row of report.receipts){
+  const s=validateDrawOutcome(row,locks),id=drawId(s);
+  if(s.date!==compact||fresh.has(id)||allowed.get(id)!==s.prestartSignature)throw Error('枠斤量結果対象違い');
+  fresh.add(id);if(!existing.has(id)){existing.set(id,row);added++;}
+ }
+ if(existing.size>360)throw Error('枠斤量保存上限');
+ if(added){
+  const raw=JSON.stringify([...existing.values()]);
+  if(raw.length>650000)throw Error('枠斤量保管容量上限');
+  localStorage.setItem(DRAW_RESULT_KEY,raw);
+  if(localStorage.getItem(DRAW_RESULT_KEY)!==raw)throw Error('枠斤量保管未確認');
+ }
+ showDrawOutcomes(day,' 今回新規 '+added+'R／初回維持 '+(fresh.size-added)+'R。');
+}
+
 const FACTOR_PRESTART_KEY='keiba-nine-owner-factor-observations-v1';
 const FACTOR_OUTCOME_KEY='keiba-nine-owner-factor-outcomes-v1';
 const FACTOR_OUTCOME_FACTORS=['training','recent','course_distance','pace','ground','pedigree',
@@ -696,6 +852,7 @@ function clearPreliminary(){
  $('provisionalStatus').textContent='まだ照合していません。自動で成績APIは呼びません。';
  $('provisionalCheck').disabled=false;
  showFactorOutcomeHistory($('day').value);
+ showDrawOutcomes($('day').value);
 }
 $('provisionalCheck').onclick=async()=>{
  const seq=++preliminaryRequest,day=$('day').value,btn=$('provisionalCheck');
@@ -714,7 +871,14 @@ $('provisionalCheck').onclick=async()=>{
    factorReceipts=[...factorPrestartIndex().values()].filter(r=>r.snapshot.date===day.replaceAll('-',''));
    if(factorReceipts.length>36||JSON.stringify(factorReceipts).length>250000)throw Error('研究採点上限');
   }catch(_){factorReceipts=[];}
-  const payload=factorReceipts.length?{date:day,receipts,factorReceipts}:{date:day,receipts};
+  let drawReceipts=[];
+  try{
+   drawReceipts=[...drawLockIndex().values()].filter(r=>r.snapshot.date===day.replaceAll('-',''));
+   if(drawReceipts.length>36||JSON.stringify(drawReceipts).length>100000)throw Error('枠斤量上限');
+  }catch(_){drawReceipts=[];}
+  const payload={date:day,receipts};
+  if(factorReceipts.length)payload.factorReceipts=factorReceipts;
+  if(drawReceipts.length)payload.drawReceipts=drawReceipts;
   const res=await fetch('/api/owner-prestart-tse-review',{
    method:'POST',cache:'no-store',credentials:'same-origin',
    headers:{'X-Keiba-Request':'private','Content-Type':'application/json','Accept':'application/json'},
@@ -728,6 +892,10 @@ $('provisionalCheck').onclick=async()=>{
    try{saveFactorOutcomeReview(report.factorOutcomeReview,factorReceipts,day);}
    catch(_){showFactorOutcomeHistory(day,' 今回の研究採点照合は保留（既存記録は維持）。');}
   }else showFactorOutcomeHistory(day);
+  if(drawReceipts.length){
+   try{saveDrawOutcomes(report.drawWeightReview,drawReceipts,day);}
+   catch(_){showDrawOutcomes(day,' 今回の枠斤量照合は保留。');}
+  }else showDrawOutcomes(day);
   $('provisionalStatus').textContent=source+'記録 '+expected.size+
    'Rをすべて対象にJRDB暫定着順との参考比較が完了。'+
    'この保存元以外の未固定・別保存レースは含みません。'+
@@ -2272,6 +2440,7 @@ function updateDateNavigation(){
 }
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
 showFactorOutcomeHistory($('day').value);
+ showDrawOutcomes($('day').value);
 updateDateNavigation();
 $('day').onchange=(event)=>{
  resultTrack=null;resultRace=0;updateDateNavigation();
