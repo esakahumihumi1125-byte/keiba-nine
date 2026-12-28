@@ -72,7 +72,9 @@ class Owner100YenPageTests(unittest.TestCase):
         # Existing predictions and settlement records remain read-only.
         # Only the separately versioned research outcome store may be
         # appended on an explicit signed result comparison (not page load).
-        self.assertEqual(js.count("localStorage.setItem"), 1)
+        self.assertEqual(js.count("localStorage.setItem"), 2)
+        self.assertIn("localStorage.setItem(DRAW_RESULT_KEY,raw)", js)
+        self.assertIn("const DRAW_RESULT_KEY='keiba-nine-owner-draw-weight-outcomes-v1';", js)
         self.assertIn("localStorage.setItem(FACTOR_OUTCOME_KEY,raw)", js)
         self.assertIn("const FACTOR_OUTCOME_KEY='keiba-nine-owner-factor-outcomes-v1';", js)
         self.assertNotIn("localStorage.removeItem", js)

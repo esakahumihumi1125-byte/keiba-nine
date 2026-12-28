@@ -437,6 +437,7 @@ JRDBはJRA公式から独立した結果確認ではないので、表示は暫�
 <p id="autoFormalShadowStatus" class="muted" role="status">正式10項目エンジンと当日資料の接続は未確認。発走前の実資料が揃うまで正式得点・買い目は出しません。</p>
 <p id="autoFactorCaptureStatus" class="muted" role="status">発走前の研究採点記録は未確認です。</p>
 <button id="autoFactorCaptureVerify" type="button" class="button" disabled>研究採点の署名を確認</button>
+<p id="autoDrawLockStatus" class="muted" role="status">枠・斤量の発走前研究は未保存。</p>
 <div id="autoTenWeights" class="ten-weights"></div>
 <p class="muted">新しい総合評価：S 90〜100点／A 80〜89点／B 70〜79点／C 60〜69点／D 50〜59点／E 49点以下（小数は各下限以上・次の評価の下限未満）。旧研究の評価帯は変更しません。
 10項目の根拠がそろうまでは総合点・総合順位は「未評価」です。</p>
@@ -5285,6 +5286,91 @@ function validateWorkoutLockReceipt(receipt){
  return p;
 }
 
+
+const DRAW_LOCK_KEY='keiba-nine-owner-draw-weight-lock-v1';
+const DRAW_FRAME_BANDS=['inner','middle','outer'],DRAW_KG_BANDS=['lighter','close','heavier'];
+const DRAW_CONTEXT=['track','surface','distanceM','turn','going','runnerCount'];
+function drawId(s){return s.date+'|'+s.track+'|'+s.race;}
+function drawList(key,cap){
+ const raw=localStorage.getItem(key);if(raw&&raw.length>cap)throw Error('研究記録容量上限');
+ const rows=JSON.parse(raw||'[]');if(!Array.isArray(rows)||rows.length>360)throw Error('研究記録形式不正');
+ return rows;
+}
+function drawMode(s,version){
+ return s&&s.version===version&&s.contract==='draw-weight-cohort-1'&&
+  s.researchOnly===true&&s.officialJraVerified===false&&s.formalScoreReady===false&&s.actualPurchase===false&&
+  /^20\d{6}$/.test(s.date)&&['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'].includes(s.track)&&
+  Number.isInteger(s.race)&&s.race>=1&&s.race<=12&&['芝','ダート'].includes(s.surface)&&
+  Number.isInteger(s.distanceM)&&s.distanceM>=800&&s.distanceM<=3600&&['右','左','直線'].includes(s.turn)&&
+  ['良','稍重','重','不良','未確認'].includes(s.going)&&Number.isInteger(s.runnerCount)&&s.runnerCount>=4&&s.runnerCount<=18;
+}
+function drawReceiptShape(item){
+ return item&&Object.keys(item).sort().join(',')==='signature,snapshot'&&
+  typeof item.signature==='string'&&/^[a-f0-9]{64}$/.test(item.signature);
+}
+function validateDrawLock(item){
+ const s=item?.snapshot;
+ if(!drawReceiptShape(item)||!drawMode(s,'owner-draw-weight-lock-1')||
+    Object.keys(s).sort().join(',')!=='actualPurchase,capturedAt,contract,date,distanceM,formalScoreReady,going,officialJraVerified,race,researchOnly,runnerCount,runners,scheduledOffAt,surface,track,turn,version'||
+    !Number.isFinite(Date.parse(s.capturedAt))||!Number.isFinite(Date.parse(s.scheduledOffAt))||
+    Date.parse(s.capturedAt)>=Date.parse(s.scheduledOffAt)||
+    Date.parse(s.scheduledOffAt)-Date.parse(s.capturedAt)>7*86400000||
+    new Date(s.scheduledOffAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).replaceAll('-','')!==s.date||
+    !Array.isArray(s.runners)||s.runners.length!==s.runnerCount)
+  throw Error('枠斤量固定記録不正');
+ let n=0,band=-1;
+ for(const r of s.runners){
+  if(!Array.isArray(r)||r.length!==3||!Number.isInteger(r[0])||r[0]<=n||r[0]>18||
+     !DRAW_FRAME_BANDS.includes(r[1])||!DRAW_KG_BANDS.includes(r[2])||DRAW_FRAME_BANDS.indexOf(r[1])<band)
+   throw Error('枠斤量の馬番/区分不正');
+  n=r[0];band=DRAW_FRAME_BANDS.indexOf(r[1]);
+ }
+ return s;
+}
+function drawLockIndex(){
+ const index=new Map();
+ for(const item of drawList(DRAW_LOCK_KEY,600000)){
+  const s=validateDrawLock(item),id=drawId(s);
+  if(index.has(id))throw Error('枠斤量記録重複');
+  index.set(id,item);
+ }
+ return index;
+}
+
+
+function showDrawLocks(day){
+ try{
+  const count=[...drawLockIndex().values()].filter(x=>x.snapshot.date===day).length;
+  $('autoDrawLockStatus').textContent='枠・斤量の発走前研究：この端末 '+count+
+   'R。枠位置と同一R内の相対斤量を固定。正式採点は未評価、追加取得0回。';
+ }catch(_){$('autoDrawLockStatus').textContent='枠・斤量研究記録を確認できません。既存記録は消しません。';}
+}
+function saveDrawLocks(data,day){
+ if(!Object.hasOwn(data,'drawWeightReceipts')){showDrawLocks(day);return;}
+ const batch=data.drawWeightReceipts,existing=drawLockIndex(),fresh=new Set();
+ if(!Array.isArray(batch)||batch.length>36||batch.length!==data.drawWeightReceiptCount)
+  throw Error('枠斤量記録の件数不正');
+ let added=0;
+ for(const row of batch){
+  const s=validateDrawLock(row),id=drawId(s),matches=data.races.filter(r=>r.track===s.track&&r.race===s.race);
+  if(s.date!==day||fresh.has(id)||matches.length!==1||
+     matches[0].postTime!==new Date(s.scheduledOffAt).toLocaleTimeString('en-GB',{
+       timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hour12:false})||
+     JSON.stringify(matches[0].runners.map(h=>h.number).sort((a,b)=>a-b))!==JSON.stringify(s.runners.map(r=>r[0])))
+   throw Error('枠斤量と出走馬の不一致');
+  fresh.add(id);
+  if(!existing.has(id)){existing.set(id,row);added++;}
+ }
+ if(existing.size>360)throw Error('枠斤量保存上限');
+ if(added){
+  const raw=JSON.stringify([...existing.values()]);
+  if(raw.length>600000)throw Error('枠斤量容量上限');
+  localStorage.setItem(DRAW_LOCK_KEY,raw);
+  if(localStorage.getItem(DRAW_LOCK_KEY)!==raw)throw Error('保存未確認');
+ }
+ showDrawLocks(day);
+}
+
 const FACTOR_OBS_STORAGE='keiba-nine-owner-factor-observations-v1';
 const FACTOR_OBS_KEYS=['training','recent','course_distance','pace','ground','pedigree',
  'draw_weight','jockey_stable','rotation','body_condition'];
@@ -8312,6 +8398,7 @@ updateSavedResultRaceOptions($('autoDay').value.replaceAll('-',''));
 highlightSelectedWeekend();
 showSavedWorkoutLocks($('autoDay').value.replaceAll('-',''));
 factorObservationSeq++;showSavedFactorObservations($('autoDay').value.replaceAll('-',''));
+showDrawLocks($('autoDay').value.replaceAll('-',''));
 showSavedWorkoutPairHistory($('autoDay').value.replaceAll('-',''));
 showSavedWorkoutCrossHistory($('autoDay').value.replaceAll('-',''));
 updateJraReleaseGuide();updateJraCrosscheck();
@@ -8340,6 +8427,7 @@ $('autoDay').onchange=()=>{
  $('autoWorkoutProviderStatus').textContent='選択日の署名付き調教研究記録がある場合のみ暫定結果を照合できます。';
  showSavedWorkoutLocks($('autoDay').value.replaceAll('-',''));
 factorObservationSeq++;showSavedFactorObservations($('autoDay').value.replaceAll('-',''));
+showDrawLocks($('autoDay').value.replaceAll('-',''));
  showSavedWorkoutPairHistory($('autoDay').value.replaceAll('-',''));
 showSavedWorkoutCrossHistory($('autoDay').value.replaceAll('-',''));
  ++preflightSeq;
@@ -9389,6 +9477,8 @@ $('autoRun').onclick=async()=>{
    $('autoFactorCaptureStatus').textContent='研究採点の初回固定に失敗。既存予想記録は変更していません。';
    $('autoFactorCaptureVerify').disabled=true;
   }
+  try{saveDrawLocks(body,day);}
+  catch(_){$('autoDrawLockStatus').textContent='枠・斤量研究の初回保存は保留。既存記録は変更しません。';}
   const displayed=render(body,day);
   // Keep only a tiny, non-sensitive 0R read marker between Safari
   // navigation/reloads. This is NOT a cached forecast or provider response.
