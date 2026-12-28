@@ -420,6 +420,17 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.match(await page.locator('#arcMailSummary').textContent(),/分類のない旧記録は未分類/);
       assert.match(await page.locator('#arcFailureBreakdown .arc-failure-row').first().textContent(),/不的中 1R.*未分類 1R/);
       assert.match(await page.locator('#arcChangeDiagnostics').textContent(),/実可変案 0R／同一R照合 0R/);
+      // Weight study is accessible on the main result page and reads only existing local receipts.
+      await page.locator('#factorWeightPanel > summary').click();
+      assert.match(await page.locator('#factorWeightStatus').textContent(),/発走前保存 0R・0頭／照合 0R・0頭/);
+      assert.equal(await page.locator('#factorWeightRows > details').count(),10);
+      await page.locator('#factorWeightRows > details').first().locator('summary').click();
+      assert.match(await page.locator('#factorWeightRows > details').first().textContent(),/調教.*研究 30点.*承認仕様 28.57点.*保存記録なし/);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+      await page.locator('#factorWeightPanel > summary').click();
+      const dayTransitions=page.locator('#arcStageTransitions .arc-failure-row');
+      assert.match(await dayTransitions.nth(0).textContent(),/外れ→的中 1R／的中→外れ 0R/);
+      assert.match(await dayTransitions.nth(1).textContent(),/候補漏れの変化は未集計/);
       // Same-cohort analysis, independent of the hero's selected policy.
       assert.equal(await page.locator('#arcMailResultReview').isVisible(),false,'hide duplicate mail refresh');
       assert.equal(await page.locator('#arcReferenceHeroRefresh').textContent(),'成績メールで更新');
@@ -432,6 +443,8 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.equal(await baseRow.locator('td').nth(4).textContent(),'−400');
       await page.locator('#arcAnalysisCohort').selectOption('strict');
       assert.equal(await page.locator('#arcAnalysisTable tbody tr').count(),0,'no actual paired adaptive sample');
+      assert.match(await page.locator('#arcStageTransitions').textContent(),/未集計/);
+      assert.equal(await page.locator('#arcStageTransitionDetails').isVisible(),false);
       assert.match(await page.locator('#arcAnalysisNotes').textContent(),/未集計は0%ではありません/);
       await page.locator('#arcAnalysisCohort').selectOption('paired');
       await page.evaluate(day=>{
@@ -458,6 +471,19 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.match(await breakdown.nth(0).textContent(),/保存 3R／照合 3R／保留 0R.*不的中 2R.*1着候補漏れ 1R.*未分類 1R/);
       assert.match(await breakdown.nth(1).textContent(),/保存 3R.*不的中 1R.*未分類 1R/);
       assert.match(await breakdown.nth(3).textContent(),/不的中 1R.*1着候補漏れ 1R.*未分類 0R/);
+      const stages=page.locator('#arcStageTransitions .arc-failure-row');
+      assert.match(await stages.nth(0).textContent(),/同一R 2R.*外れ→的中 2R／的中→外れ 0R/);
+      assert.match(await stages.nth(1).textContent(),/同一R 2R.*外れ→的中 1R／的中→外れ 1R/);
+      await page.locator('#arcStageTransitionDetails summary').click();
+      await page.locator('#arcStageTransitionMethod').selectOption('arc');
+      await page.locator('#arcStageTransitionFilter').selectOption('lost');
+      const stageDay=new Date(Date.parse(olderDay)-86400000).toISOString().slice(5,10).replace('-','/');
+      assert.equal(await page.locator('#arcStageTransitionRows strong').textContent(),stageDay+' 阪神1R');
+      assert.match(await page.locator('#arcStageTransitionRows').textContent(),/前情：的中 → 直前：1着候補漏れ.*前情 可変案／直前 可変案/);
+      await page.locator('#arcStageTransitionMethod').selectOption('jrdb');
+      await page.locator('#arcStageTransitionFilter').selectOption('gained');
+      assert.equal(await page.locator('#arcStageTransitionRows strong').count(),2);
+      assert.equal(await page.evaluate(()=>window.weekReads.length),6,'stage transition filters make no requests');
       const change=page.locator('#arcChangeDiagnostics .arc-failure-row');
       assert.match(await change.nth(0).textContent(),/実可変案 1R／同一R照合 1R.*JRDBのみ的中 0R／ARCのみ的中 1R/);
       assert.match(await change.nth(1).textContent(),/実可変案 1R／同一R照合 1R.*JRDBのみ的中 1R／ARCのみ的中 0R/);
@@ -479,6 +505,8 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.deepEqual(await methods.nth(3).locator('td').allTextContents(),['直前 ARC可変 1/2R','50.0%1/2R','3.0','416.7%','+1,900']);
       await page.locator('#arcAnalysisCohort').selectOption('strict');
       assert.match(await page.locator('#arcAnalysisStatus').textContent(),/同一R 1R（全2R中）/);
+      assert.match(await stages.nth(0).textContent(),/同一R 1R.*外れ→的中 1R／的中→外れ 0R/);
+      assert.match(await stages.nth(1).textContent(),/同一R 1R.*外れ→的中 0R／的中→外れ 1R/);
       assert.deepEqual(await methods.nth(1).locator('td').allTextContents(),['前情 ARC可変 1/1R','100.0%1/1R','2.0','1250.0%','+2,300']);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
       await page.screenshot({path:`${screenshotDir}/analysis-${width}.png`,fullPage:true});
@@ -495,6 +523,8 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.equal(await page.locator('#arcMailResultReview').isVisible(),true);
       assert.equal(await page.locator('#arcFailureDetailRows .arc-failure-detail-row').count(),0);
       assert.equal(await page.locator('#arcFailureDetails').isVisible(),false);
+      assert.equal(await page.locator('#arcStageTransitionRows').locator('strong').count(),0);
+      assert.equal(await page.locator('#arcStageTransitionDetails').isVisible(),false);
 
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
 
