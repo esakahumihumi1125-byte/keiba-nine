@@ -101,6 +101,11 @@ const el=(tag,text)=>({tag,textContent:text,children:[],append(...items){this.ch
 const $=key=>{if(!nodes.has(key))nodes.set(key,el('div',''));return nodes.get(key);};
 """ + block + """
 localStorage.setItem(FACTOR_PRESTART_KEY,JSON.stringify(data.prestart));
+localStorage.setItem('keiba-nine-owner-server-receipts-v1','unchanged-original');
+const initial=storage.get(FACTOR_PRESTART_KEY);
+showFactorOutcomeHistory('2099-01-01');
+assert.equal(localStorage.getItem(FACTOR_OUTCOME_KEY),null);
+assert.equal(storage.get(FACTOR_PRESTART_KEY),initial);
 saveFactorOutcomeReview(data.first,data.prestart,'2099-01-01');
 const first=localStorage.getItem(FACTOR_OUTCOME_KEY);
 assert.ok(first);
@@ -112,6 +117,8 @@ assert.equal(localStorage.getItem(FACTOR_OUTCOME_KEY),first);
 const bad=structuredClone(data.later);bad.receipts[0].snapshot.counts[0][0][0]=2;
 assert.throws(()=>saveFactorOutcomeReview(bad,data.prestart,'2099-01-01'));
 assert.equal(localStorage.getItem(FACTOR_OUTCOME_KEY),first);
+assert.equal(storage.get(FACTOR_PRESTART_KEY),initial);
+assert.equal(storage.get('keiba-nine-owner-server-receipts-v1'),'unchanged-original');
 """
         subprocess.run(["node","-e",harness], input=json.dumps(
             {"prestart":originals(),"first":first,"later":later}),

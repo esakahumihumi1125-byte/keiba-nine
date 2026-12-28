@@ -69,10 +69,14 @@ class Owner100YenPageTests(unittest.TestCase):
         self.assertNotIn("innerHTML", js)
         self.assertIn("keiba-nine-owner-server-receipts-v1", js)
         self.assertIn("/api/owner-100yen-verify-receipts", js)
-        # Read-only dashboard may inspect signed receipts on this device,
-        # but must never edit, replace or remove the saved forecast receipts.
-        self.assertNotIn("localStorage.setItem", js)
+        # Existing predictions and settlement records remain read-only.
+        # Only the separately versioned research outcome store may be
+        # appended on an explicit signed result comparison (not page load).
+        self.assertEqual(js.count("localStorage.setItem"), 1)
+        self.assertIn("localStorage.setItem(FACTOR_OUTCOME_KEY,raw)", js)
+        self.assertIn("const FACTOR_OUTCOME_KEY='keiba-nine-owner-factor-outcomes-v1';", js)
         self.assertNotIn("localStorage.removeItem", js)
+        self.assertNotIn("localStorage.clear", js)
         self.assertIn("fromForecast", js)
         self.assertIn("if(document.visibilityState!=='hidden')$('load').onclick();", js)
         from owner_auto_forecast_ui import JS as forecast_js
