@@ -1762,6 +1762,27 @@ const COMMON_FACTOR_SCOPES=[
  {key:'major',indices:[0,1,2,3,4],label:'主要5項目'},
  {key:'research',indices:[0,1,2,3,4,7,8],label:'研究評価7項目'}
 ];
+// A descriptive sensitivity analysis on already paired evaluation losses.
+// Positive difference favours the left factor. Excluding a day changes
+// only the evaluation sample, not the fitted historical models.
+function commonPairStability(days,i,j,event){
+ const paired=[...days.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([,d])=>({
+  races:d.races,diff:d.byFactor[j][event]-d.byFactor[i][event]
+ }));
+ const races=paired.reduce((s,d)=>s+d.races,0);
+ if(paired.length<2||!races||paired.some(d=>d.races<=0))return null;
+ const diff=paired.reduce((s,d)=>s+d.diff,0);
+ const omitted=paired.map(d=>(diff-d.diff)/(races-d.races));
+ const signs={left:0,tied:0,right:0};
+ for(const d of paired){
+  const x=d.diff/d.races;
+  signs[x>1e-12?'left':x< -1e-12?'right':'tied']++;
+ }
+ const lo=Math.min(...omitted),hi=Math.max(...omitted);
+ return {raceMean:diff/races,dayMean:paired.reduce((s,d)=>s+d.diff/d.races,0)/paired.length,
+  omittedMin:lo,omittedMax:hi,days:signs,
+  stability:lo>1e-12?'left':hi< -1e-12?'right':'mixed'};
+}
 function commonFactorComparison(prestart,rows,indices,targetIds=null){
  if(!COMMON_FACTOR_SCOPES.some(s=>JSON.stringify(s.indices)===JSON.stringify(indices)))
   throw Error('共通検証の項目形式不正');
@@ -1823,8 +1844,15 @@ function commonFactorComparison(prestart,rows,indices,targetIds=null){
   }
   return s;
  };
+ const pairReady=tested>=m.targetRaces&&days.size>=m.targetDays;
+ const pairs=[];
+ for(let i=0;i<indices.length;i++)for(let j=i+1;j<indices.length;j++){
+  const ready=pairReady&&acc[i].varied>=m.variedRaces&&acc[j].varied>=m.variedRaces;
+  pairs.push({left:indices[i],right:indices[j],ready,
+   metrics:Object.fromEntries(events.map(([event])=>[event,ready?commonPairStability(days,i,j,event):null]))});
+ }
  return {total:selected.length,complete:targets.length,gradeHold:selected.length-targets.length,
-  tested,days:days.size,timeHold,historyHold,supportHold,lateHold,show,
+  tested,days:days.size,timeHold,historyHold,supportHold,lateHold,show,pairReady,pairs,
   sampleTargetMet:tested>=m.targetRaces&&days.size>=m.targetDays&&acc.every(a=>a.varied>=m.variedRaces),
   baseline:Object.fromEntries(events.map(([event])=>[event,show?baseLoss[event]/tested:null])),
   factors:acc.map((a,i)=>({index:a.index,varied:a.varied,supportHold:supportHolds[i],
@@ -3004,6 +3032,22 @@ function renderCommonFactorScope(title,s){
   }
   scope.append(item);
  }
+ const paired=el('details');
+ paired.append(el('summary','全項目ペア比較・開催日を外した安定性（'+s.pairs.filter(p=>p.ready).length+'/'+s.pairs.length+'組）'),
+  el('p','同一Rの単独評価誤差の差（右−左、正なら左の誤差が小さい）。30R・5日以上、両項目が評価差20R以上で表示。各開催日を評価対象から1日ずつ除いて再集計した範囲であり、信頼区間・学習のやり直しではありません。馬別の項目組合せや配点は推定しません。','muted'));
+ for(const p of s.pairs){
+  const left=FACTOR_OUTCOME_NAMES[p.left],right=FACTOR_OUTCOME_NAMES[p.right];
+  const item=el('details');
+  item.append(el('summary',left+' vs '+right+'｜'+(p.ready?'比較可能':'資料不足')));
+  if(p.ready)for(const [event,label] of [['win','1着'],['top3','3着内']]){
+   const x=p.metrics[event];
+   const stable=x.stability==='left'?left+'の誤差が小さい':x.stability==='right'?right+'の誤差が小さい':'差の方向は安定せず';
+   item.append(el('p',label+'：R等重み '+delta(x.raceMean)+'／日等重み '+delta(x.dayMean)),
+    el('p','1日除外範囲 '+delta(x.omittedMin)+' ～ '+delta(x.omittedMax)+'｜'+stable+'。日別：左 '+x.days.left+'日／同 '+x.days.tied+'日／右 '+x.days.right+'日。','muted'));
+  }
+  paired.append(item);
+ }
+ scope.append(paired);
  scope.append(el('p','一致度は同評価を0.5とした各Rの順位比較（無差別50%）。誤差は小さいほど良く、改善幅は正なら小さい誤差。同一グループ内だけで比較。異なる項目の重複効果は未測定。','muted'));
  return scope;
 }
