@@ -218,6 +218,57 @@ class ProvisionalTicketTests(unittest.TestCase):
                  method="POST", data={"date": DAY, "receipts": signed})["status"],
             "404 Not Found")
 
+    def test_shared_result_read_includes_optional_factor_outcomes(self):
+        from test_owner_seven_factor_coverage import example
+        from owner_factor_observation_receipts import issue_factor_captures
+        from owner_factor_outcome_review import verify_factor_outcomes
+        signed, _ = receipts()
+        factor_report = example()
+        compact = DAY.replace("-", "")
+        factor_report["date"] = compact
+        factor_report["automaticFactorScores"]["date"] = compact
+        factor_report["raceCount"] = len(factor_report["races"])
+        factors = issue_factor_captures(factor_report, SECRET, EARLY)
+        self.assertEqual(len(factors), 1)
+        opts = {**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
+                "KEIBA_RENDER_PREVIEW_ONLY": "0", "JRDB_PRIVATE_ENABLED": "1",
+                "JRDB_API_KEY": "synthetic", "JRDB_AUTH_KEY": "synthetic"}
+        app = create_app(opts)
+        rows = podium()+[result(horse="04",finish="04")]
+        data = {"date":DAY,"receipts":signed,"factorReceipts":factors}
+        with (patch("private_service.fetch_finished_race_results",return_value=rows) as fetched,
+              patch("private_service._now_in_jst",return_value="2099-04-12T12:30:00+09:00")):
+            reply = call(app,"/api/owner-prestart-tse-review",method="POST",data=data)
+            fetched.assert_called_once_with(compact)
+        self.assertEqual(reply["status"],"200 OK")
+        report = json.loads(reply["body"])
+        self.assertEqual(report["providerReadCount"],1)
+        self.assertEqual(report["observedRaceCount"],1)
+        study = report["factorOutcomeReview"]
+        self.assertEqual(study["observedRaceCount"],1)
+        self.assertEqual(study["additionalProviderReads"],0)
+        self.assertEqual(len(verify_factor_outcomes(study["receipts"],factors,SECRET,compact)),1)
+        self.assertFalse(study["officialJraVerified"])
+        # Bad optional records cannot alter the old signed-ticket review.
+        bad = copy.deepcopy(data)
+        bad["factorReceipts"][0]["signature"] = "0"*64
+        with (patch("private_service.fetch_finished_race_results",return_value=rows) as fetched,
+              patch("private_service._now_in_jst",return_value="2099-04-12T12:30:00+09:00")):
+            reply = call(app,"/api/owner-prestart-tse-review",method="POST",data=bad)
+            fetched.assert_called_once_with(compact)
+        report = json.loads(reply["body"])
+        self.assertEqual(report["observedRaceCount"],1)
+        self.assertEqual(report["factorOutcomeReview"]["status"],"unavailable")
+        # Same no-read gate, even when factor observations are provided.
+        with (patch("private_service.fetch_finished_race_results") as fetch,
+              patch("private_service._now_in_jst",return_value="2099-04-12T09:00:00+09:00")):
+            reply = call(app,"/api/owner-prestart-tse-review",method="POST",data=data)
+            fetch.assert_not_called()
+        self.assertEqual(reply["status"],"200 OK")
+        report = json.loads(reply["body"])
+        self.assertEqual(report["factorOutcomeReview"]["observedRaceCount"],0)
+        self.assertEqual(report["factorOutcomeReview"]["sourceReadCount"],0)
+
     def test_no_provider_read_before_off_and_no_paid_settings(self):
         signed, _ = receipts()
         app = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",
