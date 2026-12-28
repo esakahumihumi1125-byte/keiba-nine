@@ -61,6 +61,9 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <section id="paddockStudyPanel"><h2>パドック情報の同条件研究</h2>
 <p class="muted">発走前に全出走馬の数値資料が揃ったレースだけ、同一R内の相対低値・中間・高値帯（同値は同区分）を保存し、上の固定3連単参考照合と同じJRDB成績で比較します。追加照会0回。競馬場・芝ダート・距離・回り・頭数別。指数の意味・発表時刻・馬場・クラス・馬の能力等は未確認・未調整で、高値が好走を意味するとは限りません。正式採点なし。</p>
 <p id="paddockStudyStatus" class="muted" role="status">この端末のパドック研究記録を確認します。</p><div id="paddockStudyGroups"></div></section>
+<section id="pedigreeStudyPanel"><h2>血統の匿名研究記録</h2>
+<p class="muted">発走前の匿名照合用識別子と、完全なJRDB暫定成績から得た父・母父別の件数のみをこの端末に保存します。上の固定予想参考照合と同時・追加照会0回。初回記録を維持。各同条件10R・30走・20頭以上が最低件数であり、精度保証ではありません。公式血統・成績の独立確認、保存後の署名再検証、正式採点は未実施。</p>
+<p id="pedigreeStudyStatus" class="muted" role="status">この端末の血統研究記録を確認します。</p><div id="pedigreeStudyGroups"></div></section>
 <section id="providerPayoffReference"><h2>JRDB払戻で100円仮想収支を参考照合</h2>
 <p class="muted">発走前に保存した署名付き研究用3連単だけを、JRDBの払戻資料（/thj）と照合します。<strong>実購入・JRA公式独立確認・正式な回収率ではありません。</strong>欠損・返還・組番が読めない場合は保留にします。ここを押した時だけJRDBを最大1回照会。既存記録は変更しません。</p>
 <button id="thjCheck" type="button">保存した3連単の仮想払戻を照合（1回）</button>
@@ -538,6 +541,147 @@ function showPreliminary(data){
  }
 }
 
+
+const PEDIGREE_LOCK_KEY='keiba-nine-owner-pedigree-study-lock-v1';
+const PEDIGREE_RESULT_KEY='keiba-nine-owner-pedigree-study-result-v1';
+const PEDIGREE_CONTEXT=['keyTag','track','surface','distanceBand','going','runnerCount'];
+const PEDIGREE_ALIAS=/^[a-f0-9]{32}$/;
+const PEDIGREE_CAP=1000000;
+function pedigreeId(s){return s.date+'|'+s.track+'|'+s.race;}
+function pedigreeList(key){
+ const raw=localStorage.getItem(key);if(raw&&raw.length>PEDIGREE_CAP)throw Error('血統研究容量上限');
+ const rows=JSON.parse(raw||'[]');if(!Array.isArray(rows)||rows.length>360)throw Error('血統研究記録形式不正');
+ return rows;
+}
+function pedigreeReceipt(item){return item&&Object.keys(item).sort().join(',')==='signature,snapshot'&&typeof item.signature==='string'&&/^[a-f0-9]{64}$/.test(item.signature);}
+function pedigreeMode(s,version){
+ return s&&s.version===version&&s.contract==='pedigree-local-cohort-1'&&s.researchOnly===true&&s.officialJraVerified===false&&s.lineageIdentityVerified===false&&s.formalScoreReady===false&&s.actualPurchase===false&&
+ /^20\d{6}$/.test(s.date)&&typeof s.keyTag==='string'&&PEDIGREE_ALIAS.test(s.keyTag)&&
+ ['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'].includes(s.track)&&
+ Number.isInteger(s.race)&&s.race>=1&&s.race<=12&&['芝','ダート'].includes(s.surface)&&
+ ['short','middle','long','extended'].includes(s.distanceBand)&&['良','稍重','重','不良','未確認'].includes(s.going)&&
+ Number.isInteger(s.runnerCount)&&s.runnerCount>=4&&s.runnerCount<=18;
+}
+function validatePedigreeLock(item){
+ const s=item?.snapshot;
+ if(!pedigreeReceipt(item)||!pedigreeMode(s,'owner-pedigree-anonymous-lock-1')||
+ Object.keys(s).sort().join(',')!=='actualPurchase,capturedAt,contract,date,distanceBand,formalScoreReady,going,keyTag,lineageIdentityVerified,officialJraVerified,race,researchOnly,runnerCount,runners,scheduledOffAt,surface,track,version'||
+ !Number.isFinite(Date.parse(s.capturedAt))||!Number.isFinite(Date.parse(s.scheduledOffAt))||
+ Date.parse(s.capturedAt)>=Date.parse(s.scheduledOffAt)||Date.parse(s.scheduledOffAt)-Date.parse(s.capturedAt)>7*86400000||
+ new Date(s.scheduledOffAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).replaceAll('-','')!==s.date||
+ !Array.isArray(s.runners)||s.runners.length!==s.runnerCount)throw Error('血統研究固定記録不正');
+ let last=0;const seen=new Set();
+ for(const r of s.runners){
+  if(!Array.isArray(r)||r.length!==4||!Number.isInteger(r[0])||r[0]<=last||r[0]>18||
+    r.slice(1).some(v=>typeof v!=='string'||!PEDIGREE_ALIAS.test(v))||seen.has(r[1]))throw Error('匿名出走馬記録不正');
+  last=r[0];seen.add(r[1]);
+ }
+ return s;
+}
+function pedigreeLockIndex(){
+ const index=new Map();
+ for(const item of pedigreeList(PEDIGREE_LOCK_KEY)){
+  const s=validatePedigreeLock(item),id=pedigreeId(s);if(index.has(id))throw Error('血統記録重複');index.set(id,item);
+ }
+ return index;
+}
+function validatePedigreeOutcome(item,locks){
+ const s=item?.snapshot;
+ if(!pedigreeReceipt(item)||!pedigreeMode(s,'owner-pedigree-anonymous-outcome-1')||
+ Object.keys(s).sort().join(',')!=='actualPurchase,contract,damsireCounts,date,distanceBand,formalScoreReady,going,keyTag,lineageIdentityVerified,observedAt,officialJraVerified,prestartSignature,race,researchOnly,runnerCount,sireCounts,surface,track,version')throw Error('血統成績形式不正');
+ const entry=locks.get(pedigreeId(s)),p=entry?.snapshot;
+ if(!p||s.prestartSignature!==entry.signature||PEDIGREE_CONTEXT.some(k=>s[k]!==p[k])||
+ !Number.isFinite(Date.parse(s.observedAt))||Date.parse(s.observedAt)<Date.parse(p.scheduledOffAt))throw Error('発走前記録との不一致');
+ for(const [field,j] of [['sireCounts',2],['damsireCounts',3]]){
+  const expected=new Map();for(const r of p.runners)expected.set(r[j],(expected.get(r[j])||0)+1);
+  const keys=[...expected.keys()].sort(),counts=s[field],total=[0,0,0];
+  if(!Array.isArray(counts)||counts.length!==keys.length)throw Error('血統集計の欠損');
+  counts.forEach((c,i)=>{
+   if(!Array.isArray(c)||c.length!==4||c[0]!==keys[i]||!c.slice(1).every(Number.isInteger)||
+    c[1]!==expected.get(c[0])||c[2]<0||c[2]>c[3]||c[3]>c[1])throw Error('血統集計不正');
+   for(let k=0;k<3;k++)total[k]+=c[k+1];
+  });
+  if(total[0]!==p.runnerCount||total[1]!==1||total[2]!==3)throw Error('着順集計の欠損');
+ }
+ return s;
+}
+function pedigreeOutcomeIndex(locks){
+ const index=new Map();
+ for(const item of pedigreeList(PEDIGREE_RESULT_KEY)){
+  const s=validatePedigreeOutcome(item,locks),id=pedigreeId(s);if(index.has(id))throw Error('血統成績重複');index.set(id,item);
+ }
+ return index;
+}
+function pedigreePast(locks,outcomes){
+ return [...outcomes].map(([id,row])=>({lock:locks.get(id).snapshot,outcome:row.snapshot}));
+}
+function pedigreeEvidence(target,runner,j,past){
+ const field=j===2?'sireCounts':'damsireCounts',alias=runner[j],horses=new Set();let races=0,n=0,w=0,q=0;
+ for(const {lock:p,outcome:o} of past){
+  if(target.going==='未確認'||p.date>=target.date||Date.parse(o.observedAt)>=Date.parse(target.capturedAt)||
+   ['keyTag','track','surface','distanceBand','going'].some(k=>p[k]!==target[k]))continue;
+  const members=p.runners.filter(r=>r[j]===alias).map(r=>r[1]);
+  if(!members.length||members.includes(runner[1]))continue;
+  const c=o[field].find(r=>r[0]===alias);if(!c)continue;
+  races++;n+=c[1];w+=c[2];q+=c[3];members.forEach(x=>horses.add(x));
+ }
+ return {races,n,w,q,distinct:horses.size,ready:races>=10&&n>=30&&horses.size>=20};
+}
+function pedigreeCoverage(past){
+ const groups=new Map();
+ for(const {lock:p,outcome:o} of past){
+  if(p.going==='未確認')continue;
+  for(const [field,j] of [['sireCounts',2],['damsireCounts',3]]){
+   for(const [alias,n] of o[field]){
+    const key=JSON.stringify([p.keyTag,p.track,p.surface,p.distanceBand,p.going,j,alias]);
+    if(!groups.has(key))groups.set(key,{j,races:0,n:0,horses:new Set()});
+    const g=groups.get(key);g.races++;g.n+=n;p.runners.filter(r=>r[j]===alias).forEach(r=>g.horses.add(r[1]));
+   }
+  }
+ }
+ const summary=[{total:0,ready:0},{total:0,ready:0}];
+ for(const g of groups.values()){
+  const s=summary[g.j-2];s.total++;if(g.races>=10&&g.n>=30&&g.horses.size>=20)s.ready++;
+ }
+ return summary;
+}
+function pedigreeRaw(index){
+ if(index.size>360)throw Error('血統研究保存上限');
+ const raw=JSON.stringify([...index.values()]);if(raw.length>PEDIGREE_CAP)throw Error('血統研究容量上限');
+ return raw;
+}
+
+function showPedigreeOutcomes(day,note=''){
+ const status=$('pedigreeStudyStatus'),box=$('pedigreeStudyGroups');
+ try{
+  const locks=pedigreeLockIndex(),outcomes=pedigreeOutcomeIndex(locks),past=pedigreePast(locks,outcomes),compact=day.replaceAll('-','');
+  const captured=[...locks.values()].filter(r=>r.snapshot.date===compact).length,matched=[...outcomes.values()].filter(r=>r.snapshot.date===compact).length;
+  status.textContent='選択日：保存 '+captured+'R／照合 '+matched+'R／保留 '+(captured-matched)+'R。端末累計 '+past.length+'R（馬場未確認 '+past.filter(x=>x.lock.going==='未確認').length+'R）。'+note;
+  const c=pedigreeCoverage(past);box.replaceChildren();
+  box.append(el('p','父：同条件 '+c[0].total+'組／最低件数に到達 '+c[0].ready+'組','muted'));
+  box.append(el('p','母父：同条件 '+c[1].total+'組／最低件数に到達 '+c[1].ready+'組','muted'));
+ }catch(_){box.replaceChildren();status.textContent='血統研究記録を確認できません。既存記録は消しません。';}
+}
+function savePedigreeOutcomes(report,requested,day){
+ if(!requested.length)return;
+ const compact=day.replaceAll('-','');
+ if(!report||report.version!=='owner-pedigree-anonymous-review-1'||report.date!==compact||report.status!=='reviewed'||
+ report.additionalProviderReads!==0||![0,1].includes(report.sourceReadCount)||report.researchOnly!==true||report.officialJraVerified!==false||
+ report.lineageIdentityVerified!==false||report.formalScoreReady!==false||report.actualPurchase!==false||
+ report.raceCount!==requested.length||!Array.isArray(report.receipts)||report.observedRaceCount!==report.receipts.length||
+ report.pendingRaceCount!==requested.length-report.receipts.length||report.receipts.length>requested.length||(!report.sourceReadCount&&report.receipts.length))throw Error('血統研究結果形式不正');
+ const locks=pedigreeLockIndex(),existing=pedigreeOutcomeIndex(locks),allowed=new Map(requested.map(x=>[pedigreeId(x.snapshot),x.signature])),fresh=new Set();let added=0;
+ for(const row of report.receipts){
+  const s=validatePedigreeOutcome(row,locks),id=pedigreeId(s);
+  if(s.date!==compact||fresh.has(id)||allowed.get(id)!==s.prestartSignature)throw Error('血統研究結果対象違い');
+  fresh.add(id);if(!existing.has(id)){existing.set(id,row);added++;}
+ }
+ if(added){
+  const raw=pedigreeRaw(existing);localStorage.setItem(PEDIGREE_RESULT_KEY,raw);
+  if(localStorage.getItem(PEDIGREE_RESULT_KEY)!==raw)throw Error('血統研究保存未確認');
+ }
+ showPedigreeOutcomes(day,' 今回新規 '+added+'R／初回維持 '+(fresh.size-added)+'R。');
+}
 
 const PADDOCK_LOCK_KEY='keiba-nine-owner-paddock-study-lock-v1';
 const PADDOCK_BANDS=['lower','middle','upper'];
@@ -1252,7 +1396,7 @@ function clearPreliminary(){
  $('provisionalStatus').textContent='まだ照合していません。自動で成績APIは呼びません。';
  $('provisionalCheck').disabled=false;
  showFactorOutcomeHistory($('day').value);
- showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);
+ showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);showPedigreeOutcomes($('day').value);
 }
 $('provisionalCheck').onclick=async()=>{
  const seq=++preliminaryRequest,day=$('day').value,btn=$('provisionalCheck');
@@ -1286,7 +1430,13 @@ $('provisionalCheck').onclick=async()=>{
    paddockReceipts=[...paddockLockIndex().values()].filter(r=>r.snapshot.date===day.replaceAll('-',''));
    if(paddockReceipts.length>36||JSON.stringify(paddockReceipts).length>100000)throw Error('パドック研究上限');
   }catch(_){paddockReceipts=[];}
+  let pedigreeReceipts=[];
+  try{
+   pedigreeReceipts=[...pedigreeLockIndex().values()].filter(r=>r.snapshot.date===day.replaceAll('-',''));
+   if(pedigreeReceipts.length>36||JSON.stringify(pedigreeReceipts).length>150000)throw Error('血統研究上限');
+  }catch(_){pedigreeReceipts=[];}
   const payload={date:day,receipts};
+  if(pedigreeReceipts.length)payload.pedigreeReceipts=pedigreeReceipts;
   if(paddockReceipts.length)payload.paddockReceipts=paddockReceipts;
   if(bodyReceipts.length)payload.bodyReceipts=bodyReceipts;
   if(factorReceipts.length)payload.factorReceipts=factorReceipts;
@@ -1316,6 +1466,10 @@ $('provisionalCheck').onclick=async()=>{
    try{savePaddockOutcomes(report.paddockStudyReview,paddockReceipts,day);}
    catch(_){showPaddockOutcomes(day,' 今回のパドック研究照合は保留。');}
   }else showPaddockOutcomes(day);
+  if(pedigreeReceipts.length){
+   try{savePedigreeOutcomes(report.pedigreeStudyReview,pedigreeReceipts,day);}
+   catch(_){showPedigreeOutcomes(day,' 今回の血統研究照合は保留。');}
+  }else showPedigreeOutcomes(day);
   $('provisionalStatus').textContent=source+'記録 '+expected.size+
    'Rをすべて対象にJRDB暫定着順との参考比較が完了。'+
    'この保存元以外の未固定・別保存レースは含みません。'+
@@ -2949,7 +3103,7 @@ function updateDateNavigation(){
 }
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
 showFactorOutcomeHistory($('day').value);
- showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);
+ showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);showPedigreeOutcomes($('day').value);
 updateDateNavigation();
 $('day').onchange=(event)=>{
  resultTrack=null;resultRace=0;updateDateNavigation();
