@@ -304,6 +304,41 @@ class ProvisionalTicketTests(unittest.TestCase):
             fetched.assert_not_called()
         self.assertEqual(json.loads(reply["body"])["drawWeightReview"]["sourceReadCount"],0)
 
+    def test_shared_body_weight_result_read(self):
+        from test_owner_body_weight_study import example, rows
+        from owner_body_weight_study import issue_body_locks, verify_body_outcomes
+        signed, _ = receipts()
+        compact = DAY.replace("-", "")
+        locks = issue_body_locks(*example(compact), SECRET, EARLY)
+        self.assertEqual(len(locks), 1)
+        app = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY":"1",
+                          "KEIBA_RENDER_PREVIEW_ONLY":"0","JRDB_PRIVATE_ENABLED":"1",
+                          "JRDB_API_KEY":"synthetic","JRDB_AUTH_KEY":"synthetic"})
+        data={"date":DAY,"receipts":signed,"bodyReceipts":locks}
+        with (patch("private_service.fetch_finished_race_results",return_value=rows(compact)) as fetched,
+              patch("private_service._now_in_jst",return_value="2099-04-12T12:30:00+09:00")):
+            reply=call(app,"/api/owner-prestart-tse-review",method="POST",data=data)
+            fetched.assert_called_once_with(compact)
+        self.assertEqual(reply["status"],"200 OK")
+        report=json.loads(reply["body"])
+        self.assertEqual(report["providerReadCount"],1)
+        study=report["bodyStudyReview"]
+        self.assertEqual(study["observedRaceCount"],1)
+        self.assertEqual(study["additionalProviderReads"],0)
+        self.assertEqual(len(verify_body_outcomes(study["receipts"],locks,SECRET,compact)),1)
+        bad=copy.deepcopy(data)
+        bad["bodyReceipts"][0]["signature"]="0"*64
+        with (patch("private_service.fetch_finished_race_results",return_value=rows(compact)) as fetched,
+              patch("private_service._now_in_jst",return_value="2099-04-12T12:30:00+09:00")):
+            reply=call(app,"/api/owner-prestart-tse-review",method="POST",data=bad)
+            fetched.assert_called_once_with(compact)
+        self.assertEqual(json.loads(reply["body"])["bodyStudyReview"]["status"],"unavailable")
+        with (patch("private_service.fetch_finished_race_results") as fetched,
+              patch("private_service._now_in_jst",return_value="2099-04-12T09:00:00+09:00")):
+            reply=call(app,"/api/owner-prestart-tse-review",method="POST",data=data)
+            fetched.assert_not_called()
+        self.assertEqual(json.loads(reply["body"])["bodyStudyReview"]["sourceReadCount"],0)
+
     def test_no_provider_read_before_off_and_no_paid_settings(self):
         signed, _ = receipts()
         app = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1",

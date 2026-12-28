@@ -167,6 +167,24 @@ class PrestartBodyPrivateEndpointTests(unittest.TestCase):
         for private in ('2328aaa95a05','horse_name','SECRET_ODDS','9999'):
             self.assertNotIn(private,repr(report))
 
+    def test_body_study_uses_final_clock_and_same_three_reads(self):
+        from test_owner_body_weight_study import example
+        day='20261101'
+        p,e,body,_=example(day)
+        for final,expected in (('2026-11-01T10:00:00+09:00',1),('2026-11-01T12:00:00+09:00',0)):
+            app=create_app({**SETTINGS,'KEIBA_RENDER_PRIVATE_ONLY':'1',
+                            'KEIBA_RENDER_PREVIEW_ONLY':'0','JRDB_PRIVATE_ENABLED':'1',
+                            'KEIBA_PRESTART_BODY_ENABLED':'1','JRDB_API_KEY':'synthetic','JRDB_AUTH_KEY':'synthetic'})
+            with (patch('private_service._now_in_jst',side_effect=['2026-11-01T09:00:00+09:00',final]),
+                  patch('private_service.fetch_race_program',return_value=[]) as a,
+                  patch('private_service.normalize_program_rows',return_value=p),
+                  patch('private_service.fetch_horse_entries',return_value=e) as b,
+                  patch('private_service.fetch_prestart_body',return_value=body) as c):
+                reply=call(app,'/api/jrdb/prestart-body',QUERY_STRING='date='+day)
+                for mock in (a,b,c): mock.assert_called_once_with(day)
+            self.assertEqual(reply['status'],'200 OK')
+            self.assertEqual(json.loads(reply['body'])['bodyStudyReceiptCount'],expected)
+
     def test_bad_source_is_502_not_partial(self):
         p,e,rows=fixture()
         raw,_,_,_,_=source()
