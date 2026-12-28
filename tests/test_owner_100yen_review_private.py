@@ -312,6 +312,34 @@ class Owner100YenPageTests(unittest.TestCase):
 
 
 
+class DrawCalibrationPrivateTests(unittest.TestCase):
+    def test_owner_only_no_provider_reads(self):
+        from test_owner_draw_weight_study import example, rows, DAY, BEFORE, AFTER
+        from owner_draw_weight_study import issue_draw_locks, issue_draw_outcomes
+        secret=SETTINGS["KEIBA_OWNER_PASSWORD"]
+        locks=issue_draw_locks(*example(),secret,BEFORE)
+        out=issue_draw_outcomes(locks,rows(),secret,DAY,now=AFTER,source_read_count=1)["receipts"]
+        body={"records":[dict(prestart=locks[0],outcome=out[0])]}
+        app=create_app({**SETTINGS,"KEIBA_RENDER_PRIVATE_ONLY":"1","KEIBA_RENDER_PREVIEW_ONLY":"0"})
+        path="/api/owner-draw-weight-calibration"
+        with patch("private_service.fetch_finished_race_results",side_effect=AssertionError("No JRDB read")), \
+             patch("private_service.probe_official_result_page",side_effect=AssertionError("No JRA read")):
+            self.assertIn(call(app,path,method="POST",auth="",data=body)["status"].split()[0],("303","401"))
+            self.assertEqual(call(app,path,method="POST",data=body,HTTP_SEC_FETCH_SITE="cross-site")["status"],"403 Forbidden")
+            self.assertEqual(call(app,path,method="POST",data={**body,"result":{}})["status"],"400 Bad Request")
+            response=call(app,path,method="POST",data=body)
+            self.assertEqual(response["status"],"200 OK")
+            report=json.loads(response["body"])
+            self.assertEqual(report["verified"],1)
+            self.assertEqual(report["additionalProviderReads"],0)
+            self.assertFalse(report["formalScoreReady"])
+            self.assertEqual(len(report["comparisons"]),4)
+            self.assertEqual(report["comparisons"][0]["historyHold"],1)
+            self.assertEqual(report["comparisons"][1]["unknownGoing"],1)
+            self.assertIsNone(report["comparisons"][0]["winLoss"])
+            self.assertNotIn("runners",repr(report))
+
+
 class OwnerJraFactorReferencePrivateTests(unittest.TestCase):
     def test_existing_jra_read_only_and_signed_classification(self):
         from test_owner_jra_factor_signed import candidate, DATE, NOW

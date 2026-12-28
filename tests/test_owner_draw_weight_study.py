@@ -10,7 +10,8 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from owner_draw_weight_study import (issue_draw_locks,verify_draw_locks,issue_draw_outcomes,
-                                     verify_draw_outcomes,FactorCaptureError)
+                                     verify_draw_outcomes,FactorCaptureError,calibrate_draw_history,
+                                     _sign,LOCK,RESULT)
 
 DAY="20990101"
 KEY="0599ab01"
@@ -98,6 +99,107 @@ class DrawStudyTests(unittest.TestCase):
         bad=deepcopy(result["receipts"]);bad[0]["snapshot"]["observedAt"]="2099-01-01T14:00:00+09:00"
         with self.assertRaises(FactorCaptureError):
             verify_draw_outcomes(bad,locks,SECRET,DAY)
+
+    def _synthetic_history(self, *, late=False):
+        # Real receipt validators applied to artificial examples, no actual
+        # horse racing data. Six days with 4 races per day; 12 prior samples
+        # needed for the one-runner extreme bands.
+        lock=self.locks()[0]["snapshot"]
+        out=self.results()["receipts"][0]["snapshot"]
+        batch=[]
+        for day in range(1,7):
+            iso=f"2099-01-{day:02d}"
+            for race in range(1,5):
+                p=deepcopy(lock)
+                p.update(date=iso.replace("-",""),race=race,going="良",
+                         capturedAt=iso+"T09:00:00+09:00",
+                         scheduledOffAt=iso+"T12:00:00+09:00")
+                sig=_sign(p,SECRET,LOCK)
+                o=deepcopy(out)
+                o.update(date=p["date"],race=race,going="良",prestartSignature=sig,
+                         observedAt="2099-01-07T09:00:00+09:00" if late else iso+"T13:00:00+09:00")
+                batch.append({"prestart":{"snapshot":p,"signature":sig},
+                              "outcome":{"snapshot":o,"signature":_sign(o,SECRET,RESULT)}})
+        return batch
+
+    def test_signed_forward_calibration_and_abstention(self):
+        batch=self._synthetic_history()
+        original=deepcopy(batch)
+        result=calibrate_draw_history(batch,SECRET)
+        self.assertEqual(batch,original)
+        self.assertEqual(result["verified"],24)
+        self.assertEqual(result["additionalProviderReads"],0)
+        self.assertFalse(result["officialJraVerified"])
+        self.assertFalse(result["formalScoreReady"])
+        for m in result["comparisons"]:
+            self.assertEqual(m["tested"],12)
+            self.assertEqual(m["days"],3)
+            self.assertEqual(m["historyHold"],4)
+            self.assertEqual(m["supportHold"],8)
+            self.assertTrue(m["show"])
+            self.assertFalse(m["sampleTargetMet"])
+            self.assertLess(m["winLoss"],m["winBaseline"])
+            self.assertLess(m["top3Loss"],m["top3Baseline"])
+            self.assertAlmostEqual(m["winBaseline"],0.1875)
+            self.assertAlmostEqual(m["top3Baseline"],0.1875)
+        self.assertEqual(calibrate_draw_history(list(reversed(batch)),SECRET),result)
+        late=calibrate_draw_history(self._synthetic_history(late=True),SECRET)
+        for m in late["comparisons"]:
+            self.assertEqual(m["tested"],0)
+            self.assertEqual(m["lateHold"],20)
+            self.assertIsNone(m["winLoss"])
+        self.assertNotIn("runners",repr(result))
+        self.assertNotIn("signature",repr(result))
+        invalid=deepcopy(batch)
+        invalid[0]["outcome"]["signature"]="0"*64
+        x=calibrate_draw_history(invalid,SECRET)
+        self.assertEqual(x["verified"],23)
+        self.assertLess(x["comparisons"][0]["tested"],12)
+        for bad in ([],[batch[0],batch[0]],[batch[0]]*361,[{**batch[0],"candidate":{}}]):
+            with self.assertRaises(FactorCaptureError):
+                calibrate_draw_history(bad,SECRET)
+
+    def test_known_going_is_separate_and_exact_context(self):
+        batch=self._synthetic_history()
+        for entry in batch:
+            p,o=entry["prestart"]["snapshot"],entry["outcome"]["snapshot"]
+            p["going"]=o["going"]="未確認"
+            entry["prestart"]["signature"]=_sign(p,SECRET,LOCK)
+            o["prestartSignature"]=entry["prestart"]["signature"]
+            entry["outcome"]["signature"]=_sign(o,SECRET,RESULT)
+        study=calibrate_draw_history(batch,SECRET)
+        self.assertEqual(study["comparisons"][0]["tested"],12)
+        self.assertEqual(study["comparisons"][1]["unknownGoing"],24)
+        self.assertIsNone(study["comparisons"][1]["top3Loss"])
+        # Different distances cannot train a target, even on the same track.
+        for entry in batch[12:]:
+            p,o=entry["prestart"]["snapshot"],entry["outcome"]["snapshot"]
+            p["distanceM"]=o["distanceM"]=2000
+            entry["prestart"]["signature"]=_sign(p,SECRET,LOCK)
+            o["prestartSignature"]=entry["prestart"]["signature"]
+            entry["outcome"]["signature"]=_sign(o,SECRET,RESULT)
+        result=calibrate_draw_history(batch,SECRET)
+        self.assertEqual(result["comparisons"][0]["tested"],0)
+
+    @unittest.skipUnless(shutil.which("node"),"Node required for UI validation")
+    def test_browser_validates_aggregate_response(self):
+        from owner_100yen_review_ui import JS, HTML
+        block=JS[JS.index("function checkedDrawCalibration("):JS.index("function renderDrawCalibration(")]
+        report=calibrate_draw_history(self._synthetic_history(),SECRET)
+        harness=r"""
+const assert=require('node:assert/strict');
+const data=JSON.parse(require('fs').readFileSync(0,'utf8'));
+""" + block + r"""
+assert.equal(checkedDrawCalibration(data,24).verified,24);
+const bad=structuredClone(data);bad.comparisons[0].tested+=1;
+assert.throws(()=>checkedDrawCalibration(bad,24));
+const fake=structuredClone(data);fake.additionalProviderReads=1;
+assert.throws(()=>checkedDrawCalibration(fake,24));
+assert.throws(()=>checkedDrawCalibration(data,23));
+"""
+        run=subprocess.run(["node","-e",harness],input=json.dumps(report),text=True,capture_output=True)
+        self.assertEqual(run.returncode,0,run.stderr)
+        self.assertIn('id="drawCalibrationPanel"',HTML)
 
     @unittest.skipUnless(shutil.which("node"),"Node required for local storage")
     def test_browser_keeps_first_observation_and_separate_cohorts(self):

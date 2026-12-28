@@ -134,7 +134,12 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
 }
 (async()=>{
  const signedEmpty=boot('?date=2026-12-06');
+ await new Promise(r=>setImmediate(r));
  const initialRequests=signedEmpty.requests.length;
+ await signedEmpty.get('drawCalibrationVerify').onclick();
+ assert.match(signedEmpty.get('drawCalibrationStatus').textContent,/照合済みの枠・斤量研究記録がありません/);
+ assert.equal(signedEmpty.requests.length,initialRequests);
+ assert.equal(signedEmpty.get('drawCalibrationVerify').disabled,false);
  await signedEmpty.get('signedCalibrationVerify').onclick();
  assert.match(signedEmpty.get('signedCalibrationStatus').textContent,/照合済み研究記録がありません/);
  assert.equal(signedEmpty.requests.length,initialRequests);
