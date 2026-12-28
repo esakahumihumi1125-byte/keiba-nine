@@ -55,6 +55,41 @@ const js=fs.readFileSync('/tmp/keiba-owner-100yen-review.js','utf8');
  assert.equal(run.failureDetailRows(rows,'final','unclassified').length,1);
 }
 
+// 前情→直前: same cohort, separate JRDB/ARC, legacy reasons and ineligible rows.
+{
+ const start=js.indexOf('const methodPlans=['),end=js.indexOf('function resetMethodAnalysis(');
+ const helpers=js.slice(js.indexOf('function methodPairedRows('),js.indexOf('function renderStageTransitionDetails('));
+ const label=js.slice(js.indexOf('function failureLabel('),js.indexOf('function failureDetailRows('));
+ const run=vm.runInNewContext(js.slice(start,end)+label+helpers+'\n;({methodPairedRows,stageTransitionMetric,stageTransitionFilter,stageSigned})',{
+  mailCoverageLabels:{candidate_missing:'候補馬漏れ',winner_missing:'1着候補漏れ',order_missing:'2・3着候補漏れ'}
+ });
+ const plan=(hit,reason,points=4)=>({status:'candidate_compared',candidateHit:hit,coverageReason:reason,points,candidateReturnedYen:hit?2500:0});
+ const miss=plan(false,'candidate_missing'),win=plan(true,'hit'),wh=plan(false,'winner_missing'),legacy=plan(false,undefined);
+ const r=(day,race,preday,final)=>({reviewDay:day,track:'阪神',race,preday,final});
+ const rows=[r('2026-12-20',1,miss,win),r('2026-12-27',1,{...win,adaptive:miss},{...miss,adaptive:plan(true,'hit',2)}),
+  r('2026-12-27',2,win,win),r('2026-12-27',3,miss,wh),r('2026-12-27',4,legacy,miss),
+  r('2026-12-27',5,miss,null),r('2026-12-27',6,miss,{status:'result_pending'})];
+ const pair=run.methodPairedRows({rows},false);
+ assert.equal(pair.rows.length,5);
+ const jrdb=run.stageTransitionMetric(pair.rows,false);
+ assert.deepEqual([jrdb.gained,jrdb.lost,jrdb.both_hit,jrdb.both_miss,jrdb.n],[1,1,1,2,5]);
+ assert.deepEqual([jrdb.coverageKnown,jrdb.coverageResolved,jrdb.coverageLost],[4,2,1]);
+ assert.equal(jrdb.netDelta,0);
+ const arc=run.stageTransitionMetric(pair.rows,true);
+ assert.deepEqual([arc.gained,arc.lost,arc.both_hit,arc.both_miss,arc.n],[2,0,1,2,5]);
+ assert.deepEqual([arc.coverageKnown,arc.coverageResolved,arc.coverageLost],[4,3,0]);
+ assert.equal(arc.netDelta,5200);assert.equal(arc.pointDelta,-2);
+ assert.deepEqual([arc.preAdaptive,arc.finalAdaptive],[1,1]);
+ assert.equal(run.stageTransitionFilter(pair.rows,true,'gained').length,2);
+ assert.equal(run.stageTransitionFilter(pair.rows,false,'coverage_lost')[0].day,'2026-12-27');
+ assert.equal(run.stageTransitionFilter(pair.rows,false,'coverage_resolved').length,2);
+ const strict=run.methodPairedRows({rows},true).rows;
+ assert.equal(strict.length,1);
+ assert.equal(run.stageTransitionMetric(strict,true).gained,1);
+ assert.equal(run.stageTransitionMetric([],true).n,0);
+ assert.equal(run.stageSigned(-0.001,1),'0.0');
+}
+
 function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=null,
  jraResultFixture=null,receiptVerifyFixture=null,thjFixture=null,clockISO=null,r79VerifyFixture=null,dayLinksFixture=null,initialStorage=[],archiveReview=null,resultReportFixture=null,autoReference=false){
  const elements=new Map(),requests=[],storage=new Map(initialStorage);
