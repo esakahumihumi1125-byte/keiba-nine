@@ -212,6 +212,10 @@ const FACTOR_OUTCOME_FACTORS=Array(10).fill('');
 const checked=checkedCalibrationBatch(data.report,[data.row]);
 const study=signedCalibrationStudy(checked);
 assert.equal(study.pairs,1);assert.equal(study.references,1);
+assert.deepEqual(study.common.map(s=>s.key),['core','major','research']);
+assert.equal(study.common[0].all.complete,1);assert.equal(study.common[0].matched.complete,1);
+assert.equal(study.common[1].all.complete,0);assert.equal(study.common[1].all.gradeHold,1);
+assert.equal(study.common[1].matched.total,0);assert.equal(study.common[2].matched.total,0);
 assert.equal(study.factors[0].matched,1);assert.equal(study.factors[0].calibration.tested,0);
 assert.equal(study.training.all.complete,1);
 assert.equal(study.recent.all.complete,1);assert.equal(study.recent.matched.complete,1);
@@ -227,6 +231,7 @@ const allOnly=signedCalibrationStudy(checkedCalibrationBatch(noRef,[{...data.row
 assert.equal(allOnly.training.all.complete,1);
 assert.equal(allOnly.training.matched.complete,0);
 assert.equal(allOnly.recent.all.complete,1);assert.equal(allOnly.recent.matched.complete,0);
+assert.equal(allOnly.common[0].all.complete,1);assert.equal(allOnly.common[0].matched.total,0);
 assert.equal(allOnly.pace.all.complete,1);assert.equal(allOnly.pace.matched.complete,0);
 assert.equal(study.factors[4].held,1);
 const course=signedCalibrationStudy(checkedCalibrationBatch(data.courseReport,[data.courseRow]));
@@ -257,7 +262,8 @@ const failed=structuredClone(data.report);Object.assign(failed.records[0],{pairV
 const held=signedCalibrationStudy(checkedCalibrationBatch(failed,[data.row]));
 assert.equal(held.pairs,0);assert.equal(held.references,0);assert.equal(held.factors[0].matched,0);
 assert.equal(held.training.all.complete,0);assert.equal(held.training.matched.complete,0);
-assert.equal(held.recent.all.complete,0);assert.equal(held.recent.matched.complete,0);
+assert.equal(held.recent.all.complete,0);
+assert(held.common.every(s=>s.all.total===0&&s.matched.total===0));assert.equal(held.recent.matched.complete,0);
 assert.equal(held.pace.all.complete,0);assert.equal(held.pace.matched.complete,0);
 """
         r=subprocess.run(["node","-e",harness],input=json.dumps(dict(row=row,report=report,courseRow=course_row,courseReport=course_report,groundRow=ground_row,groundReport=ground_report),ensure_ascii=False),text=True,capture_output=True)

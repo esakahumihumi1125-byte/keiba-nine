@@ -41,11 +41,12 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">対象Rより前の開催日、かつ対象Rの発走前保存より前に照合した同じ頭数の成績のみ使用。同日・後日取得の成績は学習に使いません。評価帯ごと12頭・5R・2日以上を必要とし、頭数だけの基準で12頭分の平滑化を行う暫定方式です。</p>
 <p class="muted">3着内の二乗誤差（Brier）を全頭・各R等重みで比較。小さいほど良く、改善幅は頭数基準の誤差−研究評価の誤差。10R・3日未満は誤差を表示しません。30R・5日・評価差20Rは件数目安にすぎません。過去時点の保存済みモデル予測ではなく再計算による研究です。JRDB暫定照合・保存後の署名再検証なし。正式採点・勝率・買い目や配点には不使用。</p>
 </details>
-<details class="arc-failure-details" id="signedCalibrationPanel"><summary>署名確認済みの時系列検証（調教・近走・展開・コース・馬場）</summary>
+<details class="arc-failure-details" id="signedCalibrationPanel"><summary>署名確認済みの時系列検証（評価項目比較・個別検証）</summary>
 <p class="muted">端末内の既存研究記録を本人専用サーバーで再検証します。追加のJRDB・JRA取得、保存・変更なし。</p>
 <button type="button" id="signedCalibrationVerify">保存記録の署名を確認して比較</button>
 <p id="signedCalibrationStatus" role="status" class="muted">未実行。署名確認後のみ表示します。</p>
 <div id="signedCalibrationRows"></div>
+<p class="muted">項目間の同一R比較：固定の2・5・7項目グループごとに、全対象項目が全頭評価済みの同一Rだけを学習・比較。過去日・対象の保存前に照合・同頭数・評価帯12頭/5R/2日以上を全項目で共通に満たすことが必要。各項目の自由4段階率（12頭平滑化）による1着・3着内の二乗誤差と評価順一致度を同一Rで比較。日別の調教との比較も表示します。10R・3日未満は数値保留。グループ間の件数・誤差は直接比較できません。血統・枠斤量・馬体重は別の研究資料で、採点未実施のためこの比較外。単独の評価の区別力であり、他項目との重複・因果関係・最適配点や的中率の証明ではありません。正式採点変更なし。</p>
 <p class="muted">コース・距離：既存の距離コード由来の研究評価に、同時刻・同馬番構成で署名確認できた枠斤量研究のコース条件を接続。過去日・発走前取得・同頭数かつ署名確認済みの資料のみ。芝ダートと固定距離帯、さらに競馬場・距離・回りを一致させた条件を別々に、全条件の評価帯モデルと同じRで比較。評価帯12頭・5R・2日以上、12頭平滑化、二乗誤差は10R・3日以上。内外回り・クラス・馬の能力・実際の同コース過去成績は未調整。正式採点・買い目への反映なし。</p>
 <p class="muted">近走：最大直近3走の加重IDMに基づく既存の研究評価。S→A→B→Cの順が実績に合うか、過去日・事前取得・同頭数の資料で自由な4段階率と順序制約ありの率を同一の後日Rで比較します。評価帯12頭・5R・2日以上、12頭平滑化、誤差は10R・3日以上。異なる評価帯同士の1着・3着内の区別率はレース等重みで、同評価や比較不能Rを除き10R・3日以上。着差・相手関係・個々の上昇度や1走評価と複数走評価の区別はこの保存記録からはできません。正式採点・買い目に反映しません。</p>
 <p class="muted">馬場：同時保存の署名付き事前馬場（良・稍重・重・不良）のみ。芝ダート・距離帯・頭数を揃え、全馬場の評価帯と同馬場の評価帯を同じ後日Rで比較。他馬場の資料も各対象評価帯で12頭・5R・2日以上必要。未確認・事後の馬場は使用しません。馬場変更・競馬場・クラス・馬の能力等は未調整で、個々の馬の道悪適性や正式採点の証明ではありません。</p>
@@ -1752,6 +1753,86 @@ function factorCalibrationStudy(prestart,rows,index,targetIds=null){
  return {complete:targets.length,tested,days,varied,timeHold,historyHold,supportHold,lateHold,
   loss:tested?loss/tested:null,baseline:tested?baselineLoss/tested:null,show,enough};
 }
+// Fixed groups use intersection of fully graded races for BOTH the history
+// and the test. Common support and identical date/field-size cutoff keep
+// single-factor comparisons paired. These are standalone marginal models,
+// not multivariate effects, official results, or weight recommendations.
+const COMMON_FACTOR_SCOPES=[
+ {key:'core',indices:[0,1],label:'調教・近走（2項目）'},
+ {key:'major',indices:[0,1,2,3,4],label:'主要5項目'},
+ {key:'research',indices:[0,1,2,3,4,7,8],label:'研究評価7項目'}
+];
+function commonFactorComparison(prestart,rows,indices,targetIds=null){
+ if(!COMMON_FACTOR_SCOPES.some(s=>JSON.stringify(s.indices)===JSON.stringify(indices)))
+  throw Error('共通検証の項目形式不正');
+ const m=FACTOR_CALIBRATION_MIN,events=[['win',1,1],['top3',3,3]];
+ const casesByFactor=indices.map(i=>new Map(factorCalibrationCases(prestart,rows,i).map(r=>[r.id,r])));
+ const cases=[...casesByFactor[0].values()].filter(r=>casesByFactor.every(f=>f.has(r.id)))
+  .map(r=>({...r,all:casesByFactor.map(f=>f.get(r.id).cells)}));
+ const selected=targetIds===null?rows:rows.filter(r=>targetIds.has(factorIdentity(r.snapshot)));
+ const targets=targetIds===null?cases:cases.filter(r=>targetIds.has(r.id));
+ const days=new Map(),baseLoss={win:0,top3:0};
+ const acc=indices.map(index=>({index,varied:0,win:0,top3:0,winOrder:0,top3Order:0}));
+ // More than one component may lack support for a target, but total holds
+ // count the race only once. Show the per-factor overlap explicitly.
+ const supportHolds=indices.map(()=>0);
+ let tested=0,timeHold=0,historyHold=0,supportHold=0,lateHold=0;
+ for(const t of targets){
+  if(!t.timeOK){timeHold++;continue;}
+  const history=cases.filter(r=>r.timeOK&&r.date<t.date&&r.runnerCount===t.runnerCount);
+  const prior=history.filter(r=>r.observed<t.captured);
+  if(!prior.length){historyHold++;if(history.length)lateHold++;continue;}
+  const support=indices.map(()=>Array.from({length:4},()=>({heads:0,win:0,top3:0,races:0,days:new Set()})));
+  for(const r of prior)r.all.forEach((cells,i)=>cells.slice(0,4).forEach((c,g)=>{
+   if(!c[0])return;
+   const b=support[i][g];b.heads+=c[0];b.win+=c[1];b.top3+=c[3];b.races++;b.days.add(r.date);
+  }));
+  const held=t.all.map((cells,i)=>cells.slice(0,4).some((c,g)=>c[0]>0&&
+   (support[i][g].heads<m.heads||support[i][g].races<m.races||support[i][g].days.size<m.days)));
+  if(held.some(Boolean)){
+   supportHold++;held.forEach((v,i)=>supportHolds[i]+=Number(v));
+   if(prior.length<history.length)lateHold++;continue;
+  }
+  const n=t.runnerCount;
+  if(!days.has(t.date))days.set(t.date,{races:0,base:{win:0,top3:0},
+    byFactor:indices.map(()=>({win:0,top3:0}))});
+  const day=days.get(t.date);day.races++;tested++;
+  for(const [event,col,k] of events){
+   const base=k/n,loss0=base*(1-base);baseLoss[event]+=loss0;day.base[event]+=loss0;
+   t.all.forEach((cells,i)=>{
+    let loss=0;
+    cells.slice(0,4).forEach((c,g)=>{
+     if(!c[0])return;
+     const b=support[i][g],p=(b[event]+m.smoothing*base)/(b.heads+m.smoothing);
+     loss+=c[col]*(1-p)**2+(c[0]-c[col])*p*p;
+    });
+    loss/=n;
+    acc[i][event]+=loss;day.byFactor[i][event]+=loss;
+    acc[i][event+'Order']+=factorGradeAgreement(cells,col);
+   });
+  }
+  t.all.forEach((cells,i)=>acc[i].varied+=Number(cells.slice(0,4).filter(c=>c[0]>0).length>1));
+ }
+ const show=tested>=m.showRaces&&days.size>=m.showDays;
+ const daily=(i,event,against)=>{
+  const s={better:0,tied:0,worse:0};
+  for(const day of days.values()){
+   const ref=against==='base'?day.base[event]:day.byFactor[0][event];
+   const diff=(ref-day.byFactor[i][event])/day.races;
+   s[diff>1e-12?'better':diff< -1e-12?'worse':'tied']++;
+  }
+  return s;
+ };
+ return {total:selected.length,complete:targets.length,gradeHold:selected.length-targets.length,
+  tested,days:days.size,timeHold,historyHold,supportHold,lateHold,show,
+  sampleTargetMet:tested>=m.targetRaces&&days.size>=m.targetDays&&acc.every(a=>a.varied>=m.variedRaces),
+  baseline:Object.fromEntries(events.map(([event])=>[event,show?baseLoss[event]/tested:null])),
+  factors:acc.map((a,i)=>({index:a.index,varied:a.varied,supportHold:supportHolds[i],
+   metrics:Object.fromEntries(events.map(([event])=>[event,show?{
+    loss:a[event]/tested,improvement:(baseLoss[event]-a[event])/tested,order:a[event+'Order']/tested,
+    vsTraining:(acc[0][event]-a[event])/tested,daysVsBase:daily(i,event,'base'),
+    daysVsTraining:daily(i,event,'training')}:null]))}))};
+}
 // Two fixed competitors: S/A/B/C and pooled S+A / B+C. Both see the
 // exact same pre-target history and test races. Diagnostic marginal loss,
 // not a live probability, payout estimate, or automatic grading change.
@@ -2878,7 +2959,13 @@ function signedCalibrationStudy(checked){
  const courseTargets=new Set(refs.filter(r=>r.categories[2]==='matched').map(r=>r.id));
  const groundTargets=new Set(refs.filter(r=>r.categories[4]==='matched').map(r=>r.id));
  const groundKnown=[...contexts.values()].filter(c=>KNOWN_GOINGS.includes(c.going)).length;
- return {pairs:rows.length,references:refs.length,
+ const common=COMMON_FACTOR_SCOPES.map(scope=>{
+  // All selected factors must match, not merely one classification.
+  const targets=new Set(refs.filter(r=>scope.indices.every(i=>r.categories[i]==='matched')).map(r=>r.id));
+  return {key:scope.key,label:scope.label,all:commonFactorComparison(pre,rows,scope.indices),
+   matched:commonFactorComparison(pre,rows,scope.indices,targets)};
+ });
+ return {pairs:rows.length,references:refs.length,common,
   training:{all:trainingGradeStudy(pre,rows),matched:trainingGradeStudy(pre,rows,trainingTargets)},
   recent:{all:recentGradeStudy(pre,rows),matched:recentGradeStudy(pre,rows,recentTargets)},
   pace:{all:paceGradeStudy(pre,rows),matched:paceGradeStudy(pre,rows,paceTargets)},
@@ -2895,6 +2982,30 @@ function signedCalibrationStudy(checked){
   return {matched:targets.size,different,held:rows.length-targets.size-different,
    calibration:factorCalibrationStudy(pre,rows,i,targets)};
  })};
+}
+function renderCommonFactorScope(title,s){
+ const scope=el('details',undefined,'arc-failure-row');
+ scope.append(el('summary',title+'｜共通比較 '+s.tested+'/'+s.complete+'R・'+s.days+'日'));
+ scope.append(el('p','対象 '+s.total+'R／いずれかの項目が全頭評価なし '+s.gradeHold+'R。共通保留：時刻 '+s.timeHold+'R／同頭数の過去資料なし '+s.historyHold+'R／どれかの評価帯不足 '+s.supportHold+'R（うち照合遅れ '+s.lateHold+'R）。','muted'));
+ if(s.show){
+  scope.append(el('p','頭数基準の二乗誤差：1着 '+s.baseline.win.toFixed(3)+'／3着内 '+s.baseline.top3.toFixed(3)),
+   el('p',s.sampleTargetMet?'件数目安到達・独立検証前':'長期検証の資料不足; 項目別の優劣は未確定。','muted'));
+ }else scope.append(el('p','共通の誤差・区別力比較は10R・3日以上まで保留。','muted'));
+ const delta=x=>(x>=0?'+':'')+x.toFixed(3);
+ const dayText=x=>x.better+'日／同 '+x.tied+'日／悪 '+x.worse+'日';
+ for(const f of s.factors){
+  const item=el('details');
+  item.append(el('summary',FACTOR_OUTCOME_NAMES[f.index]+'｜評価差 '+f.varied+'R'));
+  item.append(el('p','評価帯不足 '+f.supportHold+'R（複数項目の重複あり）。','muted'));
+  if(s.show)for(const [event,label] of [['win','1着'],['top3','3着内']]){
+   const x=f.metrics[event];
+   item.append(el('p',label+'：誤差 '+x.loss.toFixed(3)+'／頭数基準からの改善 '+delta(x.improvement)+'／評価順一致度 '+(100*x.order).toFixed(1)+'%'),
+    el('p','日別：頭数基準より良 '+dayText(x.daysVsBase)+(f.index===0?'':'｜調教との差 '+delta(x.vsTraining)+'（良 '+dayText(x.daysVsTraining)+'）'),'muted'));
+  }
+  scope.append(item);
+ }
+ scope.append(el('p','一致度は同評価を0.5とした各Rの順位比較（無差別50%）。誤差は小さいほど良く、改善幅は正なら小さい誤差。同一グループ内だけで比較。異なる項目の重複効果は未測定。','muted'));
+ return scope;
 }
 function renderRecentGradeScope(title,s){
  const scope=el('details',undefined,'arc-failure-row');
@@ -3006,6 +3117,16 @@ function renderSignedCalibration(checked){
  const host=$('signedCalibrationRows'),status=$('signedCalibrationStatus'),s=signedCalibrationStudy(checked);
  host.replaceChildren();
  status.textContent='元記録 署名確認 '+s.pairs+'/'+checked.length+'R／分類署名確認 '+s.references+'R。未確認の元記録 '+(checked.length-s.pairs)+'Rは集計外。公式確定前の研究です。';
+ const common=el('details',undefined,'arc-failure-row');
+ common.append(el('summary','評価項目間の同一R比較'));
+ for(const group of s.common){
+  const section=el('details');
+  section.append(el('summary',group.label+'｜比較 '+group.all.tested+'R'),
+   renderCommonFactorScope('署名確認済み全対象',group.all),
+   renderCommonFactorScope('全対象項目のJRA候補一致（事後選択）',group.matched));
+  common.append(section);
+ }
+ host.append(common);
  const training=el('details',undefined,'arc-failure-row');
  training.append(el('summary','調教評価の区別力（4段階と2段階）'),
   renderTrainingGradeScope('署名確認済み全対象',s.training.all),
