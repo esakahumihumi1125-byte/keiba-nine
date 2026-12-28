@@ -7,6 +7,99 @@ from owner_100yen_review_ui import HTML, JS
 
 @unittest.skipUnless(shutil.which("node"), "Node needed for browser metric test")
 class FactorCalibrationTests(unittest.TestCase):
+    def test_common_factor_comparison_uses_identical_history_and_targets(self):
+        helper=JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
+        script=r"""
+const assert=require('node:assert/strict');
+function factorIdentity(s){return s.date+'|'+s.track+'|'+s.race;}
+""" + helper + r"""
+const close=(a,b)=>assert(Math.abs(a-b)<1e-12,a+' != '+b);
+const prestart=new Map(),rows=[];
+const normal=[[2,1,2,2],[2,0,0,1],[2,0,0,0],[2,0,0,0],[0,0,0,0]];
+const reverse=[[2,0,0,0],[2,0,0,0],[2,0,0,1],[2,1,2,2],[0,0,0,0]];
+const tie=[[8,1,2,3],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+const partial=[[6,1,2,3],[0,0,0,0],[0,0,0,0],[0,0,0,0],[2,0,0,0]];
+const absent=[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[8,1,2,3]];
+const core=[0,1],major=[0,1,2,3,4],seven=[0,1,2,3,4,7,8];
+const choices=[normal,reverse,tie,normal,tie,absent,absent,reverse,tie,absent];
+function add(d,r,opts={}){
+ const date='209901'+String(d).padStart(2,'0'),iso='2099-01-'+String(d).padStart(2,'0');
+ const p={date,track:opts.track||'東京',race:r,runnerCount:opts.n||8,
+  capturedAt:opts.captured||iso+'T10:00:00+09:00',scheduledOffAt:iso+'T12:00:00+09:00'};
+ const o={date,track:p.track,race:r,runnerCount:p.runnerCount,observedAt:opts.observed||iso+'T14:00:00+09:00',
+  counts:choices.map((c,i)=>(opts.cells?.[i]||c).map(v=>[...v]))};
+ const id=factorIdentity(p);prestart.set(id,{snapshot:p});rows.push({snapshot:o});return id;
+}
+for(let d=1;d<=5;d++)for(let r=1;r<=(d<=2?3:5);r++)add(d,r);
+const base=commonFactorComparison(prestart,rows,seven);
+assert.equal(base.total,21);assert.equal(base.complete,21);assert.equal(base.tested,15);
+assert.equal(base.days,3);assert.equal(base.historyHold,3);assert.equal(base.supportHold,3);
+assert.equal(base.gradeHold,0);assert.equal(base.sampleTargetMet,false);
+assert.deepEqual(base.factors.map(f=>f.index),seven);
+close(base.baseline.win,.109375);close(base.baseline.top3,.234375);
+for(const [event,col,k] of [['win',1,1],['top3',3,3]]){
+ const expected=[6,11,16].reduce((a,n)=>a+normal.slice(0,4).reduce((s,c)=>{
+  const p=(n*c[col]+12*k/8)/(n*c[0]+12);
+  return s+c[col]*(1-p)**2+(c[0]-c[col])*p*p;
+ },0)/8,0)/3;
+ const a=base.factors[0].metrics[event],b=base.factors[1].metrics[event],c=base.factors[2].metrics[event];
+ close(a.loss,expected);close(b.loss,a.loss);close(c.loss,base.baseline[event]);
+ assert(a.improvement>0);close(b.vsTraining,0);assert(c.vsTraining<0);
+ assert.deepEqual(a.daysVsBase,{better:3,tied:0,worse:0});
+ assert.deepEqual(b.daysVsTraining,{better:0,tied:3,worse:0});
+ assert.deepEqual(c.daysVsTraining,{better:0,tied:0,worse:3});
+}
+assert(base.factors[0].metrics.win.order>.5);
+assert(base.factors[1].metrics.win.order<.5);
+close(base.factors[2].metrics.win.order,.5);
+assert.equal(base.factors[2].varied,0);
+const orig=JSON.stringify(rows);
+assert.deepEqual(commonFactorComparison(prestart,[...rows].reverse(),seven),base);
+assert.equal(JSON.stringify(rows),orig);
+// Retrospective target selection never filters the prior history.
+const selected=new Set(rows.filter(r=>r.snapshot.date>='20990103').map(r=>factorIdentity(r.snapshot)));
+const restricted=commonFactorComparison(prestart,rows,seven,selected);
+assert.equal(restricted.total,15);assert.equal(restricted.complete,15);assert.equal(restricted.tested,15);
+assert.deepEqual(restricted.factors,base.factors.map(f=>({...f,supportHold:0})));
+assert.deepEqual(commonFactorComparison(prestart,rows,major,selected).factors,restricted.factors.slice(0,5));
+// Extra records with incomplete rider coverage can enter major/core but
+// NOT train the seven-factor models or affect their earlier test metrics.
+add(1,8,{cells:{0:reverse,7:partial}});add(2,8,{cells:{0:reverse,7:partial}});
+assert.deepEqual(commonFactorComparison(prestart,rows,seven,selected),restricted);
+assert.notDeepEqual(commonFactorComparison(prestart,rows,major,selected).factors[0].metrics,restricted.factors[0].metrics);
+const priorMajor=commonFactorComparison(prestart,rows,major,selected);
+add(1,9,{cells:{0:reverse,4:partial}});add(2,9,{cells:{0:reverse,4:partial}});
+assert.deepEqual(commonFactorComparison(prestart,rows,major,selected),priorMajor);
+assert.notDeepEqual(commonFactorComparison(prestart,rows,core,selected).factors[0].metrics,priorMajor.factors[0].metrics);
+assert.equal(commonFactorComparison(prestart,rows,seven).gradeHold,4);
+assert.equal(commonFactorComparison(prestart,rows,major).gradeHold,2);
+assert.throws(()=>commonFactorComparison(prestart,rows,[0,5]));
+// One unsupported factor blocks BOTH competitors for that target, and its
+// hold is reported separately without double-counting the race.
+prestart.clear();rows.length=0;
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)add(d,r,{cells:{1:tie,2:tie}});
+const id=add(3,1,{cells:{1:normal,2:normal}});
+let z=commonFactorComparison(prestart,rows,major,new Set([id]));
+assert.equal(z.complete,1);assert.equal(z.tested,0);assert.equal(z.supportHold,1);
+assert.deepEqual(z.factors.map(f=>f.supportHold),[0,1,1,0,0]);
+assert.equal(z.baseline.win,null);assert(z.factors.every(f=>f.metrics.win===null));
+// Past-date records that are not yet observed at capture cannot train.
+// Same-day data cannot fill the gap, and a different runner count cannot.
+prestart.clear();rows.length=0;
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)add(d,r,{observed:'2099-01-03T10:00:00+09:00'});
+const late=add(3,1);
+z=commonFactorComparison(prestart,rows,core,new Set([late]));
+assert.equal(z.tested,0);assert.equal(z.historyHold,1);assert.equal(z.lateHold,1);
+prestart.clear();rows.length=0;
+const four=[[1,1,1,1],[1,0,1,1],[1,0,0,1],[1,0,0,0],[0,0,0,0]];
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)add(d,r,{n:4,cells:{0:four,1:four}});
+const different=add(3,1);
+z=commonFactorComparison(prestart,rows,core,new Set([different]));
+assert.equal(z.tested,0);assert.equal(z.historyHold,1);
+"""
+        run=subprocess.run(["node","-e",script],text=True,capture_output=True)
+        self.assertEqual(run.returncode,0,run.stderr)
+
     def test_recent_grade_order_fit_and_forward_only_discrimination(self):
         helper=JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
         script=r"""
