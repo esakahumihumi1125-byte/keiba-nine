@@ -54,6 +54,9 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <section id="drawOutcomePanel"><h2>枠・斤量の同条件研究</h2>
 <p class="muted">発走前の枠区分と同じレース内の相対斤量を、上の固定3連単の参考照合と同じJRDB成績で比較。追加照会0回。競馬場・芝ダート・距離・回り・馬場・頭数別に集計。クラス・馬の能力等は未調整で、正式採点・有利不利の断定ではありません。</p>
 <p id="drawOutcomeStatus" class="muted" role="status">この端末の枠・斤量研究記録を確認します。</p><div id="drawOutcomeGroups"></div></section>
+<section id="bodyStudyPanel"><h2>馬体重・前走比の同条件研究</h2>
+<p class="muted">発走前の馬体資料確認で保存した区分を、上の固定3連単の参考照合と同じJRDB成績で比較（追加照会0回）。競馬場・芝ダート・距離・回り・頭数別。馬場・クラス・性齢・能力・発表時刻は未調整・未確認。区分の境界は研究用で、正式採点や好走の断定ではありません。</p>
+<p id="bodyStudyStatus" class="muted" role="status">この端末の馬体研究記録を確認します。</p><div id="bodyStudyGroups"></div></section>
 <section id="providerPayoffReference"><h2>JRDB払戻で100円仮想収支を参考照合</h2>
 <p class="muted">発走前に保存した署名付き研究用3連単だけを、JRDBの払戻資料（/thj）と照合します。<strong>実購入・JRA公式独立確認・正式な回収率ではありません。</strong>欠損・返還・組番が読めない場合は保留にします。ここを押した時だけJRDBを最大1回照会。既存記録は変更しません。</p>
 <button id="thjCheck" type="button">保存した3連単の仮想払戻を照合（1回）</button>
@@ -532,6 +535,161 @@ function showPreliminary(data){
 }
 
 
+const BODY_LOCK_KEY='keiba-nine-owner-body-study-lock-v1';
+const BODY_BANDS=['under400','400to449','450to499','500plus'],CHANGE_BANDS=['minus10plus','minus2to9','near_zero','plus2to9','plus10plus','unknown'];
+const BODY_CONTEXT=['track','surface','distanceM','turn','runnerCount'];
+function bodyId(s){return s.date+'|'+s.track+'|'+s.race;}
+function bodyList(key,cap){
+ const raw=localStorage.getItem(key);if(raw&&raw.length>cap)throw Error('研究記録容量上限');
+ const rows=JSON.parse(raw||'[]');if(!Array.isArray(rows)||rows.length>360)throw Error('研究記録形式不正');
+ return rows;
+}
+function bodyMode(s,version){
+ return s&&s.version===version&&s.contract==='body-change-study-1'&&
+  s.researchOnly===true&&s.officialJraVerified===false&&s.sourceTimestampVerified===false&&s.formalScoreReady===false&&s.actualPurchase===false&&
+  /^20\d{6}$/.test(s.date)&&['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'].includes(s.track)&&
+  Number.isInteger(s.race)&&s.race>=1&&s.race<=12&&['芝','ダート'].includes(s.surface)&&
+  Number.isInteger(s.distanceM)&&s.distanceM>=800&&s.distanceM<=3600&&['右','左','直線'].includes(s.turn)&&
+  Number.isInteger(s.runnerCount)&&s.runnerCount>=4&&s.runnerCount<=18;
+}
+function bodyReceiptShape(item){
+ return item&&Object.keys(item).sort().join(',')==='signature,snapshot'&&
+  typeof item.signature==='string'&&/^[a-f0-9]{64}$/.test(item.signature);
+}
+function validateBodyLock(item){
+ const s=item?.snapshot;
+ if(!bodyReceiptShape(item)||!bodyMode(s,'owner-body-cohort-lock-1')||
+    Object.keys(s).sort().join(',')!=='actualPurchase,capturedAt,contract,date,distanceM,formalScoreReady,officialJraVerified,race,researchOnly,runnerCount,runners,scheduledOffAt,sourceTimestampVerified,surface,track,turn,version'||
+    !Number.isFinite(Date.parse(s.capturedAt))||!Number.isFinite(Date.parse(s.scheduledOffAt))||
+    Date.parse(s.capturedAt)>=Date.parse(s.scheduledOffAt)||
+    Date.parse(s.scheduledOffAt)-Date.parse(s.capturedAt)>86400000||
+    new Date(s.capturedAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).replaceAll('-','')!==s.date||
+    new Date(s.scheduledOffAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).replaceAll('-','')!==s.date||
+    !Array.isArray(s.runners)||s.runners.length!==s.runnerCount)
+  throw Error('馬体研究固定記録不正');
+ let n=0;
+ for(const r of s.runners){
+  if(!Array.isArray(r)||r.length!==3||!Number.isInteger(r[0])||r[0]<=n||r[0]>18||
+     !BODY_BANDS.includes(r[1])||!CHANGE_BANDS.includes(r[2]))
+   throw Error('馬体研究の馬番/区分不正');
+  n=r[0];
+ }
+ if(s.runners.every(r=>r[2]==='unknown'))throw Error('前走比なし');
+ return s;
+}
+function bodyLockIndex(){
+ const index=new Map();
+ for(const item of bodyList(BODY_LOCK_KEY,600000)){
+  const s=validateBodyLock(item),id=bodyId(s);
+  if(index.has(id))throw Error('馬体研究記録重複');
+  index.set(id,item);
+ }
+ return index;
+}
+
+
+const BODY_RESULT_KEY='keiba-nine-owner-body-study-outcomes-v1';
+function validateBodyOutcome(item,locks){
+ const s=item?.snapshot,p=locks.get(s&&bodyId(s)),original=p?.snapshot;
+ if(!bodyReceiptShape(item)||!bodyMode(s,'owner-body-cohort-outcome-1')||!p||
+    Object.keys(s).sort().join(',')!=='actualPurchase,bodyCounts,changeCounts,contract,date,distanceM,formalScoreReady,observedAt,officialJraVerified,prestartSignature,race,researchOnly,runnerCount,sourceTimestampVerified,surface,track,turn,version'||
+    s.prestartSignature!==p.signature||BODY_CONTEXT.some(k=>s[k]!==original[k])||
+    !Number.isFinite(Date.parse(s.observedAt))||Date.parse(s.observedAt)<Date.parse(original.scheduledOffAt))
+  throw Error('馬体研究結果の署名/対象不一致');
+ for(const [key,j,bands] of [['bodyCounts',1,BODY_BANDS],['changeCounts',2,CHANGE_BANDS]]){
+  const rows=s[key];
+  if(!Array.isArray(rows)||rows.length!==bands.length)throw Error('馬体研究集計不正');
+  for(let i=0;i<bands.length;i++){
+   const c=rows[i],n=original.runners.filter(r=>r[j]===bands[i]).length;
+   if(!Array.isArray(c)||c.length!==4||c.some(x=>!Number.isInteger(x))||c[0]!==n||
+      c[1]<0||c[1]>c[2]||c[2]>c[3]||c[3]>c[0])throw Error('馬体研究集計件数不正');
+  }
+  if([0,1,2,3].some(k=>rows.reduce((a,c)=>a+c[k],0)!==[s.runnerCount,1,2,3][k]))throw Error('着順不完全');
+ }
+ return s;
+}
+function bodyOutcomeIndex(locks){
+ const index=new Map();
+ for(const row of bodyList(BODY_RESULT_KEY,650000)){
+  const s=validateBodyOutcome(row,locks),id=bodyId(s);
+  if(index.has(id))throw Error('馬体研究結果重複');
+  index.set(id,row);
+ }
+ return index;
+}
+function bodyCohortGroups(rows){
+ const groups=new Map();
+ for(const row of rows){
+  const s=row.snapshot,key=JSON.stringify(BODY_CONTEXT.map(k=>s[k]));
+  if(!groups.has(key))groups.set(key,{context:s,races:0,bodyCounts:Array.from({length:4},()=>[0,0,0,0]),
+   changeCounts:Array.from({length:6},()=>[0,0,0,0]),bodyRaces:[0,0,0,0],changeRaces:[0,0,0,0,0,0]});
+  const g=groups.get(key);g.races++;
+  for(const field of ['body','change'])s[field+'Counts'].forEach((c,i)=>{
+   if(c[0])g[field+'Races'][i]++;
+   c.forEach((n,k)=>g[field+'Counts'][i][k]+=n);
+  });
+ }
+ return [...groups.values()].sort((a,b)=>b.races-a.races);
+}
+function showBodyOutcomes(day,note=''){
+ const status=$('bodyStudyStatus'),box=$('bodyStudyGroups');
+ try{
+  const locks=bodyLockIndex(),rows=[...bodyOutcomeIndex(locks).values()],
+   compact=day.replaceAll('-',''),captured=[...locks.values()].filter(r=>r.snapshot.date===compact).length,
+   matched=rows.filter(r=>r.snapshot.date===compact).length;
+  const groups=bodyCohortGroups(rows);
+  status.textContent='選択日：保存 '+captured+'R／照合 '+matched+'R／保留 '+(captured-matched)+
+   'R。端末累計 '+rows.length+'R・同条件 '+groups.length+
+   '組。初回記録を維持、保存後の署名再検証は未実施。'+note;
+  box.replaceChildren();
+  if(!groups.length){box.append(el('p','まだ照合できた馬体重・前走比研究記録はありません。','muted'));return;}
+  for(const g of groups){
+   const s=g.context,d=el('details');
+   d.append(el('summary',s.track+' '+s.surface+s.distanceM+'m '+s.turn +
+    '・'+s.runnerCount+'頭｜'+g.races+'R'));
+   for(const [field,title,labels] of [['body','当日の計測体重帯',['400kg未満','400〜449kg','450〜499kg','500kg以上']],
+    ['change','前走比の区分',['−10kg以下','−9〜−2kg','±1kg以内','＋2〜9kg','＋10kg以上','前走比不明']]]){
+    d.append(el('h3',title));
+    for(let i=0;i<labels.length;i++){
+     const [n,w,p,q]=g[field+'Counts'][i],races=g[field+'Races'][i],
+      rate=k=>n?(100*k/n).toFixed(1)+'% ('+k+'/'+n+')':'—';
+     d.append(el('p',labels[i]+'：'+races+'R・'+n+'頭｜1着 '+rate(w)+'｜連対 '+rate(p)+'｜3着内 '+rate(q)+
+      (races<10||n<30?'（少数・参考）':'（記述統計）'),'muted'));
+    }
+   }
+   box.append(d);
+  }
+ }catch(_){box.replaceChildren();status.textContent='馬体重・前走比の研究記録を確認できません。既存記録は消しません。';}
+}
+function saveBodyOutcomes(report,requested,day){
+ if(!requested.length)return;
+ const compact=day.replaceAll('-','');
+ if(!report||report.version!=='owner-body-cohort-review-1'||report.date!==compact||report.status!=='reviewed'||
+    report.additionalProviderReads!==0||![0,1].includes(report.sourceReadCount)||report.researchOnly!==true||
+    report.officialJraVerified!==false||report.sourceTimestampVerified!==false||report.formalScoreReady!==false||report.actualPurchase!==false||
+    report.raceCount!==requested.length||!Array.isArray(report.receipts)||
+    report.observedRaceCount!==report.receipts.length||report.pendingRaceCount!==requested.length-report.receipts.length||
+    report.receipts.length>requested.length||(!report.sourceReadCount&&report.receipts.length))
+  throw Error('馬体研究結果形式不正');
+ const locks=bodyLockIndex(),existing=bodyOutcomeIndex(locks),allowed=new Map(requested.map(x=>[bodyId(x.snapshot),x.signature])),
+  fresh=new Set();
+ let added=0;
+ for(const row of report.receipts){
+  const s=validateBodyOutcome(row,locks),id=bodyId(s);
+  if(s.date!==compact||fresh.has(id)||allowed.get(id)!==s.prestartSignature)throw Error('馬体研究結果対象違い');
+  fresh.add(id);if(!existing.has(id)){existing.set(id,row);added++;}
+ }
+ if(existing.size>360)throw Error('馬体研究保存上限');
+ if(added){
+  const raw=JSON.stringify([...existing.values()]);
+  if(raw.length>650000)throw Error('馬体研究保管容量上限');
+  localStorage.setItem(BODY_RESULT_KEY,raw);
+  if(localStorage.getItem(BODY_RESULT_KEY)!==raw)throw Error('馬体研究保管未確認');
+ }
+ showBodyOutcomes(day,' 今回新規 '+added+'R／初回維持 '+(fresh.size-added)+'R。');
+}
+
+
 const DRAW_LOCK_KEY='keiba-nine-owner-draw-weight-lock-v1';
 const DRAW_FRAME_BANDS=['inner','middle','outer'],DRAW_KG_BANDS=['lighter','close','heavier'];
 const DRAW_CONTEXT=['track','surface','distanceM','turn','going','runnerCount'];
@@ -852,7 +1010,7 @@ function clearPreliminary(){
  $('provisionalStatus').textContent='まだ照合していません。自動で成績APIは呼びません。';
  $('provisionalCheck').disabled=false;
  showFactorOutcomeHistory($('day').value);
- showDrawOutcomes($('day').value);
+ showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);
 }
 $('provisionalCheck').onclick=async()=>{
  const seq=++preliminaryRequest,day=$('day').value,btn=$('provisionalCheck');
@@ -876,7 +1034,13 @@ $('provisionalCheck').onclick=async()=>{
    drawReceipts=[...drawLockIndex().values()].filter(r=>r.snapshot.date===day.replaceAll('-',''));
    if(drawReceipts.length>36||JSON.stringify(drawReceipts).length>100000)throw Error('枠斤量上限');
   }catch(_){drawReceipts=[];}
+  let bodyReceipts=[];
+  try{
+   bodyReceipts=[...bodyLockIndex().values()].filter(r=>r.snapshot.date===day.replaceAll('-',''));
+   if(bodyReceipts.length>36||JSON.stringify(bodyReceipts).length>100000)throw Error('馬体研究上限');
+  }catch(_){bodyReceipts=[];}
   const payload={date:day,receipts};
+  if(bodyReceipts.length)payload.bodyReceipts=bodyReceipts;
   if(factorReceipts.length)payload.factorReceipts=factorReceipts;
   if(drawReceipts.length)payload.drawReceipts=drawReceipts;
   const res=await fetch('/api/owner-prestart-tse-review',{
@@ -896,6 +1060,10 @@ $('provisionalCheck').onclick=async()=>{
    try{saveDrawOutcomes(report.drawWeightReview,drawReceipts,day);}
    catch(_){showDrawOutcomes(day,' 今回の枠斤量照合は保留。');}
   }else showDrawOutcomes(day);
+  if(bodyReceipts.length){
+   try{saveBodyOutcomes(report.bodyStudyReview,bodyReceipts,day);}
+   catch(_){showBodyOutcomes(day,' 今回の馬体研究照合は保留。');}
+  }else showBodyOutcomes(day);
   $('provisionalStatus').textContent=source+'記録 '+expected.size+
    'Rをすべて対象にJRDB暫定着順との参考比較が完了。'+
    'この保存元以外の未固定・別保存レースは含みません。'+
@@ -2440,7 +2608,7 @@ function updateDateNavigation(){
 }
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
 showFactorOutcomeHistory($('day').value);
- showDrawOutcomes($('day').value);
+ showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);
 updateDateNavigation();
 $('day').onchange=(event)=>{
  resultTrack=null;resultRace=0;updateDateNavigation();

@@ -3183,6 +3183,20 @@ def create_app(settings=None):
                 report = audit_prestart_body(programme, entries, prestart, date)
                 # Same already-validated TPD data, not a fourth provider call.
                 report['bodyOneEvidencePreflight'] = body_one_evidence_preflight(report)
+                # Optional derived bands; never extend the existing provider reads.
+                report['bodyStudyReceipts'] = []
+                if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
+                        and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'):
+                    try:
+                        from owner_body_weight_study import issue_body_locks
+                        key = (archive_signing_secret(settings)
+                               if archive_enabled(settings) else password)
+                        report['bodyStudyReceipts'] = issue_body_locks(
+                            programme, entries, prestart, date, key,
+                            datetime.fromisoformat(_now_in_jst()))
+                    except (ValueError, TypeError, KeyError, ArithmeticError, ArchiveUnavailable):
+                        pass
+                report['bodyStudyReceiptCount'] = len(report['bodyStudyReceipts'])
             except (JRDBError, ProgrammeFormatError, CoverageError,
                     ValueError, KeyError, TypeError):
                 return response('502 Bad Gateway', {
@@ -4480,6 +4494,7 @@ def create_app(settings=None):
         if method == 'POST' and path == '/api/owner-prestart-tse-review':
             from owner_factor_outcome_review import issue_factor_outcomes, REPORT as FACTOR_OUTCOME_REPORT
             from owner_draw_weight_study import issue_draw_outcomes, REPORT as DRAW_OUTCOME_REPORT
+            from owner_body_weight_study import issue_body_outcomes, REPORT as BODY_OUTCOME_REPORT
             # Opt-in postrace comparison of existing server-signed 3連単.
             # No client result/payout/odds input; not independent JRA truth.
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
@@ -4499,16 +4514,17 @@ def create_app(settings=None):
                     'error': '発走前固定記録の形式が不正です。'})
             try:
                 size = int(environ.get('CONTENT_LENGTH', '0'))
-                if not 0 < size <= 500000:
+                if not 0 < size <= 600000:
                     raise ReceiptError('Unexpected review size')
                 raw = environ['wsgi.input'].read(size)
                 if len(raw) != size:
                     raise ReceiptError('Incomplete review input')
                 args = json.loads(raw)
                 if (not isinstance(args, dict) or not {'date','receipts'} <= set(args)
-                        or not set(args) <= {'date','receipts','factorReceipts','drawReceipts'}
-                        or (not {'factorReceipts','drawReceipts'} & set(args) and size > 70000)
-                        or ('drawReceipts' not in args and size > 400000)):
+                        or not set(args) <= {'date','receipts','factorReceipts','drawReceipts','bodyReceipts'}
+                        or (not {'factorReceipts','drawReceipts','bodyReceipts'} & set(args) and size > 70000)
+                        or (not {'drawReceipts','bodyReceipts'} & set(args) and size > 400000)
+                        or ('bodyReceipts' not in args and size > 500000)):
                     raise ReceiptError('Results cannot be supplied by client')
                 selected = args['date']
                 if archive_enabled(settings):
@@ -4549,6 +4565,21 @@ def create_app(settings=None):
                     return report
                 def attach_research_outcomes(report, rows, read_count):
                     report = attach_factor_outcomes(report, rows, read_count)
+                    if 'bodyReceipts' in args:
+                        try:
+                            key = (archive_signing_secret(settings)
+                                   if archive_enabled(settings) else password)
+                            report['bodyStudyReview'] = issue_body_outcomes(
+                                args['bodyReceipts'], rows, key, selected.replace('-', ''),
+                                now=stamp, source_read_count=read_count)
+                        except (ValueError, TypeError, KeyError, ArithmeticError, ArchiveUnavailable):
+                            report['bodyStudyReview'] = {
+                                'version':BODY_OUTCOME_REPORT, 'status':'unavailable',
+                                'date':selected.replace('-', ''), 'additionalProviderReads':0,
+                                'researchOnly':True, 'officialJraVerified':False,
+                                'sourceTimestampVerified':False, 'formalScoreReady':False,
+                                'actualPurchase':False,
+                            }
                     if 'drawReceipts' not in args:
                         return report
                     try:
