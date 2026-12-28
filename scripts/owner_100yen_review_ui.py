@@ -1729,6 +1729,19 @@ function renderFactorWeightStudy(prestart,rows){
  }
 }
 
+let signedCalibrationSource=null;
+function signedCalibrationSourceKey(){
+ return JSON.stringify([FACTOR_PRESTART_KEY,FACTOR_OUTCOME_KEY,JRA_FACTOR_REF_KEY].map(k=>localStorage.getItem(k)));
+}
+function refreshSignedCalibration(){
+ if(signedCalibrationSource===null)return;
+ let same=false;
+ try{same=signedCalibrationSource===signedCalibrationSourceKey();}catch(_){}
+ if(same)return;
+ signedCalibrationSource=null;
+ $('signedCalibrationRows').replaceChildren();
+ $('signedCalibrationStatus').textContent='保存記録が変わりました。署名を再確認してください。';
+}
 function showFactorOutcomeHistory(day,note=''){
  refreshSignedCalibration();
  const node=$('factorOutcomeStatus');
@@ -2374,19 +2387,6 @@ function setFactorJraReference(day,track,race,comparison){
 }
 function recordFactorJraHold(day,track,race,reason){
  return setFactorJraReference(day,track,race,{kind:'hold',reason,matched:[],different:[],unassessed:[]});
-}
-let signedCalibrationSource=null;
-function signedCalibrationSourceKey(){
- return JSON.stringify([FACTOR_PRESTART_KEY,FACTOR_OUTCOME_KEY,JRA_FACTOR_REF_KEY].map(k=>localStorage.getItem(k)));
-}
-function refreshSignedCalibration(){
- if(signedCalibrationSource===null)return;
- let same=false;
- try{same=signedCalibrationSource===signedCalibrationSourceKey();}catch(_){}
- if(same)return;
- signedCalibrationSource=null;
- $('signedCalibrationRows').replaceChildren();
- $('signedCalibrationStatus').textContent='保存記録が変わりました。署名を再確認してください。';
 }
 if(typeof window!=='undefined'){
  window.addEventListener('storage',refreshSignedCalibration);
