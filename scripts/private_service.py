@@ -2776,25 +2776,55 @@ def create_app(settings=None):
             except (ValueError, TypeError, KeyError, UnicodeDecodeError):
                 return response('400 Bad Request', {'error': '開催日・対象レースを確認してください。'})
             return response('200 OK', report)
-        if method == 'GET' and path in ('/api/jra/result-candidate', '/api/jra/result-auto-candidate'):
-            # Authenticated owner-only, explicit one-page official-website
-            # observation. No JRDB usage, HMAC attestation, settlement or
-            # mutation of prestart tickets. This is NOT an official result.
+        if ((method == 'GET' and path in ('/api/jra/result-candidate', '/api/jra/result-auto-candidate'))
+                or (method == 'POST' and path == '/api/jra/result-factor-candidate')):
+            # Same existing bounded JRA read. Optional POST verifies the
+            # previously signed research pair; only its comparison categories
+            # are signed. Never attest the official result or mutate records.
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
                     or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
                     or settings.get('GITHUB_ACTIONS') == 'true'):
                 return response('404 Not Found', {
                     'error': '本人専用サービスでのみ利用できます。'})
-            query = parse_qs(environ.get('QUERY_STRING', ''),
-                             keep_blank_values=True)
-            automatic = path == '/api/jra/result-auto-candidate'
-            fields = {'date', 'track', 'race'} if automatic else {'date', 'track', 'race', 'url'}
-            if (set(query) != fields
-                    or any(len(values) != 1 for values in query.values())):
-                return response('400 Bad Request', {
-                    'error': '開催日・競馬場・レースの指定を確認してください。'})
-            date, track, number = query['date'][0], query['track'][0], query['race'][0]
-            url = None if automatic else query['url'][0]
+            factor_pair = None
+            if method == 'POST':
+                # Keep signed research data out of URLs and logs. No client
+                # result/candidate or verification flags are accepted.
+                try:
+                    if (environ.get('QUERY_STRING', '')
+                            or environ.get('CONTENT_TYPE', '').split(';')[0].strip().lower()
+                            != 'application/json'):
+                        raise ValueError()
+                    size = int(environ.get('CONTENT_LENGTH', '0'))
+                    if not 0 < size <= 32000:
+                        raise ValueError()
+                    raw = environ['wsgi.input'].read(size)
+                    if len(raw) != size:
+                        raise ValueError()
+                    args = json.loads(raw)
+                    if (type(args) is not dict or set(args) != {'date','track','race','url','factorReceipt','factorOutcome'}
+                            or type(args['date']) is not str or type(args['track']) is not str
+                            or type(args['race']) is not int or type(args['url']) is not str
+                            or len(args['url']) > 500 or type(args['factorReceipt']) is not dict
+                            or type(args['factorOutcome']) is not dict):
+                        raise ValueError()
+                    date, track, number = args['date'], args['track'], str(args['race'])
+                    url = args['url'] or None
+                    automatic = url is None
+                    factor_pair = (args['factorReceipt'], args['factorOutcome'])
+                except (ValueError, TypeError, KeyError, UnicodeDecodeError):
+                    return response('400 Bad Request', {'error': '開催日・研究記録の入力形式を確認してください。'})
+            else:
+                query = parse_qs(environ.get('QUERY_STRING', ''),
+                                 keep_blank_values=True)
+                automatic = path == '/api/jra/result-auto-candidate'
+                fields = {'date', 'track', 'race'} if automatic else {'date', 'track', 'race', 'url'}
+                if (set(query) != fields
+                        or any(len(values) != 1 for values in query.values())):
+                    return response('400 Bad Request', {
+                        'error': '開催日・競馬場・レースの指定を確認してください。'})
+                date, track, number = query['date'][0], query['track'][0], query['race'][0]
+                url = None if automatic else query['url'][0]
             try:
                 if (not re.fullmatch(r'(?:[1-9]|1[0-2])', number)
                         or not re.fullmatch(r'20\d{2}-\d{2}-\d{2}', date)
@@ -2840,6 +2870,16 @@ def create_app(settings=None):
             except JraPublicProbeError:
                 return response('502 Bad Gateway', {
                     'error': '公式ページの結果候補を検証できませんでした。公式サイトで直接確認してください。'})
+            if factor_pair is not None:
+                from owner_jra_factor_reference import issue_jra_factor_reference
+                try:
+                    secret = archive_signing_secret(settings) if archive_enabled(settings) else password
+                except ArchiveUnavailable:
+                    secret = None
+                candidate = dict(candidate)
+                candidate['factorReferenceReview'] = issue_jra_factor_reference(
+                    *factor_pair, candidate, secret, date, track, race,
+                    now=datetime.fromisoformat(_now_in_jst()))
             return response('200 OK', candidate)
         if method == 'GET' and path == '/api/jrdb/connection-test':
             # Owner-initiated single /tra request. No paid ROWS or dates are

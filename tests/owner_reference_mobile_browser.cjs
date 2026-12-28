@@ -309,6 +309,7 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.locator('#integratedStudyRaceDetail summary').click();
       await page.locator('#integratedJraFactorDetails summary').click();
       assert.match(await page.locator('#integratedJraFactorStatus').textContent(),/参考比較は未実行/);
+      assert.match(await page.locator('#integratedJraFactorSavedStatus').textContent(),/選択日 0R／累計 0R/);
       assert.equal(await page.locator('#integratedJraFactorLink').getAttribute('href'),'#jraResultCandidatePanel');
       await page.locator('#integratedJraFactorDetails summary').click();
 

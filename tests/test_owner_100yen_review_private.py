@@ -77,7 +77,8 @@ class Owner100YenPageTests(unittest.TestCase):
         # Existing predictions and settlement records remain read-only.
         # Only the separately versioned research outcome store may be
         # appended on an explicit signed result comparison (not page load).
-        self.assertEqual(js.count("localStorage.setItem"), 7)
+        self.assertEqual(js.count("localStorage.setItem"), 8)
+        self.assertIn("localStorage.setItem(JRA_FACTOR_REF_KEY,raw)", js)
         self.assertIn("localStorage.setItem(ROTATION_RESULT_KEY,raw)", js)
         self.assertNotIn("localStorage.setItem(ROTATION_LOCK_KEY", js)
         self.assertIn("localStorage.setItem(STAFF_COHORT_RESULT_KEY,raw)", js)
@@ -308,6 +309,54 @@ class Owner100YenPageTests(unittest.TestCase):
             decode_frozen_snapshots(json.dumps({
                 "schema":SCHEMA,"snapshots":[race()],
                 "officialResults":[]}),"2026-11-08")
+
+
+
+class OwnerJraFactorReferencePrivateTests(unittest.TestCase):
+    def test_existing_jra_read_only_and_signed_classification(self):
+        from test_owner_jra_factor_signed import candidate, DATE, NOW
+        from test_owner_factor_outcomes import results, AFTER, DAY
+        from test_owner_factor_observations import BEFORE
+        from test_owner_seven_factor_coverage import example
+        from owner_factor_observation_receipts import issue_factor_captures
+        from owner_factor_outcome_review import issue_factor_outcomes
+        from owner_jra_factor_reference import verify_jra_factor_reference
+        secret=SETTINGS["KEIBA_OWNER_PASSWORD"]
+        report=example()
+        report["raceCount"]=len(report["races"])
+        pre=issue_factor_captures(report,secret,BEFORE)
+        out=issue_factor_outcomes(pre,results(),secret,DAY,now=AFTER,source_read_count=1)["receipts"]
+        body=dict(date=DATE,track="東京",race=1,
+                  url="https://www.jra.go.jp/JRADB/accessS.html?CNAME=pw01sde0105209901010120990101%2FA0",
+                  factorReceipt=pre[0],factorOutcome=out[0])
+        app=create_app({**SETTINGS,"KEIBA_RENDER_PRIVATE_ONLY":"1","KEIBA_RENDER_PREVIEW_ONLY":"0"})
+        path="/api/jra/result-factor-candidate"
+        with patch("private_service.probe_official_result_page",return_value=candidate()) as probe, \
+             patch("private_service._now_in_jst",return_value=NOW.isoformat()), \
+             patch("private_service.fetch_finished_race_results",side_effect=AssertionError("No JRDB read")):
+            denied=call(app,path,method="POST",auth="",data=body)
+            self.assertIn(denied["status"].split()[0],("303","401"))
+            cross=call(app,path,method="POST",data=body,HTTP_SEC_FETCH_SITE="cross-site")
+            self.assertEqual(cross["status"],"403 Forbidden")
+            malformed=call(app,path,method="POST",data={**body,"candidate":candidate()})
+            self.assertEqual(malformed["status"],"400 Bad Request")
+            probe.assert_not_called()
+            response=call(app,path,method="POST",data=body)
+            self.assertEqual(response["status"],"200 OK")
+            probe.assert_called_once_with(body["url"],DATE,"東京",1)
+            public=json.loads(response["body"])
+            ref=public["factorReferenceReview"]
+            self.assertEqual(ref["status"],"compared")
+            self.assertTrue(ref["researchReceiptsVerified"])
+            self.assertFalse(ref["officialJraVerified"])
+            verify_jra_factor_reference(ref["receipt"],pre[0],out[0],secret,DATE,"東京",1)
+            self.assertNotIn("horses",repr(ref))
+            modified={**body,"factorOutcome":{**body["factorOutcome"],"signature":"0"*64}}
+            other=call(app,path,method="POST",data=modified)
+            self.assertEqual(other["status"],"200 OK")
+            self.assertEqual(probe.call_count,2)
+            self.assertEqual(json.loads(other["body"])["factorReferenceReview"]["status"],"record_unverified")
+            self.assertIsNone(json.loads(other["body"])["factorReferenceReview"]["receipt"])
 
 
 if __name__ == "__main__":
