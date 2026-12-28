@@ -398,6 +398,15 @@ class OwnerJraFactorReferencePrivateTests(unittest.TestCase):
             self.assertEqual(context_checked["courseContextStatus"],"verified")
             self.assertEqual(context_checked["courseContext"],{"surface":"芝","distanceM":1600,"turn":"左"})
             self.assertNotIn("runners",repr(context_checked))
+            ground_study={"records":[{**study["records"][0],"courseContext":course_lock(secret,going="稍重"),
+                                      "includeGoing":True}]}
+            ground_response=call(app,recheck,method="POST",data=ground_study)
+            self.assertEqual(ground_response["status"],"200 OK")
+            ground_report=json.loads(ground_response["body"])
+            self.assertEqual(ground_report["additionalProviderReads"],0)
+            self.assertEqual(ground_report["records"][0]["courseContext"],
+                             {"surface":"芝","distanceM":1600,"turn":"左","going":"稍重"})
+            self.assertNotIn("runners",repr(ground_report))
 
             probe.assert_called_once()
 

@@ -41,12 +41,13 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">対象Rより前の開催日、かつ対象Rの発走前保存より前に照合した同じ頭数の成績のみ使用。同日・後日取得の成績は学習に使いません。評価帯ごと12頭・5R・2日以上を必要とし、頭数だけの基準で12頭分の平滑化を行う暫定方式です。</p>
 <p class="muted">3着内の二乗誤差（Brier）を全頭・各R等重みで比較。小さいほど良く、改善幅は頭数基準の誤差−研究評価の誤差。10R・3日未満は誤差を表示しません。30R・5日・評価差20Rは件数目安にすぎません。過去時点の保存済みモデル予測ではなく再計算による研究です。JRDB暫定照合・保存後の署名再検証なし。正式採点・勝率・買い目や配点には不使用。</p>
 </details>
-<details class="arc-failure-details" id="signedCalibrationPanel"><summary>署名確認済みの時系列検証（調教・展開・コース）</summary>
+<details class="arc-failure-details" id="signedCalibrationPanel"><summary>署名確認済みの時系列検証（調教・展開・コース・馬場）</summary>
 <p class="muted">端末内の既存研究記録を本人専用サーバーで再検証します。追加のJRDB・JRA取得、保存・変更なし。</p>
 <button type="button" id="signedCalibrationVerify">保存記録の署名を確認して比較</button>
 <p id="signedCalibrationStatus" role="status" class="muted">未実行。署名確認後のみ表示します。</p>
 <div id="signedCalibrationRows"></div>
 <p class="muted">コース・距離：既存の距離コード由来の研究評価に、同時刻・同馬番構成で署名確認できた枠斤量研究のコース条件を接続。過去日・発走前取得・同頭数かつ署名確認済みの資料のみ。芝ダートと固定距離帯、さらに競馬場・距離・回りを一致させた条件を別々に、全条件の評価帯モデルと同じRで比較。評価帯12頭・5R・2日以上、12頭平滑化、二乗誤差は10R・3日以上。内外回り・クラス・馬の能力・実際の同コース過去成績は未調整。正式採点・買い目への反映なし。</p>
+<p class="muted">馬場：同時保存の署名付き事前馬場（良・稍重・重・不良）のみ。芝ダート・距離帯・頭数を揃え、全馬場の評価帯と同馬場の評価帯を同じ後日Rで比較。他馬場の資料も各対象評価帯で12頭・5R・2日以上必要。未確認・事後の馬場は使用しません。馬場変更・競馬場・クラス・馬の能力等は未調整で、個々の馬の道悪適性や正式採点の証明ではありません。</p>
 <p class="muted">展開・脚質：評価帯別の再計算率と、全馬の1着合計を1頭・3着内合計を3頭に整合させた同じ研究モデルを比較。1着の率は3着内の率以下に制約。過去日・発走前取得・同頭数の資料のみで各評価帯12頭・5R・2日以上、12頭平滑化。二乗誤差が小さいほど良い。最高評価帯の成績は全同点Rを除外して頭数基準と比較。誤差・最高評価帯の率は各10R・3日以上で仮表示。実際のペース・脚質位置や勝率の確定ではなく、コース等未調整。正式採点・買い目には反映しません。</p>
 <p class="muted">調教：既存のS/A/B/C評価とS+A・B+Cの2段階を同じRで比較。頭数だけの基準も併記。過去開催・同頭数かつ発走前に照合済みの資料限定。評価帯ごと12頭・5R・2日以上、12頭分を頭数基準に平滑化。1着・3着内の二乗誤差が小さいほど良い。4段階の改善幅は2段階の誤差−4段階の誤差。着順・馬名の追加保存なし。コース・クラス等は未調整で、正式な勝率や採点ではありません。</p>
 <p class="muted">学習は署名確認済みのJRDB暫定成績（過去日・対象の保存前に取得・同頭数）のみ。JRA候補との一致分類は事後に選ぶ比較対象の条件だけに使用し、学習には用いません。対象が偏る可能性があります。一致は評価帯別件数の一致で、個々の着順や公式確定の証明ではありません。誤差は10R・3日以上で表示。正式採点・配点・予想に反映しません。</p>
@@ -1900,27 +1901,43 @@ function paceGradeStudy(prestart,rows,targetIds=null){
    top3Share:topPodium/(3*varied),baseline:topBaseline/varied}:null};
 }
 
-// The existing course-distance grade is a distance-code hypothesis, not
-// proof of course suitability. Compare a context-conditioned model to the
-// common headcount/grade model using exactly the same test targets.
+// Context-conditioned grade models use an identical admitted test set for
+// uniform-field, pooled-grade and condition-specific grade loss.
+function calibrationDistanceZone(d){
+ return d<=1400?'1400m以下':d<=1800?'1401〜1800m':d<=2400?'1801〜2400m':'2401m以上';
+}
 function courseDistanceGradeStudy(prestart,rows,contexts,mode,targetIds=null){
  if(!['zone','exact'].includes(mode))throw Error('コース条件の検証形式不正');
- const m=FACTOR_CALIBRATION_MIN,all=factorCalibrationCases(prestart,rows,2);
- const zone=d=>d<=1400?'1400m以下':d<=1800?'1401〜1800m':d<=2400?'1801〜2400m':'2401m以上';
- const cases=all.filter(r=>contexts.has(r.id)).map(r=>{
-  const c=contexts.get(r.id),t=prestart.get(r.id).snapshot.track;
-  const fields=mode==='zone'?[c.surface,zone(c.distanceM),r.runnerCount]:
+ return conditionedGradeStudy(prestart,rows,contexts,2,(r,c)=>{
+  const t=prestart.get(r.id).snapshot.track,zone=calibrationDistanceZone(c.distanceM);
+  const fields=mode==='zone'?[c.surface,zone,r.runnerCount]:
    [t,c.surface,c.distanceM,c.turn,r.runnerCount];
-  const label=mode==='zone'?c.surface+' '+zone(c.distanceM)+'・'+r.runnerCount+'頭':
+  const label=mode==='zone'?c.surface+' '+zone+'・'+r.runnerCount+'頭':
    t+' '+c.surface+c.distanceM+'m '+c.turn+'・'+r.runnerCount+'頭';
-  return {...r,contextKey:JSON.stringify(fields),label};
+  return {poolKey:String(r.runnerCount),contextKey:JSON.stringify(fields),label};
+ },targetIds);
+}
+const KNOWN_GOINGS=['良','稍重','重','不良'];
+function groundGradeStudy(prestart,rows,contexts,targetIds=null){
+ return conditionedGradeStudy(prestart,rows,contexts,4,(r,c)=>{
+  if(!KNOWN_GOINGS.includes(c.going))return null;
+  const zone=calibrationDistanceZone(c.distanceM),pool=[c.surface,zone,r.runnerCount];
+  return {poolKey:JSON.stringify(pool),contextKey:JSON.stringify([...pool,c.going]),
+   label:c.surface+' '+zone+'・'+r.runnerCount+'頭・'+c.going};
+ },targetIds,true);
+}
+function conditionedGradeStudy(prestart,rows,contexts,index,spec,targetIds=null,requireContrast=false){
+ const m=FACTOR_CALIBRATION_MIN,all=factorCalibrationCases(prestart,rows,index);
+ const cases=all.flatMap(r=>{
+  const c=contexts.get(r.id),condition=c?spec(r,c):null;
+  return condition?[{...r,...condition}]:[];
  });
  const targets=targetIds===null?cases:cases.filter(r=>targetIds.has(r.id));
  const complete=targetIds===null?all.length:all.filter(r=>targetIds.has(r.id)).length;
  const zero=()=>({win:[0,0,0],top3:[0,0,0]});
  const stats=()=>({tested:0,varied:0,days:new Set(),loss:zero()});
  const groups=new Map(),overall=stats();
- let timeHold=0,historyHold=0,supportHold=0,lateHold=0;
+ let timeHold=0,historyHold=0,supportHold=0,contrastHold=0,lateHold=0;
  const supports=prior=>{
   const bands=Array.from({length:4},()=>({heads:0,win:0,top3:0,races:0,days:new Set()}));
   for(const r of prior)r.cells.slice(0,4).forEach((c,g)=>{
@@ -1935,7 +1952,7 @@ function courseDistanceGradeStudy(prestart,rows,contexts,mode,targetIds=null){
   if(!target.timeOK){timeHold++;continue;}
   // Both candidates use the same verified-context pool and as-of cutoff.
   // Context model uses a strict subset, never results from the target date.
-  const history=cases.filter(r=>r.timeOK&&r.date<target.date&&r.runnerCount===target.runnerCount);
+  const history=cases.filter(r=>r.timeOK&&r.date<target.date&&r.poolKey===target.poolKey);
   const sameHistory=history.filter(r=>r.contextKey===target.contextKey);
   const prior=history.filter(r=>r.observed<target.captured);
   const same=prior.filter(r=>r.contextKey===target.contextKey);
@@ -1944,6 +1961,16 @@ function courseDistanceGradeStudy(prestart,rows,contexts,mode,targetIds=null){
   if(cells.some((c,g)=>c[0]&&(conditional[g].heads<m.heads||
      conditional[g].races<m.races||conditional[g].days.size<m.days))){
    supportHold++;if(same.length<sameHistory.length)lateHold++;continue;
+  }
+  // For going, demand independent support from other known conditions in
+  // the same surface/distance/headcount stratum. Otherwise a comparison
+  // against the pooled model is just the same evidence under another name.
+  if(requireContrast){
+   const alternate=supports(prior.filter(r=>r.contextKey!==target.contextKey));
+   if(cells.some((c,g)=>c[0]&&(alternate[g].heads<m.heads||
+      alternate[g].races<m.races||alternate[g].days.size<m.days))){
+    contrastHold++;if(prior.length<history.length)lateHold++;continue;
+   }
   }
   // Conditional support implies at least that much support for the pooled
   // model. Both are evaluated only on these same admitted target races.
@@ -1969,7 +1996,7 @@ function courseDistanceGradeStudy(prestart,rows,contexts,mode,targetIds=null){
    sampleTargetMet:s.tested>=m.targetRaces&&days>=m.targetDays&&s.varied>=m.variedRaces,
    metrics:Object.fromEntries(['win','top3'].map(e=>[e,show?s.loss[e].map(v=>v/s.tested):null]))};
  };
- return {complete,eligible:targets.length,contextHold:complete-targets.length,timeHold,historyHold,supportHold,lateHold,
+ return {complete,eligible:targets.length,contextHold:complete-targets.length,timeHold,historyHold,supportHold,contrastHold,lateHold,
   ...summarize(overall),
   groups:[...groups.values()].map(g=>({label:g.label,eligible:g.eligible,...summarize(g)}))
    .sort((a,b)=>b.tested-a.tested||b.eligible-a.eligible||a.label.localeCompare(b.label,'ja'))};
@@ -2689,7 +2716,7 @@ function signedCalibrationRecords(){
 
  return rows.map(outcome=>{
   const id=factorIdentity(outcome.snapshot);
-  return {prestart:pre.get(id),outcome,reference:refs.get(id)||null,courseContext:course.get(id)||null};
+  return {prestart:pre.get(id),outcome,reference:refs.get(id)||null,courseContext:course.get(id)||null,includeGoing:true};
  }).sort((a,b)=>factorIdentity(a.outcome.snapshot).localeCompare(factorIdentity(b.outcome.snapshot)));
 }
 function checkedCalibrationBatch(report,records){
@@ -2701,6 +2728,7 @@ function checkedCalibrationBatch(report,records){
  return report.records.map((v,i)=>{
   const item=records[i];
   const withContext=Object.prototype.hasOwnProperty.call(item,'courseContext');
+  const withGoing=item.includeGoing===true;
   const fields=withContext?'categories,courseContext,courseContextSignature,courseContextStatus,index,outcomeSignature,pairVerified,prestartSignature,referenceSignature,referenceStatus':
    'categories,index,outcomeSignature,pairVerified,prestartSignature,referenceSignature,referenceStatus';
   if(!v||Object.keys(v).sort().join(',')!==fields||
@@ -2724,7 +2752,8 @@ function checkedCalibrationBatch(report,records){
    if(v.courseContextStatus==='verified'){
     const c=v.courseContext,d=item.courseContext?.snapshot;
     if(!v.pairVerified||!d||v.courseContextSignature!==item.courseContext.signature||
-       !c||Object.keys(c).sort().join(',')!=='distanceM,surface,turn'||
+       !c||Object.keys(c).sort().join(',')!==(withGoing?'distanceM,going,surface,turn':'distanceM,surface,turn')||
+       (withGoing&&(![...KNOWN_GOINGS,'未確認'].includes(c.going)||c.going!==d.going))||
        !['芝','ダート'].includes(c.surface)||!['右','左','直線'].includes(c.turn)||
        !Number.isInteger(c.distanceM)||c.distanceM<800||c.distanceM>3600||
        ['surface','distanceM','turn'].some(k=>c[k]!==d[k]))throw Error('条件署名の不一致');
@@ -2751,6 +2780,8 @@ function signedCalibrationStudy(checked){
  const trainingTargets=new Set(refs.filter(r=>r.categories[0]==='matched').map(r=>r.id));
  const paceTargets=new Set(refs.filter(r=>r.categories[3]==='matched').map(r=>r.id));
  const courseTargets=new Set(refs.filter(r=>r.categories[2]==='matched').map(r=>r.id));
+ const groundTargets=new Set(refs.filter(r=>r.categories[4]==='matched').map(r=>r.id));
+ const groundKnown=[...contexts.values()].filter(c=>KNOWN_GOINGS.includes(c.going)).length;
  return {pairs:rows.length,references:refs.length,
   training:{all:trainingGradeStudy(pre,rows),matched:trainingGradeStudy(pre,rows,trainingTargets)},
   pace:{all:paceGradeStudy(pre,rows),matched:paceGradeStudy(pre,rows,paceTargets)},
@@ -2759,6 +2790,8 @@ function signedCalibrationStudy(checked){
    exact:courseDistanceGradeStudy(pre,rows,contexts,'exact'),
    matchedZone:courseDistanceGradeStudy(pre,rows,contexts,'zone',courseTargets),
    matchedExact:courseDistanceGradeStudy(pre,rows,contexts,'exact',courseTargets)},
+  ground:{known:groundKnown,unknown:contexts.size-groundKnown,all:groundGradeStudy(pre,rows,contexts),
+   matched:groundGradeStudy(pre,rows,contexts,groundTargets)},
   factors:FACTOR_OUTCOME_FACTORS.map((_,i)=>{
   const targets=new Set(refs.filter(r=>r.categories[i]==='matched').map(r=>r.id));
   const different=refs.filter(r=>r.categories[i]==='different').length;
@@ -2814,27 +2847,28 @@ function renderPaceGradeScope(title,s){
  scope.append(top);return scope;
 }
 
-function renderCourseMetricRows(host,s){
+function renderCourseMetricRows(host,s,ground=false){
  if(!s.show){host.append(el('p','誤差比較は10R・3日以上まで保留。','muted'));return;}
  for(const [label,event] of [['1着','win'],['3着内','top3']]){
   const [base,global,conditional]=s.metrics[event],delta=global-conditional;
-  host.append(el('p',label+'：頭数基準 '+base.toFixed(3)+'／全条件の評価帯 '+global.toFixed(3)+'／同条件の評価帯 '+conditional.toFixed(3)),
-   el('p','条件別の改善幅（全条件比） '+(delta>=0?'+':'')+delta.toFixed(3),'muted'));
+  host.append(el('p',label+'：頭数基準 '+base.toFixed(3)+(ground?'／同層・全馬場の評価帯 ':'／全条件の評価帯 ')+global.toFixed(3)+(ground?'／同馬場の評価帯 ':'／同条件の評価帯 ')+conditional.toFixed(3)),
+   el('p',(ground?'馬場別の改善幅（同層・全馬場比） ':'条件別の改善幅（全条件比） ')+(delta>=0?'+':'')+delta.toFixed(3),'muted'));
  }
  host.append(el('p',s.sampleTargetMet?'件数目安到達・独立検証前':'長期検証の資料不足','muted'));
 }
-function renderCourseGradeScope(title,s,showGroups){
+function renderCourseGradeScope(title,s,showGroups,ground=false){
  const scope=el('details',undefined,'arc-failure-row');
  scope.append(el('summary',title+'｜比較 '+s.tested+'/'+s.eligible+'R・'+s.days+'日'));
- scope.append(el('p','全頭評価 '+s.complete+'R／同時保存の条件なし '+s.contextHold+'R。保留：時刻 '+s.timeHold+'R／過去同条件なし '+s.historyHold+'R／区分資料不足 '+s.supportHold+'R。うち照合遅れ '+s.lateHold+'R。','muted'));
- renderCourseMetricRows(scope,s);
+ scope.append(el('p','全頭評価 '+s.complete+'R／'+(ground?'事前馬場の署名確認なし ':'同時保存の条件なし ')+s.contextHold+'R。保留：時刻 '+s.timeHold+'R／過去同条件なし '+s.historyHold+'R／区分資料不足 '+s.supportHold+'R。うち照合遅れ '+s.lateHold+'R。','muted'));
+ if(ground)scope.append(el('p','他馬場の比較資料不足 '+s.contrastHold+'R（保留）。','muted'));
+ renderCourseMetricRows(scope,s,ground);
  if(showGroups&&s.groups.length){
   const groupList=el('details');
   groupList.append(el('summary','条件別の資料と誤差（'+s.groups.length+'条件）'));
   for(const g of s.groups){
    const group=el('details');
    group.append(el('summary',g.label+'｜比較 '+g.tested+'/'+g.eligible+'R・'+g.days+'日'));
-   renderCourseMetricRows(group,g);groupList.append(group);
+   renderCourseMetricRows(group,g,ground);groupList.append(group);
   }
   scope.append(groupList);
  }
@@ -2863,6 +2897,12 @@ function renderSignedCalibration(checked){
   renderCourseGradeScope('芝ダート・距離帯（JRA候補一致・事後選択）',c.matchedZone,false),
   renderCourseGradeScope('競馬場・距離・回り（JRA候補一致・事後選択）',c.matchedExact,false));
  host.append(course);
+ const ground=el('details',undefined,'arc-failure-row'),g=s.ground;
+ ground.append(el('summary','馬場の同条件検証｜事前馬場確認 '+g.known+'R'),
+  el('p','同時保存の条件署名確認済みのうち馬場未確認 '+g.unknown+'R。事後の馬場は補完しません。','muted'),
+  renderCourseGradeScope('芝ダート・距離帯・頭数・事前馬場（全対象）',g.all,true,true),
+  renderCourseGradeScope('同条件（JRA候補の馬場一致・事後選択）',g.matched,false,true));
+ host.append(ground);
  for(let i=0;i<s.factors.length;i++){
   const {matched,different,held,calibration:f}=s.factors[i],part=el('details',undefined,'arc-failure-row');
   part.append(el('summary',FACTOR_OUTCOME_NAMES[i]+'｜一致対象 '+matched+'R｜比較 '+f.tested+'R'));

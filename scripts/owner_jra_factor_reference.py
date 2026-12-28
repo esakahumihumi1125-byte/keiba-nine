@@ -148,7 +148,7 @@ def verify_jra_factor_reference(row, prestart, outcome, secret, day, track, race
     return s
 
 
-def _same_capture_course_context(lock, prestart, secret):
+def _same_capture_course_context(lock, prestart, secret, *, include_going=False):
     """Verify a previously issued neutral context lock, not client metadata.
 
     Both receipt types are issued at the same final server gate. Different
@@ -162,7 +162,8 @@ def _same_capture_course_context(lock, prestart, secret):
             or _stamp(c["scheduledOffAt"]) != _stamp(prestart["scheduledOffAt"])
             or [r[0] for r in c["runners"]] != [h["number"] for h in prestart["horses"]]):
         raise FactorCaptureError("Course context not bound to the same capture")
-    return {k: c[k] for k in ("surface", "distanceM", "turn")}
+    fields = ("surface", "distanceM", "turn", "going") if include_going else ("surface", "distanceM", "turn")
+    return {k: c[k] for k in fields}
 
 
 def verify_calibration_batch(records, secret):
@@ -178,9 +179,13 @@ def verify_calibration_batch(records, secret):
     checked, seen = [], set()
     for i, item in enumerate(records):
         if type(item) is not dict or set(item) not in ({"prestart", "outcome", "reference"},
-                {"prestart", "outcome", "reference", "courseContext"}):
+                {"prestart", "outcome", "reference", "courseContext"},
+                {"prestart", "outcome", "reference", "courseContext", "includeGoing"}):
             raise FactorCaptureError("Invalid verification item")
         with_context = "courseContext" in item
+        with_going = "includeGoing" in item
+        if with_going and item["includeGoing"] is not True:
+            raise FactorCaptureError("Invalid going opt-in")
         row = dict(index=i, pairVerified=False, referenceStatus="invalid",
                    prestartSignature=None, outcomeSignature=None,
                    referenceSignature=None, categories=None)
@@ -218,7 +223,7 @@ def verify_calibration_batch(records, secret):
                 row["courseContextStatus"] = "missing"
             else:
                 try:
-                    context = _same_capture_course_context(lock, prestart, secret)
+                    context = _same_capture_course_context(lock, prestart, secret, include_going=with_going)
                     row.update(courseContextStatus="verified",
                                courseContextSignature=lock["signature"], courseContext=context)
                 except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError):

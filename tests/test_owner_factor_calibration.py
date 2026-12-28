@@ -80,6 +80,84 @@ assert.equal(e.complete,7);assert.equal(e.tested,0);assert.equal(e.historyHold,4
         run=subprocess.run(["node","-e",script],text=True,capture_output=True)
         self.assertEqual(run.returncode,0,run.stderr)
 
+    def test_ground_context_compares_only_known_going_in_same_stratum(self):
+        helper=JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
+        script=r"""
+const assert=require('node:assert/strict');
+function factorIdentity(s){return s.date+'|'+s.track+'|'+s.race;}
+""" + helper + r"""
+const prestart=new Map(),rows=[],contexts=new Map();
+const normal=[[2,1,2,2],[2,0,0,1],[2,0,0,0],[2,0,0,0],[0,0,0,0]];
+const reverse=[[2,0,0,0],[2,0,0,0],[2,0,0,1],[2,1,2,2],[0,0,0,0]];
+function add(d,r,going,cells=normal,opts={}){
+ const date='209901'+String(d).padStart(2,'0'),iso='2099-01-'+String(d).padStart(2,'0');
+ const p={date,track:opts.track||'東京',race:r,runnerCount:8,
+  capturedAt:iso+'T10:00:00+09:00',scheduledOffAt:iso+'T12:00:00+09:00'};
+ const o={date,track:p.track,race:r,runnerCount:8,observedAt:opts.observed||iso+'T14:00:00+09:00',
+  counts:Array.from({length:10},(_,i)=> (i===4?cells:normal).map(c=>[...c]))};
+ const id=factorIdentity(p);prestart.set(id,{snapshot:p});rows.push({snapshot:o});
+ if(!opts.noContext)contexts.set(id,{surface:opts.surface||'芝',distanceM:opts.distance||1600,turn:'左',going});
+}
+// Earlier dates with distinct patterns under good and heavy conditions.
+for(let d=1;d<=5;d++)for(let r=1;r<=(d<=2?3:4);r++){
+ add(d,r,'良',normal);add(d,r+6,'重',reverse);
+}
+let z=groundGradeStudy(prestart,rows,contexts);
+assert.equal(z.complete,36);assert.equal(z.eligible,36);assert.equal(z.tested,24);
+assert.equal(z.days,3);assert.equal(z.groups.length,2);assert(z.groups.every(g=>g.show));
+assert(z.metrics.win[2]<z.metrics.win[1]);assert(z.metrics.top3[2]<z.metrics.top3[1]);
+const close=(a,b)=>assert(Math.abs(a-b)<1e-12);
+close(z.metrics.win[0],.109375);close(z.metrics.top3[0],.234375);
+// Direct held-out loss: both goings contribute equally to the shared pool,
+// 6, 10, 14 prior races per going on held-out days 3, 4, 5.
+for(const [event,col,k] of [['win',1,1],['top3',3,3]])for(let model=1;model<=2;model++){
+ const expected=[6,10,14].reduce((acc,n)=>acc+[normal,reverse].reduce((total,cells)=>{
+  return total+cells.slice(0,4).reduce((s,c,g)=>{
+   const base=k/8, priorHeads=(model===1?4:2)*n;
+   const successes=model===1?(normal[g][col]+reverse[g][col])*n:cells[g][col]*n;
+   const p=(successes+12*base)/(priorHeads+12);
+   return s+c[col]*(1-p)**2+(c[0]-c[col])*p*p;
+  },0)/8;
+ },0)/2,0)/3;
+ close(z.metrics[event][model],expected);
+}
+const original=JSON.stringify(rows);
+assert.deepEqual(groundGradeStudy(prestart,[...rows].reverse(),contexts),z);
+assert.equal(JSON.stringify(rows),original);
+const selected=groundGradeStudy(prestart,rows,contexts,new Set(['20990105|東京|1']));
+assert.equal(selected.tested,1);assert.equal(selected.metrics.win,null);
+// Unknown going, missing context, other surface/zone, and a new going
+// cannot borrow the known heavy/good cohort.
+add(6,1,'未確認');add(6,2,undefined);add(6,3,'良',normal,{noContext:true});
+add(6,4,'良',normal,{surface:'ダート'});add(6,5,'重',reverse,{distance:1801});
+add(6,6,'稍重');add(6,7,'不良');
+z=groundGradeStudy(prestart,rows,contexts);
+assert.equal(z.contextHold,3);assert.equal(z.tested,24);
+assert.equal(z.groups.find(g=>g.label.startsWith('ダート')).tested,0);
+// Same-going support alone cannot establish an informative paired contrast.
+// Other-surface and distance-zone evidence must not enter that comparison.
+prestart.clear();rows.length=0;contexts.clear();
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++){
+ add(d,r,'良');add(d,r+3,'重',reverse,{surface:'ダート'});
+ add(d,r+6,'重',reverse,{distance:1801});
+}
+add(3,1,'良');
+z=groundGradeStudy(prestart,rows,contexts,new Set(['20990103|東京|1']));
+assert.equal(z.eligible,1);assert.equal(z.tested,0);assert.equal(z.contrastHold,1);
+assert.equal(z.metrics.win,null);
+// Alternative going results observed at the test capture do not count.
+prestart.clear();rows.length=0;contexts.clear();
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++){
+ add(d,r,'良');add(d,r+6,'重',reverse,{observed:'2099-01-03T10:00:00+09:00'});
+}
+add(3,1,'良');
+z=groundGradeStudy(prestart,rows,contexts,new Set(['20990103|東京|1']));
+assert.equal(z.tested,0);assert.equal(z.contrastHold,1);assert.equal(z.lateHold,1);
+// Current-date same-stratum observations are not training samples.
+"""
+        run=subprocess.run(["node","-e",script],text=True,capture_output=True)
+        self.assertEqual(run.returncode,0,run.stderr)
+
     def test_pace_race_consistency_and_highest_band_holdout(self):
         helper = JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
         script = r"""

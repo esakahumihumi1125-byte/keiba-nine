@@ -34,10 +34,17 @@ def pair():
     return p[0], o[0]
 
 
-def course_lock(secret=SECRET, *, offset=0):
+def course_lock(secret=SECRET, *, offset=0, going=None, cutoff="before_or_at_cutoff"):
     from test_owner_draw_weight_study import example, BEFORE
     from owner_draw_weight_study import issue_draw_locks
-    return issue_draw_locks(*example(),secret,BEFORE+timedelta(minutes=offset))[0]
+    p,e,r=example()
+    if going is not None:
+        r["raceContext"]={"version":"race-context-1","date":"20990101",
+                          "conditionProviderFetchStatus":"received","races":[
+            {"track":"東京","race":1,"surface":"芝","going":going,
+             "conditionSnapshotPresent":True,"goingAvailable":True,
+             "conditionUpdateRecorded":True,"conditionUpdateCutoffStatus":cutoff}]}
+    return issue_draw_locks(p,e,r,secret,BEFORE+timedelta(minutes=offset))[0]
 
 
 def issue(p, o, c):
@@ -158,6 +165,34 @@ class SignedJraResearchTests(unittest.TestCase):
         old=verify_calibration_batch([{k:v for k,v in row.items() if k!="courseContext"}],SECRET)["records"][0]
         self.assertNotIn("courseContextStatus",old)
 
+    def test_ground_context_opt_in_is_signed_and_never_filled_from_late_condition(self):
+        p,o=pair()
+        row=dict(prestart=p,outcome=o,reference=None,includeGoing=True)
+        for going in ("良","稍重","重","不良"):
+            lock=course_lock(going=going)
+            item={**row,"courseContext":lock}
+            original=deepcopy(item)
+            v=verify_calibration_batch([item],SECRET)["records"][0]
+            self.assertEqual(item,original)
+            self.assertEqual(v["courseContextStatus"],"verified")
+            self.assertEqual(v["courseContext"],{"surface":"芝","distanceM":1600,"turn":"左","going":going})
+            self.assertEqual(v["courseContextSignature"],lock["signature"])
+            self.assertNotIn("runners",repr(v))
+            # Old clients still receive only the original course fields.
+            old=verify_calibration_batch([{k:v for k,v in item.items() if k!="includeGoing"}],SECRET)["records"][0]
+            self.assertNotIn("going",old["courseContext"])
+            tamper=deepcopy(lock);tamper["snapshot"]["going"]="不良" if going!="不良" else "良"
+            bad=verify_calibration_batch([{**item,"courseContext":tamper}],SECRET)["records"][0]
+            self.assertTrue(bad["pairVerified"])
+            self.assertEqual(bad["courseContextStatus"],"invalid")
+        for lock in (course_lock(),course_lock(going="重",cutoff="after_cutoff")):
+            v=verify_calibration_batch([{**row,"courseContext":lock}],SECRET)["records"][0]
+            self.assertEqual(v["courseContext"]["going"],"未確認")
+        for item in (row,{**row,"courseContext":None,"includeGoing":False},
+                     {**row,"courseContext":None,"includeGoing":1}):
+            with self.assertRaises(FactorCaptureError):
+                verify_calibration_batch([item],SECRET)
+
     @unittest.skipUnless(shutil.which("node"),"Node required")
     def test_browser_accepts_only_bound_verified_reply(self):
         p,o=pair()
@@ -165,6 +200,8 @@ class SignedJraResearchTests(unittest.TestCase):
         report=verify_calibration_batch([row],SECRET)
         course_row={**row,"courseContext":course_lock()}
         course_report=verify_calibration_batch([course_row],SECRET)
+        ground_row={**row,"courseContext":course_lock(going="重"),"includeGoing":True}
+        ground_report=verify_calibration_batch([ground_row],SECRET)
         calibration=JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
         helpers=JS[JS.index("function checkedCalibrationBatch("):JS.index("function renderSignedCalibration(")]
         harness=r"""
@@ -201,6 +238,15 @@ Object.assign(contextHeld.records[0],{courseContextStatus:'invalid',courseContex
 const heldCourse=signedCalibrationStudy(checkedCalibrationBatch(contextHeld,[data.courseRow]));
 assert.equal(heldCourse.course.verified,0);assert.equal(heldCourse.course.invalid,1);
 assert.equal(heldCourse.training.all.complete,1);
+const ground=signedCalibrationStudy(checkedCalibrationBatch(data.groundReport,[data.groundRow]));
+assert.equal(ground.ground.known,1);assert.equal(ground.ground.unknown,0);
+assert.equal(course.ground.known,0);assert.equal(course.ground.unknown,1);
+assert.equal(ground.course.verified,1);assert.equal(ground.training.all.complete,1);
+const badGoing=structuredClone(data.groundReport);badGoing.records[0].courseContext.going='良';
+assert.throws(()=>checkedCalibrationBatch(badGoing,[data.groundRow]));
+const unknownGoing=structuredClone(data.groundReport);unknownGoing.records[0].courseContext.going='soft';
+assert.throws(()=>checkedCalibrationBatch(unknownGoing,[data.groundRow]));
+assert.throws(()=>checkedCalibrationBatch(data.courseReport,[data.groundRow]));
 const bad=structuredClone(data.report);bad.records[0].categories[0]='different';
 assert.throws(()=>checkedCalibrationBatch(bad,[data.row]));
 const failed=structuredClone(data.report);Object.assign(failed.records[0],{pairVerified:false,
@@ -210,7 +256,7 @@ assert.equal(held.pairs,0);assert.equal(held.references,0);assert.equal(held.fac
 assert.equal(held.training.all.complete,0);assert.equal(held.training.matched.complete,0);
 assert.equal(held.pace.all.complete,0);assert.equal(held.pace.matched.complete,0);
 """
-        r=subprocess.run(["node","-e",harness],input=json.dumps(dict(row=row,report=report,courseRow=course_row,courseReport=course_report),ensure_ascii=False),text=True,capture_output=True)
+        r=subprocess.run(["node","-e",harness],input=json.dumps(dict(row=row,report=report,courseRow=course_row,courseReport=course_report,groundRow=ground_row,groundReport=ground_report),ensure_ascii=False),text=True,capture_output=True)
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertIn('id="signedCalibrationPanel"',HTML)
 
