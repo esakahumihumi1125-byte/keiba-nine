@@ -30,7 +30,8 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <details id="integratedJraFactorDetails"><summary>JRA結果候補との項目別照合</summary>
 <p class="muted" id="integratedJraFactorStatus" role="status">この画面内の参考比較は未実行です。</p>
 <div id="integratedJraFactorRows"></div>
-<p class="muted">同一馬番構成・発走時刻の候補のみ、保存済み研究評価の1着・連対・3着内件数をJRDB暫定成績と比較します。件数の一致は個々の着順の一致や公式確定を証明しません。保存後の署名再検証なし。追加照会・保存・正式採点への反映なし。</p>
+<p id="integratedJraFactorSavedStatus" role="status" class="muted">端末の署名付き研究分類を確認します。</p><div id="integratedJraFactorSavedRows"></div>
+<p class="muted">同一馬番構成・発走時刻の候補のみ、研究評価の1着・連対・3着内件数をJRDB暫定成績と比較。サーバーで元の2記録の署名を確認した比較の分類・署名のみ、初回を端末に保存します。取得拒否や全頭照合不可は保存せず保留。保存後の署名再検証は未実施です。件数の一致は個々の着順・公式確定を証明しません。追加照会・正式採点への反映なし。</p>
 <a href="#jraResultCandidatePanel" id="integratedJraFactorLink">JRAの結果ページを確認する</a></details>
 </section>
 <details class="arc-failure-details arc-factor-weight-panel" id="factorWeightPanel"><summary>10項目の配点検証（研究）</summary><p id="factorWeightStatus" role="status" class="muted">この端末の発走前研究採点と照合済み成績を確認します。</p><p class="muted">research-6の保存済みS/A/B/C評価を検証。正式仕様は承認済み素点105を100に換算した参考表示です。配点は変更しません。評価順一致率は同じRの1着馬または3着内馬とその他の馬を比べた割合（同点は半分、全同点は50%）。全頭評価・全頭照合のRのみ、各Rを同じ重みで集計します。的中率・勝率・最適配点ではありません。</p><div id="factorWeightRows"></div><p class="muted">比較件数の目安（暫定）：全頭照合30R・5開催日・評価差あり20R・後期間10R以上。到達しても配点の有効性は未確定です。前・後期間は照合済み開催日を古い順に2/3と残りに分けた記述比較で、独立検証ではありません。血統・枠斤量・馬体重の別研究は研究評価点に混ぜません。</p></details>
@@ -2177,9 +2178,117 @@ function clearJraCandidate(){
  $('jraResultCheck').disabled=false;
 }
 // Same-response JRA candidate corroboration of derived research counts only.
- // No raw finishing order beyond the existing public payout candidate, new
- // provider requests, localStorage writes or independent verification flags.
+ // No raw finishing order beyond the existing public payout candidate or
+ // new provider requests. Only separately authorized classifications are saved.
 const jraFactorReference=new Map();
+// Owner-authorized private classification-only log. The one existing JRA
+// result read uses POST only when BOTH original local receipts exist.
+const JRA_FACTOR_REF_KEY='keiba-nine-owner-jra-factor-reference-v1';
+const JRA_FACTOR_REF_VERSION='owner-jra-factor-reference-lock-1';
+const JRA_FACTOR_REF_REPORT='owner-jra-factor-reference-review-1';
+const JRA_FACTOR_REF_LIMIT=320000;
+function jraFactorLocalPair(day,track,race){
+ const id=day.replaceAll('-','')+'|'+track+'|'+race,pre=factorPrestartIndex(),
+  outcomes=new Map(factorOutcomeHistory(pre).rows.map(r=>[factorIdentity(r.snapshot),r]));
+ return pre.has(id)&&outcomes.has(id)?{prestart:pre.get(id),outcome:outcomes.get(id)}:null;
+}
+async function fetchJraFactorCandidate(day,track,race,url,headers){
+ let pair=null;
+ try{pair=jraFactorLocalPair(day,track,race);}catch(_){}
+ if(pair){
+  const response=await fetch('/api/jra/result-factor-candidate',{method:'POST',cache:'no-store',credentials:'same-origin',
+   headers:{...headers,'Content-Type':'application/json'},
+   body:JSON.stringify({date:day,track,race,url:url||'',factorReceipt:pair.prestart,factorOutcome:pair.outcome})});
+  return {response,pair};
+ }
+ const query='date='+encodeURIComponent(day)+'&track='+encodeURIComponent(track)+'&race='+race+
+  (url?'&url='+encodeURIComponent(url):'');
+ return {response:await fetch((url?'/api/jra/result-candidate?':'/api/jra/result-auto-candidate?')+query,
+  {cache:'no-store',credentials:'same-origin',headers}),pair:null};
+}
+function jraFactorSignedReceipt(item,pair){
+ const p=pair?.prestart?.snapshot,o=pair?.outcome?.snapshot,s=item?.snapshot;
+ if(!p||!o||!s||Object.keys(item).sort().join(',')!=='signature,snapshot'||
+   Object.keys(s).sort().join(',')!=='actualPurchase,categories,date,formalScoreReady,officialJraVerified,outcomeSignature,prestartSignature,race,researchOnly,track,version'||
+   s.version!==JRA_FACTOR_REF_VERSION||s.date!==p.date||s.track!==p.track||s.race!==p.race||
+   s.prestartSignature!==pair.prestart.signature||s.outcomeSignature!==pair.outcome.signature||
+   typeof item.signature!=='string'||!/^[a-f0-9]{64}$/.test(item.signature)||
+   s.researchOnly!==true||s.officialJraVerified!==false||s.formalScoreReady!==false||s.actualPurchase!==false||
+   !Array.isArray(s.categories)||s.categories.length!==10||
+   !s.categories.some(c=>c==='matched'||c==='different')||
+   s.categories.some((c,i)=>!['matched','different','hold'].includes(c)||
+     (c==='hold')!==p.horses.some(h=>h.slots[i][0]==='未評価')))
+  throw Error('JRA研究分類の形式・元記録不一致');
+ return s;
+}
+function jraFactorSavedIndex(){
+ const rows=factorLocalList(JRA_FACTOR_REF_KEY,JRA_FACTOR_REF_LIMIT),index=new Map();
+ if(!rows.length)return index;
+ const pre=factorPrestartIndex(),out=new Map(factorOutcomeHistory(pre).rows.map(r=>[factorIdentity(r.snapshot),r]));
+ for(const row of rows){
+  if(!row?.snapshot)throw Error('JRA研究分類不正');
+  const id=factorIdentity(row.snapshot);
+  jraFactorSignedReceipt(row,{prestart:pre.get(id),outcome:out.get(id)});
+  if(index.has(id))throw Error('JRA研究分類重複');
+  index.set(id,row);
+ }
+ return index;
+}
+function saveJraFactorClassification(receipt,pair){
+ const s=jraFactorSignedReceipt(receipt,pair),id=factorIdentity(s),index=jraFactorSavedIndex();
+ if(index.has(id))return 'first';
+ if(index.size>=360)throw Error('JRA研究分類上限');
+ const raw=JSON.stringify([...index.values(),receipt]);
+ if(raw.length>JRA_FACTOR_REF_LIMIT)throw Error('JRA研究分類容量');
+ localStorage.setItem(JRA_FACTOR_REF_KEY,raw);
+ return 'saved';
+}
+function jraFactorSavedCounts(rows){
+ const counts=Array.from({length:10},()=>[0,0,0]);
+ for(const {snapshot:s} of rows)s.categories.forEach((c,i)=>counts[i][['matched','different','hold'].indexOf(c)]++);
+ return counts;
+}
+function renderFactorJraSaved(day){
+ const status=$('integratedJraFactorSavedStatus'),host=$('integratedJraFactorSavedRows');
+ host.replaceChildren();
+ try{
+  const all=[...jraFactorSavedIndex().values()],picked=all.filter(r=>r.snapshot.date===day.replaceAll('-',''));
+  status.textContent='署名付き分類の保存：選択日 '+picked.length+'R／累計 '+all.length+'R。初回固定・端末内のみ（保存後の署名再検証なし）。';
+  if(!all.length)return;
+  const a=jraFactorSavedCounts(all),b=jraFactorSavedCounts(picked);
+  const t=table(['項目','選択日 R','累計 R'],a.map((v,i)=>[FACTOR_OUTCOME_NAMES[i],b[i].join(' / '),v.join(' / ')]));
+  t.classList.add('arc-integrated-table');
+  host.append(el('p','一致 / 差異 / 保留（研究評価不足）の順','muted'),t);
+ }catch(_){status.textContent='署名付き分類の読取保留。既存記録は削除しません。';}
+}
+function verifiedJraFactorComparison(report,pair,pre,outcomes){
+ const review=report.factorReferenceReview;
+ const held=reason=>({kind:'hold',reason,matched:[],different:[],unassessed:[]});
+ if(!review||review.version!==JRA_FACTOR_REF_REPORT||review.researchOnly!==true||
+   review.officialJraVerified!==false||review.formalScoreReady!==false||
+   review.actualPurchase!==false||review.additionalProviderReads!==0)
+  return held('サーバーの研究署名確認待ち');
+ if(review.status==='record_unverified'&&review.researchReceiptsVerified===false&&review.receipt===null)
+  return held('元の研究記録の署名を確認できません');
+ if(review.researchReceiptsVerified!==true)return held('研究署名確認待ち');
+ if(review.status==='held'&&review.receipt===null){
+  const reasons={roster:'全頭馬番・同着確認待ち',timing:'発走時刻・研究記録時刻確認待ち',
+   candidate_contract:'JRA候補形式確認待ち',unassessed:'全頭研究評価なし'};
+  return held(reasons[review.reason]||'JRA比較条件未確認');
+ }
+ if(review.status!=='compared'||review.reason!==null)return held('研究分類未確認');
+ const current=jraFactorLocalPair(report.date,report.track,report.race);
+ if(!current||current.prestart.signature!==pair.prestart.signature||current.outcome.signature!==pair.outcome.signature)
+  return held('比較中に元記録が変更されました');
+ const s=jraFactorSignedReceipt(review.receipt,current),local=factorJraComparison(report,pre,outcomes);
+ if(local.kind==='hold')return local;
+ const expected=Array.from({length:10},(_,i)=>local.unassessed.includes(i)?'hold':local.different.includes(i)?'different':'matched');
+ if(JSON.stringify(s.categories)!==JSON.stringify(expected))return held('サーバーと端末の分類不一致');
+ local.signing='verified';
+ try{local.saved=saveJraFactorClassification(review.receipt,current);}
+ catch(_){local.saved='held';}
+ return local;
+}
 function factorJraRosterMatches(report,p){
  const r=report.researchRosterCandidate;
  if(report.podiumShape!=='single_third_place'||report.trifectaCandidates.length!==1||
@@ -2221,9 +2330,11 @@ function factorJraComparison(report,prestart,outcomes,now=Date.now()){
 function factorJraComparisonText(c){
  if(c.kind==='hold')return '保留：'+c.reason;
  return '評価帯別件数 一致 '+c.matched.length+'項目／差異 '+c.different.length+
-  '項目／未評価含む '+c.unassessed.length+'項目'+(c.different.length?'（'+c.different.map(i=>FACTOR_OUTCOME_NAMES[i]).join('・')+'）':'')+'。';
+  '項目／未評価含む '+c.unassessed.length+'項目'+(c.different.length?'（'+c.different.map(i=>FACTOR_OUTCOME_NAMES[i]).join('・')+'）':'')+'。'+
+  (c.signing==='verified'?'元記録の署名確認済み・'+(c.saved==='saved'?'分類保存':c.saved==='first'?'初回分類保持':'分類保存保留')+'。':'端末内の参考比較・署名未再検証。');
 }
 function renderFactorJraReference(day){
+ renderFactorJraSaved(day);
  const host=$('integratedJraFactorRows'),status=$('integratedJraFactorStatus');
  host.replaceChildren();
  const compact=day.replaceAll('-',''),rows=[...jraFactorReference].filter(([id])=>id.split('|')[0]===compact);
@@ -2236,11 +2347,11 @@ function renderFactorJraReference(day){
   part.append(el('strong',track+' '+race+'R'),el('p',factorJraComparisonText(c),'muted'));host.append(part);
  }
 }
-function recordFactorJraReference(report){
+function recordFactorJraReference(report,pair=null){
  let comparison;
  try{
   const p=factorPrestartIndex(),o=new Map(factorOutcomeHistory(p).rows.map(r=>[factorIdentity(r.snapshot),r]));
-  comparison=factorJraComparison(report,p,o);
+  comparison=pair?verifiedJraFactorComparison(report,pair,p,o):factorJraComparison(report,p,o);
  }catch(_){comparison={kind:'hold',reason:'端末の研究記録を読取保留',matched:[],different:[],unassessed:[]};}
  return setFactorJraReference(report.date,report.track,report.race,comparison);
 }
@@ -2567,9 +2678,7 @@ async function reviewResearch79Day(day,records,seq,button,holder){
    if(sourceDenied){rows.push([label,'JRA取得拒否・結果待ち','—','—']);continue;}
    if(!url){rows.push([label,'結果リンク未確認','—','—']);continue;}
    try{
-    const query='date='+encodeURIComponent(day)+'&track='+encodeURIComponent(p.track)+
-      '&race='+p.race+'&url='+encodeURIComponent(url);
-    const response=await fetch('/api/jra/result-candidate?'+query,{cache:'no-store',credentials:'same-origin',headers});
+    const {response,pair}=await fetchJraFactorCandidate(day,p.track,p.race,url,headers);
     if(!active())return;
     if(!response.ok){
      const deferred=[409,503].includes(response.status)?await response.json():null;
@@ -2602,7 +2711,7 @@ async function reviewResearch79Day(day,records,seq,button,holder){
     }
     const candidate=validateJraCandidate(await response.json(),day,p.track,p.race);
     if(!active())return;
-    recordFactorJraReference(candidate);
+    recordFactorJraReference(candidate,pair);
     const compared=compareResearch79Candidate(candidate,p,picks);
     if(compared.kind==='timing_pending'){rows.push([label,compared.text,'—','—']);continue;}
     checked++;hits+=Number(compared.matched.length>0);
@@ -2713,12 +2822,8 @@ async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
  button.disabled=true;
  $('jraResultStatus').textContent='JRA公式結果を確認中。固定済みの予想や収支は変更しません。';
  try{
-  const query='date='+encodeURIComponent(day)+'&track='+encodeURIComponent(track)+
-   '&race='+race+(url?'&url='+encodeURIComponent(url):'');
-  const res=await fetch((url?'/api/jra/result-candidate?':'/api/jra/result-auto-candidate?')+query,{
-   cache:'no-store',credentials:'same-origin',
-   headers:{'X-Keiba-Request':'private','Accept':'application/json'}
-  });
+  const {response:res,pair}=await fetchJraFactorCandidate(day,track,race,url,
+   {'X-Keiba-Request':'private','Accept':'application/json'});
   if(!res.ok){
    if(res.status===409||res.status===503){
     const deferred=await res.json();
@@ -2772,7 +2877,7 @@ async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
   const report=validateJraCandidate(await res.json(),day,track,race);
   if(seq!==jraCandidateRequest)return;
   const holder=$('jraResultCandidates');
-  const factorReference=recordFactorJraReference(report);
+  const factorReference=recordFactorJraReference(report,pair);
   holder.append(el('p',track+race+'R｜JRA形式の払戻候補。'+
     '最終確定・返還・実購入・100円仮想収支は未確認。'+
     '研究採点とJRDB暫定成績の参考照合：'+factorJraComparisonText(factorReference)+'（JRA公式確定ではありません）','muted'));
