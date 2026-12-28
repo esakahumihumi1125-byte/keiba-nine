@@ -3817,6 +3817,14 @@ def create_app(settings=None):
                 except (FactorCaptureError, CoverageError, ValueError, TypeError, KeyError, ArithmeticError):
                     logging.warning('KEIBA_DRAW_WEIGHT_STUDY=unavailable')
                 report['drawWeightReceiptCount'] = len(report['drawWeightReceipts'])
+                from owner_pedigree_capture import issue_pedigree_locks
+                report['pedigreeStudyReceipts'] = []
+                try:
+                    report['pedigreeStudyReceipts'] = issue_pedigree_locks(
+                        programme, entries, report, signing_secret, final_prestart_checked_at)
+                except (FactorCaptureError, CoverageError, ValueError, TypeError, KeyError, ArithmeticError):
+                    logging.warning('KEIBA_PEDIGREE_STUDY=unavailable')
+                report['pedigreeStudyReceiptCount'] = len(report['pedigreeStudyReceipts'])
                 # Operator-only one-line evidence of finishing a private
                 # request: one /tra read for empty days or four core reads
                 # plus optional /tka for a populated programme.
@@ -4506,6 +4514,7 @@ def create_app(settings=None):
             from owner_draw_weight_study import issue_draw_outcomes, REPORT as DRAW_OUTCOME_REPORT
             from owner_body_weight_study import issue_body_outcomes, REPORT as BODY_OUTCOME_REPORT
             from owner_paddock_study import issue_paddock_outcomes, REPORT as PADDOCK_OUTCOME_REPORT
+            from owner_pedigree_capture import issue_pedigree_outcomes, REPORT as PEDIGREE_OUTCOME_REPORT
             # Opt-in postrace comparison of existing server-signed 3連単.
             # No client result/payout/odds input; not independent JRA truth.
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
@@ -4525,18 +4534,19 @@ def create_app(settings=None):
                     'error': '発走前固定記録の形式が不正です。'})
             try:
                 size = int(environ.get('CONTENT_LENGTH', '0'))
-                if not 0 < size <= 700000:
+                if not 0 < size <= 850000:
                     raise ReceiptError('Unexpected review size')
                 raw = environ['wsgi.input'].read(size)
                 if len(raw) != size:
                     raise ReceiptError('Incomplete review input')
                 args = json.loads(raw)
                 if (not isinstance(args, dict) or not {'date','receipts'} <= set(args)
-                        or not set(args) <= {'date','receipts','factorReceipts','drawReceipts','bodyReceipts','paddockReceipts'}
-                        or (not {'factorReceipts','drawReceipts','bodyReceipts','paddockReceipts'} & set(args) and size > 70000)
-                        or (not {'drawReceipts','bodyReceipts','paddockReceipts'} & set(args) and size > 400000)
-                        or (not {'bodyReceipts','paddockReceipts'} & set(args) and size > 500000)
-                        or ('paddockReceipts' not in args and size > 600000)):
+                        or not set(args) <= {'date','receipts','factorReceipts','drawReceipts','bodyReceipts','paddockReceipts','pedigreeReceipts'}
+                        or (not {'factorReceipts','drawReceipts','bodyReceipts','paddockReceipts','pedigreeReceipts'} & set(args) and size > 70000)
+                        or (not {'drawReceipts','bodyReceipts','paddockReceipts','pedigreeReceipts'} & set(args) and size > 400000)
+                        or (not {'bodyReceipts','paddockReceipts','pedigreeReceipts'} & set(args) and size > 500000)
+                        or (not {'paddockReceipts','pedigreeReceipts'} & set(args) and size > 600000)
+                        or ('pedigreeReceipts' not in args and size > 700000)):
                     raise ReceiptError('Results cannot be supplied by client')
                 selected = args['date']
                 if archive_enabled(settings):
@@ -4605,6 +4615,22 @@ def create_app(settings=None):
                                 'date':selected.replace('-', ''), 'additionalProviderReads':0,
                                 'researchOnly':True, 'officialJraVerified':False,
                                 'sourceTimestampVerified':False, 'formalScoreReady':False,
+                                'actualPurchase':False,
+                            }
+                    if 'pedigreeReceipts' in args:
+                        try:
+                            key = (archive_signing_secret(settings)
+                                   if archive_enabled(settings) else password)
+                            observed = datetime.fromisoformat(_now_in_jst()) if read_count else stamp
+                            report['pedigreeStudyReview'] = issue_pedigree_outcomes(
+                                args['pedigreeReceipts'], rows, key, selected.replace('-', ''),
+                                now=observed, source_read_count=read_count)
+                        except (ValueError, TypeError, KeyError, ArithmeticError, ArchiveUnavailable):
+                            report['pedigreeStudyReview'] = {
+                                'version':PEDIGREE_OUTCOME_REPORT, 'status':'unavailable',
+                                'date':selected.replace('-', ''), 'additionalProviderReads':0,
+                                'researchOnly':True, 'officialJraVerified':False,
+                                'lineageIdentityVerified':False, 'formalScoreReady':False,
                                 'actualPurchase':False,
                             }
                     if 'drawReceipts' not in args:

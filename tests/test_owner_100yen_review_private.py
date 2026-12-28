@@ -77,7 +77,9 @@ class Owner100YenPageTests(unittest.TestCase):
         # Existing predictions and settlement records remain read-only.
         # Only the separately versioned research outcome store may be
         # appended on an explicit signed result comparison (not page load).
-        self.assertEqual(js.count("localStorage.setItem"), 4)
+        self.assertEqual(js.count("localStorage.setItem"), 5)
+        self.assertIn("localStorage.setItem(PEDIGREE_RESULT_KEY,raw)", js)
+        self.assertNotIn("localStorage.setItem(PEDIGREE_LOCK_KEY", js)
         self.assertIn("localStorage.setItem(PADDOCK_RESULT_KEY,raw)", js)
         self.assertIn("const PADDOCK_RESULT_KEY='keiba-nine-owner-paddock-study-outcomes-v1';", js)
         self.assertIn("localStorage.setItem(BODY_RESULT_KEY,raw)", js)
