@@ -307,6 +307,10 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.locator('#integratedStudyRaceDetail summary').click();
       assert.match(await page.locator('#integratedStudyRaces').textContent(),/研究保存記録はありません/);
       await page.locator('#integratedStudyRaceDetail summary').click();
+      await page.locator('#integratedJraFactorDetails summary').click();
+      assert.match(await page.locator('#integratedJraFactorStatus').textContent(),/参考比較は未実行/);
+      assert.equal(await page.locator('#integratedJraFactorLink').getAttribute('href'),'#jraResultCandidatePanel');
+      await page.locator('#integratedJraFactorDetails summary').click();
 
       assert.equal(await page.locator('img.arc-horse-mark').getAttribute('src'),ownerHorse);
       assert.equal(await page.locator('#arcOfficialHero img.arc-hero-horse').getAttribute('src'),ownerHorse);
@@ -343,6 +347,26 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.screenshot({path:`${screenshotDir}/results-${width}.png`,fullPage:true});
       // New independent mail archive comparison, same race pair only.
       const selectedDay=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+      // The existing one-race read is the ONLY read; denial stays pending.
+      const jraReads=await page.evaluate(async day=>{
+        document.getElementById('day').value=day;
+        document.getElementById('jraResultTrack').value='東京';
+        document.getElementById('jraResultRace').value='1';
+        document.getElementById('jraResultUrl').value='';
+        let reads=0;
+        window.fetch=async url=>{
+          if(!url.startsWith('/api/jra/result-auto-candidate?'))throw Error('Unexpected factor comparison read');
+          reads++;
+          return {ok:false,status:503,json:async()=>({code:'official_source_access_denied',officialJraVerified:false,settlementReady:false})};
+        };
+        await document.getElementById('jraResultCheck').onclick();
+        return reads;
+      },selectedDay);
+      assert.equal(jraReads,1);
+      assert.match(await page.locator('#integratedJraFactorStatus').textContent(),/保留 1R/);
+      assert.match(await page.locator('#integratedJraFactorRows').textContent(),/JRA取得拒否/);
+      assert.match(await page.locator('#jraResultStatus').textContent(),/取得を拒否/);
+
       await page.evaluate(day=>{
         document.getElementById('day').value=day;
         window.fetch=async url=>{

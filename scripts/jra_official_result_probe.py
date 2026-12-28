@@ -141,6 +141,47 @@ def _nonstarter_numbers(page):
     return tuple(sorted(nonstarters))
 
 
+def _research_finisher_roster(page, trifecta, podium):
+    """Return a set projection, never names or finish order.
+
+    The optional study needs *every* uniquely ranked finisher in one table.
+    A tied rank, cancellation, incomplete layout or duplicate number holds
+    research only; the existing candidate payout path remains unchanged.
+    """
+    if podium["podiumShape"] != "single_third_place" or len(trifecta) != 1:
+        return None
+    headers = []
+    for start, end in page.table_ranges:
+        for pos in range(start, end):
+            cells = ["".join(cell.split()) for cell in page.rows[pos]]
+            if "着順" in cells and "馬番" in cells:
+                if cells.count("着順") != 1 or cells.count("馬番") != 1:
+                    return None
+                headers.append((pos + 1, end, cells.index("着順"), cells.index("馬番")))
+    if len(headers) != 1:
+        return None
+    start, end, placing, horse = headers[0]
+    if not 4 <= end - start <= 18:
+        return None
+    numbers = []
+    for rank, row in enumerate(page.rows[start:end], 1):
+        if len(row) <= max(placing, horse):
+            return None
+        place = "".join(row[placing].split())
+        number = "".join(row[horse].split())
+        if place != str(rank) or not re.fullmatch(r"[1-9]|1[0-8]", number):
+            return None
+        n = int(number)
+        if n in numbers:
+            return None
+        numbers.append(n)
+    if numbers[:3] != trifecta[0]["ticket"]:
+        return None
+    # 18-bit set, not the ordered result or identifiers from paid data.
+    return {"runnerCount": len(numbers),
+            "horseNumberMask": sum(1 << (n - 1) for n in numbers)}
+
+
 def _refund_numbers(payout_section, nonstarters):
     """Require the refund announcement and finishing table to agree."""
     labels = re.findall(r"^\s*返還[^\S\n]*$", payout_section, re.MULTILINE)
@@ -331,6 +372,7 @@ def parse_public_result_candidate(html, url, date, track, race):
         "trifectaCandidates": trifecta, "trioCandidates": trio,
         "payoutMatchesDisplayedPodium": podium["payoutMatchesDisplayedPodium"],
         "podiumShape": podium["podiumShape"],
+        "researchRosterCandidate": _research_finisher_roster(p, trifecta, podium),
         "matchingTrifectaCount": podium["matchingTrifectaCount"],
         "matchingTrioCount": podium["matchingTrioCount"],
         "sourceHostAllowlisted": True,
