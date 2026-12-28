@@ -7,6 +7,82 @@ from owner_100yen_review_ui import HTML, JS
 
 @unittest.skipUnless(shutil.which("node"), "Node needed for browser metric test")
 class FactorCalibrationTests(unittest.TestCase):
+    def test_pace_race_consistency_and_highest_band_holdout(self):
+        helper = JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
+        script = r"""
+const assert=require('node:assert/strict');
+function factorIdentity(s){return s.date+'|'+s.track+'|'+s.race;}
+""" + helper + r"""
+const close=(a,b)=>assert(Math.abs(a-b)<1e-10, a+' != '+b);
+const rawWin=[.32,.17,.04,.01],rawTop=[.8,.45,.24,.2],weights=[4,1,2,1];
+const cells=weights.map(n=>[n,0,0,0]),original=JSON.stringify([cells,rawWin,rawTop]);
+const normalized=paceRaceMarginals(cells,rawWin,rawTop);
+close(normalized.win.reduce((s,p,g)=>s+p*weights[g],0),1);
+close(normalized.top3.reduce((s,p,g)=>s+p*weights[g],0),3);
+assert(normalized.win.every((p,g)=>p>0&&p<=normalized.top3[g]&&normalized.top3[g]<1));
+assert.equal(JSON.stringify([cells,rawWin,rawTop]),original);
+assert.throws(()=>paceShiftMarginals([0,.1,.2,.3],weights,1));
+assert.throws(()=>paceShiftMarginals(rawWin,weights,8));
+// A tied field is equal-probability regardless of prior rates.
+const tied=paceRaceMarginals([[8,1,2,3],[0,0,0,0],[0,0,0,0],[0,0,0,0]],rawWin,rawTop);
+close(tied.win[0],1/8);close(tied.top3[0],3/8);
+const prestart=new Map(),rows=[];
+const normal=[[2,1,2,2],[2,0,0,1],[2,0,0,0],[2,0,0,0],[0,0,0,0]];
+const broad=[[4,1,2,2],[1,0,0,1],[2,0,0,0],[1,0,0,0],[0,0,0,0]];
+const narrow=[[1,1,1,1],[3,0,1,2],[2,0,0,0],[2,0,0,0],[0,0,0,0]];
+const reversed=[[2,0,0,0],[2,0,0,0],[2,0,0,1],[2,1,2,2],[0,0,0,0]];
+function add(d,r,cells=normal,opts={}){
+ const date='209901'+String(d).padStart(2,'0'),iso='2099-01-'+String(d).padStart(2,'0');
+ const p={date,track:'東京',race:r,runnerCount:opts.n||8,
+  capturedAt:iso+'T10:00:00+09:00',scheduledOffAt:iso+'T12:00:00+09:00'};
+ const o={date,track:p.track,race:r,runnerCount:p.runnerCount,observedAt:opts.observed||iso+'T14:00:00+09:00',
+  counts:Array.from({length:10},()=>cells.map(c=>[...c]))};
+ prestart.set(factorIdentity(p),{snapshot:p});rows.push({snapshot:o});
+}
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)add(d,r);
+add(3,1);
+let z=paceGradeStudy(prestart,rows);
+assert.equal(z.tested,1);assert.equal(z.metrics.win,null);assert.equal(z.highestBand,null);
+for(let r=2;r<=5;r++)add(3,r);
+for(let r=1;r<=5;r++){add(4,r,broad);add(5,r,narrow);}
+z=paceGradeStudy(prestart,rows);
+assert.equal(z.complete,21);assert.equal(z.tested,15);assert.equal(z.days,3);
+assert.equal(z.varied,15);assert.equal(z.historyHold,3);assert.equal(z.supportHold,3);
+assert.equal(z.show,true);assert.equal(z.sampleTargetMet,false);
+close(z.metrics.win[0],.109375);close(z.metrics.top3[0],.234375);
+const old=factorCalibrationStudy(prestart,rows,3);
+close(z.metrics.top3[1],old.loss); // exactly the same race sample & unadjusted model
+assert(z.metrics.win.every(Number.isFinite)&&z.metrics.top3.every(Number.isFinite));
+close(z.highestBand.meanHeads,7/3);close(z.highestBand.baseline,7/24);
+close(z.highestBand.win,1);close(z.highestBand.top3Share,5/9);
+assert.deepEqual(paceGradeStudy(prestart,[...rows].reverse()),z);
+const subset=paceGradeStudy(prestart,rows,new Set(['20990105|東京|1']));
+assert.equal(subset.complete,1);assert.equal(subset.tested,1); // prior nonselected R still train
+assert.equal(subset.metrics.win,null);
+for(let r=1;r<=5;r++)add(6,r,reversed);
+const later=paceGradeStudy(prestart,rows);
+assert.equal(later.tested,20);
+close(later.highestBand.win,.75); // no cherry-picking weak outcomes
+// Late historical results at exactly capture time cannot train.
+prestart.clear();rows.length=0;
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)add(d,r,normal,{observed:'2099-01-03T10:00:00+09:00'});
+add(3,1);
+z=paceGradeStudy(prestart,rows);
+assert.equal(z.tested,0);assert.equal(z.lateHold,4);assert.equal(z.metrics.win,null);
+// Absent grade and all-tied cohorts cannot inflate highest-band coverage.
+prestart.clear();rows.length=0;
+const tie=[[8,1,2,3],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)add(d,r,tie);
+for(let d=3;d<=5;d++)for(let r=1;r<=4;r++)add(d,r,tie);
+add(6,1,[[7,1,2,3],[0,0,0,0],[0,0,0,0],[0,0,0,0],[1,0,0,0]]);
+z=paceGradeStudy(prestart,rows);
+assert.equal(z.complete,18);assert.equal(z.tested,12);assert.equal(z.varied,0);
+assert.equal(z.highestBand,null);close(z.metrics.win[0],z.metrics.win[2]);
+close(z.metrics.top3[0],z.metrics.top3[2]);
+"""
+        run=subprocess.run(["node","-e",script],text=True,capture_output=True)
+        self.assertEqual(run.returncode,0,run.stderr)
+
     def test_training_granularity_is_paired_and_forward_only(self):
         helper = JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
         script = r"""

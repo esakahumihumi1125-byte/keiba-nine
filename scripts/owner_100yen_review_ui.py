@@ -41,11 +41,12 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">対象Rより前の開催日、かつ対象Rの発走前保存より前に照合した同じ頭数の成績のみ使用。同日・後日取得の成績は学習に使いません。評価帯ごと12頭・5R・2日以上を必要とし、頭数だけの基準で12頭分の平滑化を行う暫定方式です。</p>
 <p class="muted">3着内の二乗誤差（Brier）を全頭・各R等重みで比較。小さいほど良く、改善幅は頭数基準の誤差−研究評価の誤差。10R・3日未満は誤差を表示しません。30R・5日・評価差20Rは件数目安にすぎません。過去時点の保存済みモデル予測ではなく再計算による研究です。JRDB暫定照合・保存後の署名再検証なし。正式採点・勝率・買い目や配点には不使用。</p>
 </details>
-<details class="arc-failure-details" id="signedCalibrationPanel"><summary>署名確認済みの時系列検証（調教・JRA候補）</summary>
+<details class="arc-failure-details" id="signedCalibrationPanel"><summary>署名確認済みの時系列検証（調教・展開・JRA候補）</summary>
 <p class="muted">端末内の既存研究記録を本人専用サーバーで再検証します。追加のJRDB・JRA取得、保存・変更なし。</p>
 <button type="button" id="signedCalibrationVerify">保存記録の署名を確認して比較</button>
 <p id="signedCalibrationStatus" role="status" class="muted">未実行。署名確認後のみ表示します。</p>
 <div id="signedCalibrationRows"></div>
+<p class="muted">展開・脚質：評価帯別の再計算率と、全馬の1着合計を1頭・3着内合計を3頭に整合させた同じ研究モデルを比較。1着の率は3着内の率以下に制約。過去日・発走前取得・同頭数の資料のみで各評価帯12頭・5R・2日以上、12頭平滑化。二乗誤差が小さいほど良い。最高評価帯の成績は全同点Rを除外して頭数基準と比較。誤差・最高評価帯の率は各10R・3日以上で仮表示。実際のペース・脚質位置や勝率の確定ではなく、コース等未調整。正式採点・買い目には反映しません。</p>
 <p class="muted">調教：既存のS/A/B/C評価とS+A・B+Cの2段階を同じRで比較。頭数だけの基準も併記。過去開催・同頭数かつ発走前に照合済みの資料限定。評価帯ごと12頭・5R・2日以上、12頭分を頭数基準に平滑化。1着・3着内の二乗誤差が小さいほど良い。4段階の改善幅は2段階の誤差−4段階の誤差。着順・馬名の追加保存なし。コース・クラス等は未調整で、正式な勝率や採点ではありません。</p>
 <p class="muted">学習は署名確認済みのJRDB暫定成績（過去日・対象の保存前に取得・同頭数）のみ。JRA候補との一致分類は事後に選ぶ比較対象の条件だけに使用し、学習には用いません。対象が偏る可能性があります。一致は評価帯別件数の一致で、個々の着順や公式確定の証明ではありません。誤差は10R・3日以上で表示。正式採点・配点・予想に反映しません。</p>
 </details>
@@ -1808,6 +1809,96 @@ function trainingGradeStudy(prestart,rows,targetIds=null){
     [b.predWin/b.heads,b.win/b.heads,b.predTop3/b.heads,b.top3/b.heads]:null}))};
 }
 
+// The pace hypothesis is race-relative. Test a fixed consistency adjustment
+// against the ordinary per-band marginals, before choosing any scoring rule.
+// Use a common log-odds offset to preserve ordering and keep rates in (0,1).
+function paceShiftMarginals(rates,weights,total){
+ if(rates.length!==4||weights.length!==4||
+    rates.some(p=>!Number.isFinite(p)||p<=0||p>=1)||
+    weights.some(w=>!Number.isFinite(w)||w<0)||
+    !(total>0&&total<weights.reduce((a,b)=>a+b,0)))throw Error('展開校正の確率形式不正');
+ const logit=rates.map(p=>Math.log(p/(1-p)));
+ const fit=t=>logit.map(x=>1/(1+Math.exp(-x-t)));
+ let lo=-60,hi=60;
+ for(let i=0;i<80;i++){
+  const mid=(lo+hi)/2,s=fit(mid).reduce((n,p,g)=>n+p*weights[g],0);
+  if(s<total)lo=mid;else hi=mid;
+ }
+ const out=fit((lo+hi)/2);
+ if(Math.abs(out.reduce((n,p,g)=>n+p*weights[g],0)-total)>1e-8)
+  throw Error('展開校正の人数不一致');
+ return out;
+}
+function paceRaceMarginals(cells,rawWin,rawTop3){
+ const heads=cells.map(c=>c[0]),win=paceShiftMarginals(rawWin,heads,1);
+ // Allocate the other two top-3 places within the remaining probability
+ // mass. This ensures top-3 >= win as well as sum(win)=1, sum(top3)=3.
+ const conditional=rawTop3.map((p,i)=>(p-rawWin[i])/(1-rawWin[i]));
+ const remaining=heads.map((n,i)=>n*(1-win[i]));
+ const additional=paceShiftMarginals(conditional,remaining,2);
+ const top3=win.map((p,i)=>p+(1-p)*additional[i]);
+ if(Math.abs(top3.reduce((n,p,i)=>n+p*heads[i],0)-3)>1e-8||
+    top3.some((p,i)=>p<win[i]||p>1))throw Error('展開校正の3着内形式不正');
+ return {win,top3};
+}
+function paceGradeStudy(prestart,rows,targetIds=null){
+ // FACTOR_OUTCOME_FACTORS[3] is pace; validated signed receipts have the
+ // fixed research-6 factor ordering. Never infer actual pace from grades.
+ const cases=factorCalibrationCases(prestart,rows,3),m=FACTOR_CALIBRATION_MIN;
+ const targets=targetIds===null?cases:cases.filter(r=>targetIds.has(r.id));
+ const days=new Set(),contrastDays=new Set(),loss={win:[0,0,0],top3:[0,0,0]};
+ let tested=0,varied=0,timeHold=0,historyHold=0,supportHold=0,lateHold=0;
+ let topGroupHeads=0,topWin=0,topPodium=0,topBaseline=0;
+ for(const target of targets){
+  if(!target.timeOK){timeHold++;continue;}
+  const history=cases.filter(r=>r.timeOK&&r.date<target.date&&r.runnerCount===target.runnerCount);
+  const prior=history.filter(r=>r.observed<target.captured);
+  if(!prior.length){historyHold++;if(history.length)lateHold++;continue;}
+  const support=Array.from({length:4},()=>({heads:0,win:0,top3:0,races:0,days:new Set()}));
+  for(const r of prior)r.cells.slice(0,4).forEach((c,g)=>{
+   if(!c[0])return;
+   const b=support[g];b.heads+=c[0];b.win+=c[1];b.top3+=c[3];b.races++;b.days.add(r.date);
+  });
+  const cells=target.cells.slice(0,4);
+  if(cells.some((c,g)=>c[0]&&
+     (support[g].heads<m.heads||support[g].races<m.races||support[g].days.size<m.days))){
+   supportHold++;if(prior.length<history.length)lateHold++;continue;
+  }
+  const n=target.runnerCount;
+  const rawWin=support.map(b=>(b.win+m.smoothing/n)/(b.heads+m.smoothing));
+  const rawTop3=support.map(b=>(b.top3+m.smoothing*3/n)/(b.heads+m.smoothing));
+  const adjusted=paceRaceMarginals(cells,rawWin,rawTop3);
+  const perRace={win:[0,0,0],top3:[0,0,0]};
+  for(let g=0;g<4;g++){
+   const c=cells[g];
+   if(!c[0])continue;
+   for(const [event,column,k,raw] of [['win',1,1,rawWin],['top3',3,3,rawTop3]]){
+    [k/n,raw[g],adjusted[event][g]].forEach((p,j)=>{
+     perRace[event][j]+=c[column]*(1-p)**2+(c[0]-c[column])*p*p;
+    });
+   }
+  }
+  for(const event of ['win','top3'])for(let j=0;j<3;j++)loss[event][j]+=perRace[event][j]/n;
+  tested++;days.add(target.date);
+  // With all runners tied, "highest grade contains winner" is tautological.
+  // For distinct-grade races only, compare the observed top group with its
+  // own uniform-field expectation on exactly those same races.
+  if(cells.filter(c=>c[0]>0).length>1){
+   varied++;contrastDays.add(target.date);
+   const highest=cells.find(c=>c[0]>0);
+   topGroupHeads+=highest[0];topWin+=highest[1];topPodium+=highest[3];
+   topBaseline+=highest[0]/n;
+  }
+ }
+ const dayCount=days.size,show=tested>=m.showRaces&&dayCount>=m.showDays;
+ const showContrast=varied>=m.showRaces&&contrastDays.size>=m.showDays;
+ return {complete:targets.length,tested,days:dayCount,varied,contrastDays:contrastDays.size,timeHold,historyHold,supportHold,lateHold,show,
+  sampleTargetMet:tested>=m.targetRaces&&dayCount>=m.targetDays&&varied>=m.variedRaces,
+  metrics:Object.fromEntries(['win','top3'].map(e=>[e,show?loss[e].map(v=>v/tested):null])),
+  highestBand:showContrast?{meanHeads:topGroupHeads/varied,win:topWin/varied,
+   top3Share:topPodium/(3*varied),baseline:topBaseline/varied}:null};
+}
+
 function renderFactorCalibrationStudy(prestart,rows){
  const status=$('factorCalibrationStatus'),host=$('factorCalibrationRows');
  host.replaceChildren();
@@ -2559,8 +2650,10 @@ function signedCalibrationStudy(checked){
   if(v.referenceStatus==='verified')refs.push({id,categories:v.categories});
  }
  const trainingTargets=new Set(refs.filter(r=>r.categories[0]==='matched').map(r=>r.id));
+ const paceTargets=new Set(refs.filter(r=>r.categories[3]==='matched').map(r=>r.id));
  return {pairs:rows.length,references:refs.length,
   training:{all:trainingGradeStudy(pre,rows),matched:trainingGradeStudy(pre,rows,trainingTargets)},
+  pace:{all:paceGradeStudy(pre,rows),matched:paceGradeStudy(pre,rows,paceTargets)},
   factors:FACTOR_OUTCOME_FACTORS.map((_,i)=>{
   const targets=new Set(refs.filter(r=>r.categories[i]==='matched').map(r=>r.id));
   const different=refs.filter(r=>r.categories[i]==='different').length;
@@ -2592,6 +2685,30 @@ function renderTrainingGradeScope(title,s){
  return scope;
 }
 
+function renderPaceGradeScope(title,s){
+ const scope=el('details',undefined,'arc-failure-row');
+ scope.append(el('summary',title+'｜比較 '+s.tested+'/'+s.complete+'R・'+s.days+'日'));
+ scope.append(el('p','評価差あり '+s.varied+'R／保留：時刻 '+s.timeHold+'R／過去同頭数なし '+s.historyHold+'R／評価帯の資料不足 '+s.supportHold+'R。うち照合遅れ '+s.lateHold+'R。','muted'));
+ if(s.show){
+  for(const [label,event] of [['1着','win'],['3着内','top3']]){
+   const [base,raw,fit]=s.metrics[event],delta=raw-fit;
+   scope.append(el('p',label+'：頭数基準 '+base.toFixed(3)+'／評価帯別 '+raw.toFixed(3)+'／レース内整合 '+fit.toFixed(3)),
+    el('p','レース内整合の改善幅（評価帯別比） '+(delta>=0?'+':'')+delta.toFixed(3),'muted'));
+  }
+  scope.append(el('p',s.sampleTargetMet?'件数目安到達・独立検証前':'長期検証の資料不足','muted'));
+ }else scope.append(el('p','誤差比較は10R・3日以上まで保留。','muted'));
+ const top=el('details');
+ top.append(el('summary','最高評価帯の成績（全同点Rを除く）'));
+ const rate=x=>(100*x).toFixed(1)+'%';
+ if(s.highestBand){
+  const b=s.highestBand;
+  top.append(el('p','対象 '+s.varied+'R・'+s.contrastDays+'日／最高評価帯 平均 '+b.meanHeads.toFixed(1)+'頭','muted'),
+   el('p','1着が最高評価帯内：実績 '+rate(b.win)+'／頭数基準 '+rate(b.baseline)),
+   el('p','3着内に占める最高評価帯：実績 '+rate(b.top3Share)+'／頭数基準 '+rate(b.baseline)));
+ }else top.append(el('p','評価差のある比較が10R・3日以上必要。','muted'));
+ scope.append(top);return scope;
+}
+
 function renderSignedCalibration(checked){
  const host=$('signedCalibrationRows'),status=$('signedCalibrationStatus'),s=signedCalibrationStudy(checked);
  host.replaceChildren();
@@ -2601,6 +2718,11 @@ function renderSignedCalibration(checked){
   renderTrainingGradeScope('署名確認済み全対象',s.training.all),
   renderTrainingGradeScope('JRA候補の調教一致対象（事後選択・参考）',s.training.matched));
  host.append(training);
+ const pace=el('details',undefined,'arc-failure-row');
+ pace.append(el('summary','展開・脚質のレース内整合と最高評価帯'),
+  renderPaceGradeScope('署名確認済み全対象',s.pace.all),
+  renderPaceGradeScope('JRA候補の展開一致対象（事後選択・参考）',s.pace.matched));
+ host.append(pace);
  for(let i=0;i<s.factors.length;i++){
   const {matched,different,held,calibration:f}=s.factors[i],part=el('details',undefined,'arc-failure-row');
   part.append(el('summary',FACTOR_OUTCOME_NAMES[i]+'｜一致対象 '+matched+'R｜比較 '+f.tested+'R'));
