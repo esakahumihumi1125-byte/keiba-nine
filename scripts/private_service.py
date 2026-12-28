@@ -3833,6 +3833,14 @@ def create_app(settings=None):
                 except (FactorCaptureError, CoverageError, ValueError, TypeError, KeyError, ArithmeticError):
                     logging.warning('KEIBA_STAFF_COHORT=unavailable')
                 report['staffStudyReceiptCount'] = len(report['staffStudyReceipts'])
+                from owner_rotation_study import issue_rotation_locks
+                report['rotationStudyReceipts'] = []
+                try:
+                    report['rotationStudyReceipts'] = issue_rotation_locks(
+                        programme, entries, recent, report, signing_secret, final_prestart_checked_at)
+                except (FactorCaptureError, CoverageError, ValueError, TypeError, KeyError, ArithmeticError):
+                    logging.warning('KEIBA_ROTATION_STUDY=unavailable')
+                report['rotationStudyReceiptCount'] = len(report['rotationStudyReceipts'])
                 # Operator-only one-line evidence of finishing a private
                 # request: one /tra read for empty days or four core reads
                 # plus optional /tka for a populated programme.
@@ -4524,6 +4532,7 @@ def create_app(settings=None):
             from owner_paddock_study import issue_paddock_outcomes, REPORT as PADDOCK_OUTCOME_REPORT
             from owner_pedigree_capture import issue_pedigree_outcomes, REPORT as PEDIGREE_OUTCOME_REPORT
             from owner_staff_capture import issue_staff_outcomes, REPORT as STAFF_OUTCOME_REPORT
+            from owner_rotation_study import issue_rotation_outcomes, REPORT as ROTATION_OUTCOME_REPORT
             # Opt-in postrace comparison of existing server-signed 3連単.
             # No client result/payout/odds input; not independent JRA truth.
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
@@ -4543,20 +4552,21 @@ def create_app(settings=None):
                     'error': '発走前固定記録の形式が不正です。'})
             try:
                 size = int(environ.get('CONTENT_LENGTH', '0'))
-                if not 0 < size <= 1000000:
+                if not 0 < size <= 1080000:
                     raise ReceiptError('Unexpected review size')
                 raw = environ['wsgi.input'].read(size)
                 if len(raw) != size:
                     raise ReceiptError('Incomplete review input')
                 args = json.loads(raw)
                 if (not isinstance(args, dict) or not {'date','receipts'} <= set(args)
-                        or not set(args) <= {'date','receipts','factorReceipts','drawReceipts','bodyReceipts','paddockReceipts','pedigreeReceipts','staffReceipts'}
-                        or (not {'factorReceipts','drawReceipts','bodyReceipts','paddockReceipts','pedigreeReceipts','staffReceipts'} & set(args) and size > 70000)
-                        or (not {'drawReceipts','bodyReceipts','paddockReceipts','pedigreeReceipts','staffReceipts'} & set(args) and size > 400000)
-                        or (not {'bodyReceipts','paddockReceipts','pedigreeReceipts','staffReceipts'} & set(args) and size > 500000)
-                        or (not {'paddockReceipts','pedigreeReceipts','staffReceipts'} & set(args) and size > 600000)
-                        or (not {'pedigreeReceipts','staffReceipts'} & set(args) and size > 700000)
-                        or ('staffReceipts' not in args and size > 850000)):
+                        or not set(args) <= {'date','receipts','factorReceipts','drawReceipts','bodyReceipts','paddockReceipts','pedigreeReceipts','staffReceipts','rotationReceipts'}
+                        or (not {'factorReceipts','drawReceipts','bodyReceipts','paddockReceipts','pedigreeReceipts','staffReceipts','rotationReceipts'} & set(args) and size > 70000)
+                        or (not {'drawReceipts','bodyReceipts','paddockReceipts','pedigreeReceipts','staffReceipts','rotationReceipts'} & set(args) and size > 400000)
+                        or (not {'bodyReceipts','paddockReceipts','pedigreeReceipts','staffReceipts','rotationReceipts'} & set(args) and size > 500000)
+                        or (not {'paddockReceipts','pedigreeReceipts','staffReceipts','rotationReceipts'} & set(args) and size > 600000)
+                        or (not {'pedigreeReceipts','staffReceipts','rotationReceipts'} & set(args) and size > 700000)
+                        or (not {'staffReceipts','rotationReceipts'} & set(args) and size > 850000)
+                        or ('rotationReceipts' not in args and size > 1000000)):
                     raise ReceiptError('Results cannot be supplied by client')
                 selected = args['date']
                 if archive_enabled(settings):
@@ -4658,6 +4668,21 @@ def create_app(settings=None):
                                 'researchOnly':True, 'officialJraVerified':False,
                                 'staffIdentityOfficiallyVerified':False, 'formalScoreReady':False,
                                 'actualPurchase':False,
+                            }
+                    if 'rotationReceipts' in args:
+                        try:
+                            key = (archive_signing_secret(settings)
+                                   if archive_enabled(settings) else password)
+                            observed = datetime.fromisoformat(_now_in_jst()) if read_count else stamp
+                            report['rotationStudyReview'] = issue_rotation_outcomes(
+                                args['rotationReceipts'], rows, key, selected.replace('-', ''),
+                                now=observed, source_read_count=read_count)
+                        except (ValueError, TypeError, KeyError, ArithmeticError, ArchiveUnavailable):
+                            report['rotationStudyReview'] = {
+                                'version':ROTATION_OUTCOME_REPORT, 'status':'unavailable',
+                                'date':selected.replace('-', ''), 'additionalProviderReads':0,
+                                'researchOnly':True, 'officialJraVerified':False,
+                                'formalScoreReady':False, 'actualPurchase':False,
                             }
                     if 'drawReceipts' not in args:
                         return report

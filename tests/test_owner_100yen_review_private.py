@@ -77,7 +77,9 @@ class Owner100YenPageTests(unittest.TestCase):
         # Existing predictions and settlement records remain read-only.
         # Only the separately versioned research outcome store may be
         # appended on an explicit signed result comparison (not page load).
-        self.assertEqual(js.count("localStorage.setItem"), 6)
+        self.assertEqual(js.count("localStorage.setItem"), 7)
+        self.assertIn("localStorage.setItem(ROTATION_RESULT_KEY,raw)", js)
+        self.assertNotIn("localStorage.setItem(ROTATION_LOCK_KEY", js)
         self.assertIn("localStorage.setItem(STAFF_COHORT_RESULT_KEY,raw)", js)
         self.assertNotIn("localStorage.setItem(STAFF_COHORT_LOCK_KEY", js)
         self.assertIn("localStorage.setItem(PEDIGREE_RESULT_KEY,raw)", js)

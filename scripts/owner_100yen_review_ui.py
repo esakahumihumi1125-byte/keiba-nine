@@ -61,6 +61,9 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <section id="paddockStudyPanel"><h2>パドック情報の同条件研究</h2>
 <p class="muted">発走前に全出走馬の数値資料が揃ったレースだけ、同一R内の相対低値・中間・高値帯（同値は同区分）を保存し、上の固定3連単参考照合と同じJRDB成績で比較します。追加照会0回。競馬場・芝ダート・距離・回り・頭数別。指数の意味・発表時刻・馬場・クラス・馬の能力等は未確認・未調整で、高値が好走を意味するとは限りません。正式採点なし。</p>
 <p id="paddockStudyStatus" class="muted" role="status">この端末のパドック研究記録を確認します。</p><div id="paddockStudyGroups"></div></section>
+<section id="rotationStudyPanel"><h2>ローテーションの間隔別研究</h2>
+<p class="muted">発走前に固定した前走間隔区分と完全なJRDB暫定成績を同時照合。原日付や馬IDは保存せず、追加照会0回。同条件の最低10R・30走以上で頻度を表示し、頭数だけの3着内基準も併記します。能力差・クラス・馬の反復・休養の良否は未調整。独立したJRA照合、保存後の署名再検証、正式採点は未実施。</p>
+<p id="rotationStudyStatus" class="muted" role="status">この端末のローテ研究記録を確認します。</p><div id="rotationStudyGroups"></div></section>
 <section id="staffCohortStudyPanel"><h2>騎手・厩舎の匿名研究記録</h2>
 <p class="muted">発走前の匿名化した登録コードとJRDB暫定成績の件数のみをこの端末に保存。既存の固定3連単参考照合と共通の取得で追加照会0回。成績側の馬・騎手・調教師コードが全て一致したRと登録のみのRを区別し、不一致は保留。最低件数は10R・30走・20頭。原情報・確定着順は保存しません。独立したJRA照合・馬の能力やクラス補正・署名再検証・正式採点は未実施。</p>
 <p id="staffCohortStudyStatus" class="muted" role="status">この端末の騎手・厩舎研究記録を確認します。</p><div id="staffCohortStudyGroups"></div></section>
@@ -544,6 +547,146 @@ function showPreliminary(data){
  }
 }
 
+
+const ROTATION_LOCK_KEY='keiba-nine-owner-rotation-cohort-lock-v1';
+const ROTATION_RESULT_KEY='keiba-nine-owner-rotation-cohort-result-v1';
+const ROTATION_BUCKETS=['under14Days','days14to55','days56plus','unknown'];
+const ROTATION_LABELS=['13日以内','14〜55日','56日以上','不明'];
+const ROTATION_CONTEXT=['track','surface','distanceBand','turn','going','runnerCount'];
+const ROTATION_MATCH=['track','surface','distanceBand','turn','going'];
+const ROTATION_DISTANCE_NAMES={short:'1400m以下',middle:'1401〜2000m',long:'2001〜2600m',extended:'2601m以上'};
+const ROTATION_CAP=500000;
+function rotationCohortId(s){return s.date+'|'+s.track+'|'+s.race;}
+function rotationCohortList(key){
+ const raw=localStorage.getItem(key);if(raw&&raw.length>ROTATION_CAP)throw Error('ローテ研究容量上限');
+ const rows=JSON.parse(raw||'[]');if(!Array.isArray(rows)||rows.length>360)throw Error('ローテ研究記録形式不正');
+ return rows;
+}
+function rotationCohortReceipt(item){return item&&Object.keys(item).sort().join(',')==='signature,snapshot'&&typeof item.signature==='string'&&/^[a-f0-9]{64}$/.test(item.signature);}
+function rotationCohortMode(s,version){
+ return s&&s.version===version&&s.contract==='rotation-interval-cohort-1'&&s.researchOnly===true&&s.officialJraVerified===false&&s.formalScoreReady===false&&s.actualPurchase===false&&
+ /^20\d{6}$/.test(s.date)&&['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'].includes(s.track)&&
+ Number.isInteger(s.race)&&s.race>=1&&s.race<=12&&['芝','ダート'].includes(s.surface)&&
+ ['short','middle','long','extended'].includes(s.distanceBand)&&['右','左','直線'].includes(s.turn)&&['良','稍重','重','不良','未確認'].includes(s.going)&&
+ Number.isInteger(s.runnerCount)&&s.runnerCount>=4&&s.runnerCount<=18;
+}
+function validateRotationCohortLock(item){
+ const s=item?.snapshot;
+ if(!rotationCohortReceipt(item)||!rotationCohortMode(s,'owner-rotation-cohort-lock-1')||
+ Object.keys(s).sort().join(',')!=='actualPurchase,capturedAt,contract,date,distanceBand,formalScoreReady,going,officialJraVerified,race,researchOnly,runnerCount,runners,scheduledOffAt,surface,track,turn,version'||
+ !Number.isFinite(Date.parse(s.capturedAt))||!Number.isFinite(Date.parse(s.scheduledOffAt))||
+ Date.parse(s.capturedAt)>=Date.parse(s.scheduledOffAt)||Date.parse(s.scheduledOffAt)-Date.parse(s.capturedAt)>7*86400000||
+ new Date(s.scheduledOffAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).replaceAll('-','')!==s.date||
+ !Array.isArray(s.runners)||s.runners.length!==s.runnerCount)throw Error('ローテ研究固定記録不正');
+ let last=0;
+ for(const r of s.runners){
+  if(!Array.isArray(r)||r.length!==2||!Number.isInteger(r[0])||r[0]<=last||r[0]>18||!ROTATION_BUCKETS.includes(r[1]))throw Error('ローテ区分不正');
+  last=r[0];
+ }
+ return s;
+}
+function rotationCohortLockIndex(){
+ const index=new Map();
+ for(const item of rotationCohortList(ROTATION_LOCK_KEY)){
+  const s=validateRotationCohortLock(item),id=rotationCohortId(s);if(index.has(id))throw Error('ローテ記録重複');index.set(id,item);
+ }
+ return index;
+}
+function validateRotationCohortOutcome(item,locks){
+ const s=item?.snapshot;
+ if(!rotationCohortReceipt(item)||!rotationCohortMode(s,'owner-rotation-cohort-outcome-1')||
+ Object.keys(s).sort().join(',')!=='actualPurchase,contract,counts,date,distanceBand,formalScoreReady,going,observedAt,officialJraVerified,prestartSignature,race,researchOnly,runnerCount,surface,track,turn,version')throw Error('ローテ結果形式不正');
+ const entry=locks.get(rotationCohortId(s)),p=entry?.snapshot;
+ if(!p||s.prestartSignature!==entry.signature||ROTATION_CONTEXT.some(k=>s[k]!==p[k])||
+ !Number.isFinite(Date.parse(s.observedAt))||Date.parse(s.observedAt)<Date.parse(p.scheduledOffAt)||
+ !Array.isArray(s.counts)||s.counts.length!==ROTATION_BUCKETS.length)throw Error('ローテ結果と発走前記録不一致');
+ const total=[0,0,0,0];
+ s.counts.forEach((c,i)=>{
+  const n=p.runners.filter(r=>r[1]===ROTATION_BUCKETS[i]).length;
+  if(!Array.isArray(c)||c.length!==4||!c.every(Number.isInteger)||c[0]!==n||c[1]<0||c[1]>c[2]||c[2]>c[3]||c[3]>n)throw Error('ローテ集計不正');
+  c.forEach((x,k)=>total[k]+=x);
+ });
+ if(total[0]!==p.runnerCount||total[1]!==1||total[2]!==2||total[3]!==3)throw Error('ローテ着順集計欠損');
+ return s;
+}
+function rotationCohortOutcomeIndex(locks){
+ const index=new Map();
+ for(const item of rotationCohortList(ROTATION_RESULT_KEY)){
+  const s=validateRotationCohortOutcome(item,locks),id=rotationCohortId(s);if(index.has(id))throw Error('ローテ結果重複');index.set(id,item);
+ }
+ return index;
+}
+function rotationCohortPast(locks,outcomes){return [...outcomes].map(([id,row])=>({lock:locks.get(id).snapshot,outcome:row.snapshot}));}
+function rotationCohortPrior(target,past){
+ return past.filter(({lock:p,outcome:o})=>target.going!=='未確認'&&p.date<target.date&&
+  Date.parse(o.observedAt)<Date.parse(target.capturedAt)&&ROTATION_MATCH.every(k=>p[k]===target[k]));
+}
+function rotationCohortStats(past){
+ const stats=ROTATION_BUCKETS.map(()=>({n:0,w:0,p:0,q:0,races:0,expectedTop3:0}));
+ for(const {lock:p,outcome:o} of past){
+  o.counts.forEach(([n,w,second,third],i)=>{
+   if(!n)return;
+   const g=stats[i];g.n+=n;g.w+=w;g.p+=second;g.q+=third;g.races++;
+   g.expectedTop3+=3*n/p.runnerCount;
+  });
+ }
+ return stats;
+}
+function rotationCohortText(i,g,allowRates){
+ const base=ROTATION_LABELS[i]+'：'+g.races+'R／'+g.n+'走';
+ if(i===3)return base+'（欠損・初出走等を区別できません）';
+ if(!allowRates||g.races<10||g.n<30)return base+(allowRates?'（最低件数不足）':'');
+ const rate=x=>(100*x/g.n).toFixed(1)+'%';
+ return base+'｜1着 '+rate(g.w)+'｜連対 '+rate(g.p)+'｜3着内 '+rate(g.q)+'（頭数だけの3着内基準 '+rate(g.expectedTop3)+'）';
+}
+function rotationCohortRaw(index){
+ if(index.size>360)throw Error('ローテ研究保存上限');
+ const raw=JSON.stringify([...index.values()]);if(raw.length>ROTATION_CAP)throw Error('ローテ研究容量上限');
+ return raw;
+}
+function showRotationCohortOutcomes(day,note=''){
+ const status=$('rotationStudyStatus'),box=$('rotationStudyGroups');
+ try{
+  const locks=rotationCohortLockIndex(),outcomes=rotationCohortOutcomeIndex(locks),past=rotationCohortPast(locks,outcomes),compact=day.replaceAll('-','');
+  const captured=[...locks.values()].filter(r=>r.snapshot.date===compact).length,matched=[...outcomes.values()].filter(r=>r.snapshot.date===compact).length;
+  status.textContent='選択日：保存 '+captured+'R／照合 '+matched+'R／保留 '+(captured-matched)+'R。端末累計 '+past.length+'R（馬場未確認 '+past.filter(x=>x.lock.going==='未確認').length+'R）。'+note;
+  box.replaceChildren();
+  const all=rotationCohortStats(past);
+  box.append(el('p','全条件の記録件数（率は同条件だけで比較）','muted'));
+  all.forEach((g,i)=>box.append(el('p',rotationCohortText(i,g,false),'muted')));
+  const groups=new Map();
+  for(const r of past){
+   const p=r.lock;if(p.going==='未確認')continue;
+   const key=JSON.stringify(ROTATION_MATCH.map(k=>p[k]));
+   if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);
+  }
+  for(const batch of [...groups.values()].sort((a,b)=>b.length-a.length)){
+   const s=batch[0].lock,d=el('details');d.append(el('summary',s.track+' '+s.surface+' '+ROTATION_DISTANCE_NAMES[s.distanceBand]+' '+s.turn+' '+s.going+'｜'+batch.length+'R'));
+   rotationCohortStats(batch).forEach((g,i)=>d.append(el('p',rotationCohortText(i,g,true),'muted')));
+   box.append(d);
+  }
+ }catch(_){box.replaceChildren();status.textContent='ローテ研究記録を確認できません。既存記録は消しません。';}
+}
+function saveRotationCohortOutcomes(report,requested,day){
+ if(!requested.length)return;
+ const compact=day.replaceAll('-','');
+ if(!report||report.version!=='owner-rotation-cohort-review-1'||report.date!==compact||report.status!=='reviewed'||
+ report.additionalProviderReads!==0||![0,1].includes(report.sourceReadCount)||report.researchOnly!==true||report.officialJraVerified!==false||
+ report.formalScoreReady!==false||report.actualPurchase!==false||report.raceCount!==requested.length||
+ !Array.isArray(report.receipts)||report.observedRaceCount!==report.receipts.length||report.pendingRaceCount!==requested.length-report.receipts.length||
+ report.receipts.length>requested.length||(!report.sourceReadCount&&report.receipts.length))throw Error('ローテ研究結果形式不正');
+ const locks=rotationCohortLockIndex(),existing=rotationCohortOutcomeIndex(locks),allowed=new Map(requested.map(x=>[rotationCohortId(x.snapshot),x.signature])),fresh=new Set();let added=0;
+ for(const row of report.receipts){
+  const s=validateRotationCohortOutcome(row,locks),id=rotationCohortId(s);
+  if(s.date!==compact||fresh.has(id)||allowed.get(id)!==s.prestartSignature)throw Error('ローテ研究結果対象違い');
+  fresh.add(id);if(!existing.has(id)){existing.set(id,row);added++;}
+ }
+ if(added){
+  const raw=rotationCohortRaw(existing);localStorage.setItem(ROTATION_RESULT_KEY,raw);
+  if(localStorage.getItem(ROTATION_RESULT_KEY)!==raw)throw Error('ローテ研究保存未確認');
+ }
+ showRotationCohortOutcomes(day,' 今回新規 '+added+'R／初回維持 '+(fresh.size-added)+'R。');
+}
 
 const STAFF_COHORT_LOCK_KEY='keiba-nine-owner-staff-cohort-study-lock-v1';
 const STAFF_COHORT_RESULT_KEY='keiba-nine-owner-staff-cohort-study-result-v1';
@@ -1542,7 +1685,7 @@ function clearPreliminary(){
  $('provisionalStatus').textContent='まだ照合していません。自動で成績APIは呼びません。';
  $('provisionalCheck').disabled=false;
  showFactorOutcomeHistory($('day').value);
- showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);showPedigreeOutcomes($('day').value);showStaffCohortOutcomes($('day').value);
+ showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);showPedigreeOutcomes($('day').value);showStaffCohortOutcomes($('day').value);showRotationCohortOutcomes($('day').value);
 }
 $('provisionalCheck').onclick=async()=>{
  const seq=++preliminaryRequest,day=$('day').value,btn=$('provisionalCheck');
@@ -1586,7 +1729,13 @@ $('provisionalCheck').onclick=async()=>{
    staffReceipts=[...staffCohortLockIndex().values()].filter(r=>r.snapshot.date===day.replaceAll('-',''));
    if(staffReceipts.length>36||JSON.stringify(staffReceipts).length>150000)throw Error('騎手・厩舎研究上限');
   }catch(_){staffReceipts=[];}
+  let rotationReceipts=[];
+  try{
+   rotationReceipts=[...rotationCohortLockIndex().values()].filter(r=>r.snapshot.date===day.replaceAll('-',''));
+   if(rotationReceipts.length>36||JSON.stringify(rotationReceipts).length>80000)throw Error('ローテ研究上限');
+  }catch(_){rotationReceipts=[];}
   const payload={date:day,receipts};
+  if(rotationReceipts.length)payload.rotationReceipts=rotationReceipts;
   if(staffReceipts.length)payload.staffReceipts=staffReceipts;
   if(pedigreeReceipts.length)payload.pedigreeReceipts=pedigreeReceipts;
   if(paddockReceipts.length)payload.paddockReceipts=paddockReceipts;
@@ -1626,6 +1775,10 @@ $('provisionalCheck').onclick=async()=>{
    try{saveStaffCohortOutcomes(report.staffStudyReview,staffReceipts,day);}
    catch(_){showStaffCohortOutcomes(day,' 今回の騎手・厩舎研究照合は保留。');}
   }else showStaffCohortOutcomes(day);
+  if(rotationReceipts.length){
+   try{saveRotationCohortOutcomes(report.rotationStudyReview,rotationReceipts,day);}
+   catch(_){showRotationCohortOutcomes(day,' 今回のローテ研究照合は保留。');}
+  }else showRotationCohortOutcomes(day);
   $('provisionalStatus').textContent=source+'記録 '+expected.size+
    'Rをすべて対象にJRDB暫定着順との参考比較が完了。'+
    'この保存元以外の未固定・別保存レースは含みません。'+
@@ -3259,7 +3412,7 @@ function updateDateNavigation(){
 }
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
 showFactorOutcomeHistory($('day').value);
- showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);showPedigreeOutcomes($('day').value);showStaffCohortOutcomes($('day').value);
+ showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);showPedigreeOutcomes($('day').value);showStaffCohortOutcomes($('day').value);showRotationCohortOutcomes($('day').value);
 updateDateNavigation();
 $('day').onchange=(event)=>{
  resultTrack=null;resultRace=0;updateDateNavigation();
