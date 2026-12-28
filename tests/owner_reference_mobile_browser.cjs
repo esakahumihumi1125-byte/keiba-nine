@@ -431,6 +431,13 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       const dayTransitions=page.locator('#arcStageTransitions .arc-failure-row');
       assert.match(await dayTransitions.nth(0).textContent(),/外れ→的中 1R／的中→外れ 0R/);
       assert.match(await dayTransitions.nth(1).textContent(),/候補漏れの変化は未集計/);
+      await page.locator('#factorCalibrationPanel > summary').click();
+      assert.match(await page.locator('#factorCalibrationStatus').textContent(),/端末の照合済 0R/);
+      assert.equal(await page.locator('#factorCalibrationRows > details').count(),10);
+      await page.locator('#factorCalibrationRows > details').first().locator('summary').click();
+      assert.match(await page.locator('#factorCalibrationRows > details').first().textContent(),/調教.*比較 0\/0R.*誤差比較は10R・3日以上まで保留/);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'calibration detail fits mobile');
+      await page.locator('#factorCalibrationPanel > summary').click();
       // Same-cohort analysis, independent of the hero's selected policy.
       assert.equal(await page.locator('#arcMailResultReview').isVisible(),false,'hide duplicate mail refresh');
       assert.equal(await page.locator('#arcReferenceHeroRefresh').textContent(),'成績メールで更新');
