@@ -31,7 +31,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted" id="integratedJraFactorStatus" role="status">この画面内の参考比較は未実行です。</p>
 <div id="integratedJraFactorRows"></div>
 <p id="integratedJraFactorSavedStatus" role="status" class="muted">端末の署名付き研究分類を確認します。</p><div id="integratedJraFactorSavedRows"></div>
-<p class="muted">同一馬番構成・発走時刻の候補のみ、研究評価の1着・連対・3着内件数をJRDB暫定成績と比較。サーバーで元の2記録の署名を確認した比較の分類・署名のみ、初回を端末に保存します。取得拒否や全頭照合不可は保存せず保留。保存後の署名再検証は未実施です。件数の一致は個々の着順・公式確定を証明しません。追加照会・正式採点への反映なし。</p>
+<p class="muted">同一馬番構成・発走時刻の候補のみ、研究評価の1着・連対・3着内件数をJRDB暫定成績と比較。サーバーで元の2記録の署名を確認した比較の分類・署名のみ、初回を端末に保存します。取得拒否や全頭照合不可は保存せず保留。保存後の署名は下の時系列検証で再確認できます。件数の一致は個々の着順・公式確定を証明しません。追加照会・正式採点への反映なし。</p>
 <a href="#jraResultCandidatePanel" id="integratedJraFactorLink">JRAの結果ページを確認する</a></details>
 </section>
 <details class="arc-failure-details arc-factor-weight-panel" id="factorWeightPanel"><summary>10項目の配点検証（研究）</summary><p id="factorWeightStatus" role="status" class="muted">この端末の発走前研究採点と照合済み成績を確認します。</p><p class="muted">research-6の保存済みS/A/B/C評価を検証。正式仕様は承認済み素点105を100に換算した参考表示です。配点は変更しません。評価順一致率は同じRの1着馬または3着内馬とその他の馬を比べた割合（同点は半分、全同点は50%）。全頭評価・全頭照合のRのみ、各Rを同じ重みで集計します。的中率・勝率・最適配点ではありません。</p><div id="factorWeightRows"></div><p class="muted">比較件数の目安（暫定）：全頭照合30R・5開催日・評価差あり20R・後期間10R以上。到達しても配点の有効性は未確定です。前・後期間は照合済み開催日を古い順に2/3と残りに分けた記述比較で、独立検証ではありません。血統・枠斤量・馬体重の別研究は研究評価点に混ぜません。</p></details>
@@ -40,6 +40,13 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div id="factorCalibrationRows"></div>
 <p class="muted">対象Rより前の開催日、かつ対象Rの発走前保存より前に照合した同じ頭数の成績のみ使用。同日・後日取得の成績は学習に使いません。評価帯ごと12頭・5R・2日以上を必要とし、頭数だけの基準で12頭分の平滑化を行う暫定方式です。</p>
 <p class="muted">3着内の二乗誤差（Brier）を全頭・各R等重みで比較。小さいほど良く、改善幅は頭数基準の誤差−研究評価の誤差。10R・3日未満は誤差を表示しません。30R・5日・評価差20Rは件数目安にすぎません。過去時点の保存済みモデル予測ではなく再計算による研究です。JRDB暫定照合・保存後の署名再検証なし。正式採点・勝率・買い目や配点には不使用。</p>
+</details>
+<details class="arc-failure-details" id="signedCalibrationPanel"><summary>署名確認済み・JRA候補一致の時系列検証</summary>
+<p class="muted">端末内の既存研究記録を本人専用サーバーで再検証します。追加のJRDB・JRA取得、保存・変更なし。</p>
+<button type="button" id="signedCalibrationVerify">保存記録の署名を確認して比較</button>
+<p id="signedCalibrationStatus" role="status" class="muted">未実行。署名確認後のみ表示します。</p>
+<div id="signedCalibrationRows"></div>
+<p class="muted">学習は署名確認済みのJRDB暫定成績（過去日・対象の保存前に取得・同頭数）のみ。JRA候補との一致分類は事後に選ぶ比較対象の条件だけに使用し、学習には用いません。対象が偏る可能性があります。一致は評価帯別件数の一致で、個々の着順や公式確定の証明ではありません。誤差は10R・3日以上で表示。正式採点・配点・予想に反映しません。</p>
 </details>
 <details class="arc-review-admin"><summary>集計詳細・照合・設定</summary><div class="weekend-actions">
 <button id="recentSaturday" type="button">直近の土曜を確認</button>
@@ -1643,10 +1650,11 @@ function factorCalibrationCases(prestart,rows,index){
  }
  return cases.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
 }
-function factorCalibrationStudy(prestart,rows,index){
+function factorCalibrationStudy(prestart,rows,index,targetIds=null){
  const cases=factorCalibrationCases(prestart,rows,index),m=FACTOR_CALIBRATION_MIN;
+ const targets=targetIds===null?cases:cases.filter(r=>targetIds.has(r.id));
  const testedDays=new Set();let tested=0,varied=0,timeHold=0,historyHold=0,supportHold=0,lateHold=0,loss=0,baselineLoss=0;
- for(const target of cases){
+ for(const target of targets){
   if(!target.timeOK){timeHold++;continue;}
   const history=cases.filter(r=>r.timeOK&&r.date<target.date&&r.runnerCount===target.runnerCount);
   const prior=history.filter(r=>r.observed<target.captured);
@@ -1675,7 +1683,7 @@ function factorCalibrationStudy(prestart,rows,index){
  }
  const days=testedDays.size,show=tested>=m.showRaces&&days>=m.showDays;
  const enough=tested>=m.targetRaces&&days>=m.targetDays&&varied>=m.variedRaces;
- return {complete:cases.length,tested,days,varied,timeHold,historyHold,supportHold,lateHold,
+ return {complete:targets.length,tested,days,varied,timeHold,historyHold,supportHold,lateHold,
   loss:tested?loss/tested:null,baseline:tested?baselineLoss/tested:null,show,enough};
 }
 function renderFactorCalibrationStudy(prestart,rows){
@@ -1721,7 +1729,21 @@ function renderFactorWeightStudy(prestart,rows){
  }
 }
 
+let signedCalibrationSource=null;
+function signedCalibrationSourceKey(){
+ return JSON.stringify([FACTOR_PRESTART_KEY,FACTOR_OUTCOME_KEY,JRA_FACTOR_REF_KEY].map(k=>localStorage.getItem(k)));
+}
+function refreshSignedCalibration(){
+ if(signedCalibrationSource===null)return;
+ let same=false;
+ try{same=signedCalibrationSource===signedCalibrationSourceKey();}catch(_){}
+ if(same)return;
+ signedCalibrationSource=null;
+ $('signedCalibrationRows').replaceChildren();
+ $('signedCalibrationStatus').textContent='保存記録が変わりました。署名を再確認してください。';
+}
 function showFactorOutcomeHistory(day,note=''){
+ refreshSignedCalibration();
  const node=$('factorOutcomeStatus');
  try{
   const prestart=factorPrestartIndex(),{rows}=factorOutcomeHistory(prestart),compact=day.replaceAll('-','');
@@ -2249,6 +2271,7 @@ function jraFactorSavedCounts(rows){
  return counts;
 }
 function renderFactorJraSaved(day){
+ refreshSignedCalibration();
  const status=$('integratedJraFactorSavedStatus'),host=$('integratedJraFactorSavedRows');
  host.replaceChildren();
  try{
@@ -2365,6 +2388,98 @@ function setFactorJraReference(day,track,race,comparison){
 function recordFactorJraHold(day,track,race,reason){
  return setFactorJraReference(day,track,race,{kind:'hold',reason,matched:[],different:[],unassessed:[]});
 }
+if(typeof window!=='undefined'){
+ window.addEventListener('storage',refreshSignedCalibration);
+ window.addEventListener('focus',refreshSignedCalibration);
+ window.addEventListener('pageshow',refreshSignedCalibration);
+}
+function signedCalibrationRecords(){
+ const pre=factorPrestartIndex(),refs=jraFactorSavedIndex(),{rows}=factorOutcomeHistory(pre);
+ return rows.map(outcome=>{
+  const id=factorIdentity(outcome.snapshot);
+  return {prestart:pre.get(id),outcome,reference:refs.get(id)||null};
+ }).sort((a,b)=>factorIdentity(a.outcome.snapshot).localeCompare(factorIdentity(b.outcome.snapshot)));
+}
+function checkedCalibrationBatch(report,records){
+ if(!report||report.version!=='owner-jra-calibration-verification-1'||
+    report.researchOnly!==true||report.officialJraVerified!==false||report.formalScoreReady!==false||
+    report.actualPurchase!==false||report.additionalProviderReads!==0||
+    !Array.isArray(report.records)||report.records.length!==records.length)
+  throw Error('研究署名の応答不正');
+ return report.records.map((v,i)=>{
+  const item=records[i];
+  if(!v||Object.keys(v).sort().join(',')!=='categories,index,outcomeSignature,pairVerified,prestartSignature,referenceSignature,referenceStatus'||
+     v.index!==i||typeof v.pairVerified!=='boolean'||!['verified','missing','invalid'].includes(v.referenceStatus))
+   throw Error('研究署名の応答不正');
+  if(!v.pairVerified){
+   if(v.referenceStatus!=='invalid'||v.prestartSignature!==null||v.outcomeSignature!==null||
+      v.referenceSignature!==null||v.categories!==null)throw Error('未確認記録の応答不正');
+  }else{
+   if(v.prestartSignature!==item.prestart.signature||v.outcomeSignature!==item.outcome.signature)
+    throw Error('元記録の署名不一致');
+   if(v.referenceStatus==='verified'){
+    if(!item.reference||v.referenceSignature!==item.reference.signature||
+       JSON.stringify(v.categories)!==JSON.stringify(item.reference.snapshot.categories))
+     throw Error('分類の署名不一致');
+   }else if(v.referenceSignature!==null||v.categories!==null||
+            (v.referenceStatus==='missing')!==(item.reference===null))throw Error('分類の応答不正');
+  }
+  return {item,verified:v};
+ });
+}
+function signedCalibrationStudy(checked){
+ const pre=new Map(),rows=[],refs=[];
+ for(const {item,verified:v} of checked){
+  if(!v.pairVerified)continue;
+  const id=factorIdentity(item.outcome.snapshot);
+  if(pre.has(id))throw Error('研究成績重複');
+  pre.set(id,item.prestart);rows.push(item.outcome);
+  if(v.referenceStatus==='verified')refs.push({id,categories:v.categories});
+ }
+ return {pairs:rows.length,references:refs.length,factors:FACTOR_OUTCOME_FACTORS.map((_,i)=>{
+  const targets=new Set(refs.filter(r=>r.categories[i]==='matched').map(r=>r.id));
+  const different=refs.filter(r=>r.categories[i]==='different').length;
+  return {matched:targets.size,different,held:rows.length-targets.size-different,
+   calibration:factorCalibrationStudy(pre,rows,i,targets)};
+ })};
+}
+function renderSignedCalibration(checked){
+ const host=$('signedCalibrationRows'),status=$('signedCalibrationStatus'),s=signedCalibrationStudy(checked);
+ host.replaceChildren();
+ status.textContent='元記録 署名確認 '+s.pairs+'/'+checked.length+'R／分類署名確認 '+s.references+'R。未確認の元記録 '+(checked.length-s.pairs)+'Rは集計外。公式確定前の研究です。';
+ for(let i=0;i<s.factors.length;i++){
+  const {matched,different,held,calibration:f}=s.factors[i],part=el('details',undefined,'arc-failure-row');
+  part.append(el('summary',FACTOR_OUTCOME_NAMES[i]+'｜一致対象 '+matched+'R｜比較 '+f.tested+'R'));
+  part.append(el('p','差異 '+different+'R／未評価・分類なし・分類署名未確認 '+held+'R（署名確認済み元記録内）。','muted'),
+   el('p','後日比較 '+f.tested+'R・'+f.days+'日／評価差 '+f.varied+'R。比較保留 '+(matched-f.tested)+'R。','muted'));
+  if(f.show){
+   const delta=f.baseline-f.loss;
+   part.append(el('p','頭数基準 '+f.baseline.toFixed(3)+'／研究評価 '+f.loss.toFixed(3)+'／改善幅 '+(delta>=0?'+':'')+delta.toFixed(3)));
+  }else part.append(el('p','誤差比較は10R・3日以上まで保留。','muted'));
+  host.append(part);
+ }
+}
+$('signedCalibrationVerify').onclick=async()=>{
+ const btn=$('signedCalibrationVerify'),status=$('signedCalibrationStatus'),host=$('signedCalibrationRows');
+ if(btn.disabled)return;
+ btn.disabled=true;host.replaceChildren();signedCalibrationSource=null;
+ try{
+  const source=signedCalibrationSourceKey(),records=signedCalibrationRecords(),checked=[];
+  if(!records.length){status.textContent='端末内に照合済み研究記録がありません。追加照会なし。';return;}
+  for(let i=0;i<records.length;i+=12){
+   status.textContent='研究署名を確認中 '+i+'/'+records.length+'R（追加取得なし）。';
+   const batch=records.slice(i,i+12);
+   const response=await fetch('/api/owner-verify-jra-factor-study',{method:'POST',credentials:'same-origin',cache:'no-store',
+    headers:{'X-Keiba-Request':'private','Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({records:batch})});
+   if(!response.ok)throw Error('研究署名確認保留');
+   checked.push(...checkedCalibrationBatch(await response.json(),batch));
+   if(source!==signedCalibrationSourceKey())throw Error('保存記録が変わりました');
+  }
+  renderSignedCalibration(checked);signedCalibrationSource=source;
+ }catch(_){host.replaceChildren();status.textContent='研究署名の確認を保留しました。既存記録は変更しません。';}
+ finally{btn.disabled=false;}
+};
+
 $('integratedJraFactorLink').onclick=()=>{
  let target=$('jraResultCandidatePanel');
  for(let n=target;n;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true;
