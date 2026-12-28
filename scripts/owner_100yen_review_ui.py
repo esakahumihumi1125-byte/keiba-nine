@@ -21,6 +21,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <section class="arc-total" id="arcOfficialHero">__ARC_OWNER_HERO_HORSE__<h2>本日の仮想収支</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p><button type="button" id="arcOfficialHeroRefresh">保存済み参考予想を照合</button></section>
 <button type="button" id="arcMailResultReview" class="arc-result-mail-button">JRDB成績メールで照合</button><section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="arcResultRacePicker" class="arc-result-race-picker" hidden><label for="arcResultRace">選択R</label><select id="arcResultRace"><option value="">全R</option></select></div><div id="races"></div></section><section class="arc-paddock-effect arc-method-analysis" id="arcMethodAnalysis" aria-labelledby="arcMethodHeading"><h2 id="arcMethodHeading">予想方法の比較</h2><div class="arc-method-controls"><button type="button" id="arcAnalysisDay" aria-pressed="true">選択日</button><button type="button" id="arcAnalysisWeek" aria-pressed="false">直近7日間</button></div><div class="arc-method-filter"><label for="arcAnalysisCohort">比較対象</label><select id="arcAnalysisCohort"><option value="paired">両段階を照合できた同一R</option><option value="strict">両段階に可変案がある同一R</option></select></div><p id="arcAnalysisStatus" role="status" class="muted">結果照合後、同じレースで比較できます。</p><div id="arcAnalysisTable"></div><p id="arcAnalysisNotes" class="muted"></p><h3>敗因の自動集計</h3><div id="arcFailureBreakdown"></div><p class="muted">方式ごとの全保存Rを個別集計（上の同一R比較とは別）。ARCは可変案がないRでは原案を使用。未照合は不的中に含めません。</p><h3>原案→可変案の検証</h3><div id="arcChangeDiagnostics"></div><p class="muted">発走前に可変案が固定された同じRのみ。前情・直前は別集計。</p><h3>前情→直前の成績変動</h3><div id="arcStageTransitions"></div><p class="muted">上の同一R・期間・比較対象と同じ集計。直前の総合情報反映による結果の差であり、個別馬の点数・パドック単独の効果は判定できません。</p><details class="arc-failure-details" id="arcStageTransitionDetails" hidden><summary>直前で変わったレース一覧</summary><div class="arc-method-filter"><label for="arcStageTransitionMethod">方式</label><select id="arcStageTransitionMethod"><option value="arc">ARC（可変案優先）</option><option value="jrdb">JRDB原案</option></select></div><div class="arc-method-filter"><label for="arcStageTransitionFilter">変動</label><select id="arcStageTransitionFilter"><option value="gained">外れ→的中</option><option value="lost">的中→外れ</option><option value="both_hit">両段階的中</option><option value="both_miss">両段階不的中</option><option value="coverage_resolved">候補馬漏れ解消</option><option value="coverage_lost">新たな候補馬漏れ</option><option value="all">全同一R</option></select></div><p class="muted" id="arcStageTransitionStatus" role="status"></p><div id="arcStageTransitionRows"></div></details><details class="arc-failure-details" id="arcFailureDetails"><summary>分類別・レース一覧</summary><div class="arc-method-filter"><label for="arcFailureStage">段階</label><select id="arcFailureStage"><option value="final">直前</option><option value="preday">前情</option></select></div><div class="arc-method-filter"><label for="arcFailureFilter">分類</label><select id="arcFailureFilter"><option value="candidate_missing">ARC候補馬漏れ</option><option value="winner_missing">ARC 1着候補漏れ</option><option value="order_missing">ARC 2・3着候補漏れ</option><option value="original_only">JRDBのみ的中</option><option value="adaptive_only">ARCのみ的中</option><option value="unclassified">未分類</option><option value="all">全照合R</option></select></div><p id="arcFailureDetailStatus" class="muted" role="status"></p><div id="arcFailureDetailRows"></div></details><p class="muted">分類は候補構成と結果の差です。現在のメール固定記録は全馬10項目採点を含まないため、個別項目の良否や凡走原因は判定していません。</p><p class="muted">参考仮想収支・1点100円。予想方式は変更せず、同じRだけを比較。少数の成績から長期の優劣は判断しません。</p></section><section class="arc-paddock-effect" id="arcMailReferencePanel" data-auto-mail-reference="0" aria-labelledby="arcPaddockHeading"><h2 id="arcPaddockHeading">前情・直前の参考比較</h2><div class="arc-paddock-row"><span>前情の的中率（同一R）</span><strong id="arcMailPreHit">未集計</strong><div id="arcMailPreBar" class="arc-paddock-track" aria-hidden="true"></div></div><div class="arc-paddock-row"><span>直前の的中率（同一R）</span><strong id="arcMailFinalHit">未集計</strong><div id="arcMailFinalBar" class="arc-paddock-track" aria-hidden="true"></div></div><p id="arcMailPair" class="muted">両段階の発走前固定記録と結果が必要です。未集計は0%ではありません。</p><div id="arcMailSummary"></div><p id="arcMailStatus" class="muted" role="status">前情・直前の自動保存後に確認できます。</p><button type="button" id="arcMailReview">JRA結果ページで参考照合</button><details id="arcMailDetails" hidden><summary>レース別の参考照合</summary><div id="arcMailRows"></div></details><p class="muted">JRA結果ページまたは本人用JRDB成績メールを用いた1点100円の仮想比較です。確定・返還確認前の参考値で、正式収支とは混ぜません。直前には総合印の変更も含まれ、パドック単独の効果ではありません。</p></section>
+<details class="arc-failure-details arc-factor-weight-panel" id="factorWeightPanel"><summary>10項目の配点検証（研究）</summary><p id="factorWeightStatus" role="status" class="muted">この端末の発走前研究採点と照合済み成績を確認します。</p><p class="muted">research-6の保存済みS/A/B/C評価を検証。正式仕様は承認済み素点105を100に換算した参考表示です。配点は変更しません。評価順一致率は同じRの1着馬または3着内馬とその他の馬を比べた割合（同点は半分、全同点は50%）。全頭評価・全頭照合のRのみ、各Rを同じ重みで集計します。的中率・勝率・最適配点ではありません。</p><div id="factorWeightRows"></div><p class="muted">比較件数の目安（暫定）：全頭照合30R・5開催日・評価差あり20R・後期間10R以上。到達しても配点の有効性は未確定です。前・後期間は照合済み開催日を古い順に2/3と残りに分けた記述比較で、独立検証ではありません。血統・枠斤量・馬体重の別研究は研究評価点に混ぜません。</p></details>
 <details class="arc-review-admin"><summary>集計詳細・照合・設定</summary><div class="weekend-actions">
 <button id="recentSaturday" type="button">直近の土曜を確認</button>
 <button id="recentSunday" type="button">直近の日曜を確認</button>
@@ -1105,6 +1106,94 @@ function renderFactorOutcomeScope(target,title,rows){
   target.append(section);
  }
 }
+// Existing signed research-6 grades only. No score or receipt is rewritten.
+// These display arrays are regression-checked against evaluation_policy.py.
+const FACTOR_STUDY_RESEARCH_WEIGHTS=[30,3,17,17,12,6,3,10,1,1];
+const FACTOR_STUDY_APPROVED_RAW=[30,3,17,17,15,6,5,10,1,1];
+const FACTOR_STUDY_RAW_TOTAL=FACTOR_STUDY_APPROVED_RAW.reduce((a,b)=>a+b,0);
+const FACTOR_STUDY_MIN={races:30,days:5,varied:20,laterRaces:10};
+// Outranking a lower finish group gives 1 credit; a tied grade 0.5.
+// All tied grades are retained (50%), not cherry-picked away.
+function factorGradeAgreement(cells,column){
+ if(cells[4][0]!==0)return null;
+ const n=cells.slice(0,4).reduce((a,c)=>a+c[0],0);
+ const positive=cells.slice(0,4).reduce((a,c)=>a+c[column],0);
+ if(n<4||positive!==(column===1?1:3)||positive>=n)return null;
+ let doubleCredit=0;
+ for(let i=0;i<4;i++)for(let j=0;j<4;j++){
+  const p=cells[i][column],q=cells[j][0]-cells[j][column];
+  doubleCredit+=p*q*(i<j?2:i===j?1:0);
+ }
+ return doubleCredit/(2*positive*(n-positive));
+}
+function factorAgreementSlice(rows,index){
+ let races=0,varied=0,win=0,top3=0,heads=0;const days=new Set();
+ for(const r of rows){
+  const cells=r.snapshot.counts[index],w=factorGradeAgreement(cells,1),q=factorGradeAgreement(cells,3);
+  if(w===null||q===null)continue;
+  races++;heads+=r.snapshot.runnerCount;days.add(r.snapshot.date);
+  if(cells.slice(0,4).filter(c=>c[0]>0).length>1)varied++;
+  win+=w;top3+=q;
+ }
+ return {races,days:days.size,varied,heads,win:races?win/races:null,top3:races?top3/races:null};
+}
+function factorTemporalSplit(rows){
+ const dates=[...new Set(rows.map(r=>r.snapshot.date))].sort();
+ if(dates.length<2)return {dates,earlier:[],later:[],earlyDates:[],lateDates:[]};
+ const cut=Math.max(1,Math.floor(dates.length*2/3)),earlyDates=dates.slice(0,cut),lateDates=dates.slice(cut);
+ const later=new Set(lateDates);
+ return {dates,earlier:rows.filter(r=>!later.has(r.snapshot.date)),later:rows.filter(r=>later.has(r.snapshot.date)),earlyDates,lateDates};
+}
+function factorWeightStudy(prestart,rows){
+ const frozen=[...prestart.values()],total=frozen.reduce((n,r)=>n+r.snapshot.runnerCount,0);
+ const observed=rows.reduce((n,r)=>n+r.snapshot.runnerCount,0),split=factorTemporalSplit(rows);
+ const factors=FACTOR_OUTCOME_FACTORS.map((key,index)=>{
+  let assessed=0,completeSaved=0;
+  for(const r of frozen){
+   const n=r.snapshot.horses.filter(h=>h.slots[index][0]!=='未評価').length;
+   assessed+=n;if(n===r.snapshot.runnerCount)completeSaved++;
+  }
+  const observedAssessed=rows.reduce((n,r)=>n+r.snapshot.runnerCount-r.snapshot.counts[index][4][0],0);
+  const whole=factorAgreementSlice(rows,index),early=factorAgreementSlice(split.earlier,index),late=factorAgreementSlice(split.later,index);
+  const enough=whole.races>=FACTOR_STUDY_MIN.races&&whole.days>=FACTOR_STUDY_MIN.days&&whole.varied>=FACTOR_STUDY_MIN.varied&&late.races>=FACTOR_STUDY_MIN.laterRaces;
+  const status=!total?'保存記録なし':!assessed?'未評価（採点未実施）':!whole.races?'全頭評価・照合なし':
+   !whole.varied?'評価差なし（全同点）':enough?'件数目安到達・要独立検証':'比較件数不足';
+  return {key,index,assessed,completeSaved,observedAssessed,whole,early,late,status,enough};
+ });
+ return {saved:frozen.length,total,compared:rows.length,observed,split,factors};
+}
+function factorStudyRate(n){
+ return n===null?'未集計':(n*100).toFixed(1)+'%';
+}
+function factorStudyPeriod(days){
+ if(!days.length)return '未分割';
+ const fmt=d=>d.slice(0,4)+'/'+d.slice(4,6)+'/'+d.slice(6);
+ return days.length===1?fmt(days[0]):fmt(days[0])+'〜'+fmt(days[days.length-1]);
+}
+function renderFactorWeightStudy(prestart,rows){
+ const host=$('factorWeightRows'),status=$('factorWeightStatus'),study=factorWeightStudy(prestart,rows);
+ host.replaceChildren();
+ status.textContent='端末累計：発走前保存 '+study.saved+'R・'+study.total+'頭／照合 '+study.compared+'R・'+study.observed+'頭。'+
+  '照合済み '+study.split.dates.length+'開催日。JRA公式未照合・保存後の署名再検証未実施。';
+ if(study.split.dates.length>=2)host.append(el('p','前期間 '+factorStudyPeriod(study.split.earlyDates)+'／後期間 '+factorStudyPeriod(study.split.lateDates),'muted'));
+ else host.append(el('p','時系列比較は異なる開催日の照合が2日以上必要です。','muted'));
+ for(const f of study.factors){
+  const {index:i,whole,early,late}=f,part=el('details',undefined,'arc-failure-row');
+  const weight=(100*FACTOR_STUDY_APPROVED_RAW[i]/FACTOR_STUDY_RAW_TOTAL).toFixed(2);
+  part.append(el('summary',FACTOR_OUTCOME_NAMES[i]+'｜研究 '+FACTOR_STUDY_RESEARCH_WEIGHTS[i]+'点｜'+(whole.races?'3着内順序 '+factorStudyRate(whole.top3)+'（参考）':'未集計')));
+  part.append(el('p','承認仕様 '+weight+'点／'+f.status));
+  part.append(el('p','発走前評価済 '+f.assessed+'/'+study.total+'頭／全頭評価 '+f.completeSaved+'/'+study.saved+'R','muted'));
+  part.append(el('p','結果照合のうち評価済 '+f.observedAssessed+'/'+study.observed+'頭。全頭評価・照合 '+whole.races+'R・'+whole.days+'日、評価差あり '+whole.varied+'R','muted'));
+  part.append(el('p','1着評価順一致 '+factorStudyRate(whole.win)+'／3着内評価順一致 '+factorStudyRate(whole.top3)));
+  if(whole.races){
+   part.append(el('p','全同点 '+(whole.races-whole.varied)+'R（50%として集計）','muted'));
+   part.append(el('p','前期間 '+early.races+'R：1着 '+factorStudyRate(early.win)+'／3着内 '+factorStudyRate(early.top3),'muted'));
+   part.append(el('p','後期間 '+late.races+'R：1着 '+factorStudyRate(late.win)+'／3着内 '+factorStudyRate(late.top3),'muted'));
+  }
+  host.append(part);
+ }
+}
+
 function showFactorOutcomeHistory(day,note=''){
  const node=$('factorOutcomeStatus');
  try{
@@ -1113,11 +1202,13 @@ function showFactorOutcomeHistory(day,note=''){
   const captured=[...prestart.values()].filter(r=>r.snapshot.date===compact).length;
   renderFactorOutcomeScope($('factorOutcomeSelected'),'選択日',picked);
   renderFactorOutcomeScope($('factorOutcomeAll'),'端末内の累計',rows);
+  renderFactorWeightStudy(prestart,rows);
   node.textContent='選択日：発走前保存 '+captured+'R／照合済 '+picked.length+'R／未照合 '+(captured-picked.length)+
    'R。JRDB暫定着順による研究用 research-6 の集計。初回記録を保持（保存後の署名再検証は未実施）。'+
    '少数の成績から長期の精度や配点変更は判断しません。'+note;
  }catch(_){
   $('factorOutcomeSelected').replaceChildren();$('factorOutcomeAll').replaceChildren();
+  $('factorWeightRows').replaceChildren();$('factorWeightStatus').textContent='研究記録を確認できません。既存記録は削除しません。';
   node.textContent='研究採点または照合記録を読み取れません。既存記録を削除せず確認してください。';
  }
 }
