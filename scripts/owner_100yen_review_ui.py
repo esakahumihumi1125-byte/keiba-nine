@@ -2773,9 +2773,9 @@ async function matchJraCandidateToLockedDraft(report,day,track,race,seq){
   if(seq!==jraCandidateRequest)return;
   const holder=$('jraResultCandidates');
   const factorReference=recordFactorJraReference(report);
-  holder.append(el('p','研究採点とJRDB暫定成績の参考照合：'+factorJraComparisonText(factorReference)+'（JRA公式確定ではありません）','muted'));
   holder.append(el('p',track+race+'R｜JRA形式の払戻候補。'+
-    '最終確定・返還・実購入・100円仮想収支は未確認。','muted'));
+    '最終確定・返還・実購入・100円仮想収支は未確認。'+
+    '研究採点とJRDB暫定成績の参考照合：'+factorJraComparisonText(factorReference)+'（JRA公式確定ではありません）','muted'));
   for(const [name,rows] of [
    ['3連単',report.trifectaCandidates],['3連複',report.trioCandidates]]){
    for(const row of rows){
