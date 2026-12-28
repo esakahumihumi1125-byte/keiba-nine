@@ -7,6 +7,85 @@ from owner_100yen_review_ui import HTML, JS
 
 @unittest.skipUnless(shutil.which("node"), "Node needed for browser metric test")
 class FactorCalibrationTests(unittest.TestCase):
+    def test_training_granularity_is_paired_and_forward_only(self):
+        helper = JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
+        script = r"""
+const assert=require('node:assert/strict');
+function factorIdentity(s){return s.date+'|'+s.track+'|'+s.race;}
+""" + helper + r"""
+const prestart=new Map(),rows=[];
+const normal=[[2,1,2,2],[2,0,0,1],[2,0,0,0],[2,0,0,0],[0,0,0,0]];
+const reverse=[[2,0,0,0],[2,0,0,0],[2,0,0,1],[2,1,2,2],[0,0,0,0]];
+function add(d,r,cells=normal,opts={}){
+ const date='209901'+String(d).padStart(2,'0'),iso='2099-01-'+String(d).padStart(2,'0');
+ const p={date,track:'東京',race:r,runnerCount:opts.n||8,
+  capturedAt:iso+'T10:00:00+09:00',scheduledOffAt:iso+'T12:00:00+09:00'};
+ const o={date,track:p.track,race:r,runnerCount:p.runnerCount,observedAt:opts.observed||iso+'T14:00:00+09:00',
+  counts:Array.from({length:10},()=>cells.map(c=>[...c]))};
+ prestart.set(factorIdentity(p),{snapshot:p});rows.push({snapshot:o});
+}
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)add(d,r);
+add(3,1);
+let study=trainingGradeStudy(prestart,rows);
+assert.equal(study.tested,1);assert.equal(study.days,1);
+assert.equal(study.metrics.win,null); // suppression applies to both models
+assert.equal(study.bands[0].rates,null);
+for(let r=2;r<=5;r++)add(3,r);
+for(let d=4;d<=5;d++)for(let r=1;r<=5;r++)add(d,r);
+study=trainingGradeStudy(prestart,rows);
+assert.equal(study.complete,21);assert.equal(study.tested,15);assert.equal(study.days,3);
+assert.equal(study.split,15);assert.equal(study.supportHold,3);assert.equal(study.historyHold,3);
+assert.equal(study.show,true);assert.equal(study.sampleTargetMet,false);
+// Independent direct loss. Each target date uses only 6, 11, 16 prior R.
+function direct(col,limit,nPrior,model){
+ const base=limit/8;
+ return normal.slice(0,4).reduce((sum,c,g)=>{
+  const priorHeads=model===1?4*nPrior:2*nPrior;
+  const priorSuccess=model===1?(normal[g-g%2][col]+normal[g-g%2+1][col])*nPrior:normal[g][col]*nPrior;
+  const p=model===0?base:(priorSuccess+12*base)/(priorHeads+12);
+  return sum+c[col]*(1-p)**2+(c[0]-c[col])*p*p;
+ },0)/8;
+}
+for(const [event,col,limit] of [['win',1,1],['top3',3,3]])for(let k=0;k<3;k++){
+ const expected=[6,11,16].reduce((s,n)=>s+direct(col,limit,n,k),0)/3;
+ assert(Math.abs(study.metrics[event][k]-expected)<1e-12);
+}
+assert(study.metrics.win[2]<study.metrics.win[1]);
+assert.equal(study.bands[0].heads,30);assert.equal(study.bands[0].races,15);
+assert.equal(study.bands[0].rates[1],.5);
+assert.equal(study.bands[0].rates[3],1);
+assert(study.bands[0].rates[0]<.5); // not fitted on the held-out outcomes
+assert.deepEqual(trainingGradeStudy(prestart,[...rows].reverse()),study);
+const targetIds=new Set(['20990105|東京|1']);
+const subset=trainingGradeStudy(prestart,rows,targetIds);
+assert.equal(subset.complete,1);assert.equal(subset.tested,1); // earlier nonselected records still train
+assert.equal(subset.metrics.top3,null);
+const frozen=JSON.stringify(rows);
+for(let r=1;r<=5;r++)add(6,r,reverse);
+const later=trainingGradeStudy(prestart,rows);
+assert.equal(later.tested,20); // reversal included, not selected by result
+assert(later.metrics.win[2]>study.metrics.win[2]);
+assert.equal(JSON.stringify(rows.slice(0,21)),frozen);
+// Past-date data obtained at exactly the next capture time cannot train.
+prestart.clear();rows.length=0;
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)add(d,r,normal,{observed:'2099-01-03T10:00:00+09:00'});
+add(3,1);
+study=trainingGradeStudy(prestart,rows);
+assert.equal(study.tested,0);assert.equal(study.lateHold,4);
+assert.equal(study.metrics.win,null);
+// Fully tied grade stays eligible; pooled/full heads match exactly.
+prestart.clear();rows.length=0;
+const tie=[[8,1,2,3],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)add(d,r,tie);
+for(let d=3;d<=5;d++)for(let r=1;r<=4;r++)add(d,r,tie);
+study=trainingGradeStudy(prestart,rows);
+assert.equal(study.tested,12);assert.equal(study.split,0);
+assert.equal(study.metrics.win[0],study.metrics.win[1]);
+assert.equal(study.metrics.win[1],study.metrics.win[2]);
+"""
+        run=subprocess.run(["node","-e",script],text=True,capture_output=True)
+        self.assertEqual(run.returncode,0,run.stderr)
+
     def test_forward_only_scoring_and_abstention(self):
         helper = JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
         script = r"""

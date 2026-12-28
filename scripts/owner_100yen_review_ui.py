@@ -41,11 +41,12 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">対象Rより前の開催日、かつ対象Rの発走前保存より前に照合した同じ頭数の成績のみ使用。同日・後日取得の成績は学習に使いません。評価帯ごと12頭・5R・2日以上を必要とし、頭数だけの基準で12頭分の平滑化を行う暫定方式です。</p>
 <p class="muted">3着内の二乗誤差（Brier）を全頭・各R等重みで比較。小さいほど良く、改善幅は頭数基準の誤差−研究評価の誤差。10R・3日未満は誤差を表示しません。30R・5日・評価差20Rは件数目安にすぎません。過去時点の保存済みモデル予測ではなく再計算による研究です。JRDB暫定照合・保存後の署名再検証なし。正式採点・勝率・買い目や配点には不使用。</p>
 </details>
-<details class="arc-failure-details" id="signedCalibrationPanel"><summary>署名確認済み・JRA候補一致の時系列検証</summary>
+<details class="arc-failure-details" id="signedCalibrationPanel"><summary>署名確認済みの時系列検証（調教・JRA候補）</summary>
 <p class="muted">端末内の既存研究記録を本人専用サーバーで再検証します。追加のJRDB・JRA取得、保存・変更なし。</p>
 <button type="button" id="signedCalibrationVerify">保存記録の署名を確認して比較</button>
 <p id="signedCalibrationStatus" role="status" class="muted">未実行。署名確認後のみ表示します。</p>
 <div id="signedCalibrationRows"></div>
+<p class="muted">調教：既存のS/A/B/C評価とS+A・B+Cの2段階を同じRで比較。頭数だけの基準も併記。過去開催・同頭数かつ発走前に照合済みの資料限定。評価帯ごと12頭・5R・2日以上、12頭分を頭数基準に平滑化。1着・3着内の二乗誤差が小さいほど良い。4段階の改善幅は2段階の誤差−4段階の誤差。着順・馬名の追加保存なし。コース・クラス等は未調整で、正式な勝率や採点ではありません。</p>
 <p class="muted">学習は署名確認済みのJRDB暫定成績（過去日・対象の保存前に取得・同頭数）のみ。JRA候補との一致分類は事後に選ぶ比較対象の条件だけに使用し、学習には用いません。対象が偏る可能性があります。一致は評価帯別件数の一致で、個々の着順や公式確定の証明ではありません。誤差は10R・3日以上で表示。正式採点・配点・予想に反映しません。</p>
 </details>
 <details class="arc-review-admin"><summary>集計詳細・照合・設定</summary><div class="weekend-actions">
@@ -1747,6 +1748,66 @@ function factorCalibrationStudy(prestart,rows,index,targetIds=null){
  return {complete:targets.length,tested,days,varied,timeHold,historyHold,supportHold,lateHold,
   loss:tested?loss/tested:null,baseline:tested?baselineLoss/tested:null,show,enough};
 }
+// Two fixed competitors: S/A/B/C and pooled S+A / B+C. Both see the
+// exact same pre-target history and test races. Diagnostic marginal loss,
+// not a live probability, payout estimate, or automatic grading change.
+function trainingGradeStudy(prestart,rows,targetIds=null){
+ const cases=factorCalibrationCases(prestart,rows,0),m=FACTOR_CALIBRATION_MIN;
+ const targets=targetIds===null?cases:cases.filter(r=>targetIds.has(r.id));
+ const testDays=new Set(),bands=Array.from({length:4},()=>({
+  heads:0,races:0,days:new Set(),win:0,top3:0,predWin:0,predTop3:0
+ }));
+ const loss={win:[0,0,0],top3:[0,0,0]};
+ let tested=0,varied=0,split=0,timeHold=0,historyHold=0,supportHold=0,lateHold=0;
+ for(const target of targets){
+  if(!target.timeOK){timeHold++;continue;}
+  const history=cases.filter(r=>r.timeOK&&r.date<target.date&&r.runnerCount===target.runnerCount);
+  const prior=history.filter(r=>r.observed<target.captured);
+  if(!prior.length){historyHold++;if(history.length)lateHold++;continue;}
+  const support=Array.from({length:4},()=>({heads:0,win:0,top3:0,races:0,days:new Set()}));
+  for(const r of prior)r.cells.slice(0,4).forEach((c,g)=>{
+   if(!c[0])return;
+   const b=support[g];b.heads+=c[0];b.win+=c[1];b.top3+=c[3];b.races++;b.days.add(r.date);
+  });
+  // Paired test: if the four-grade model lacks support, neither competitor
+  // is scored, so differences never come from distinct test samples.
+  if(target.cells.slice(0,4).some((c,g)=>c[0]&&
+     (support[g].heads<m.heads||support[g].races<m.races||support[g].days.size<m.days))){
+   supportHold++;if(prior.length<history.length)lateHold++;continue;
+  }
+  const pool=[0,2].map(i=>({heads:support[i].heads+support[i+1].heads,
+   win:support[i].win+support[i+1].win,top3:support[i].top3+support[i+1].top3}));
+  const n=target.runnerCount,cells=target.cells.slice(0,4);
+  const perRace={win:[0,0,0],top3:[0,0,0]};
+  for(let g=0;g<4;g++){
+   const c=cells[g],a=support[g],b=pool[Math.floor(g/2)],z=bands[g];
+   if(!c[0])continue;
+   z.heads+=c[0];z.races++;z.days.add(target.date);z.win+=c[1];z.top3+=c[3];
+   for(const [event,k,limit,predKey] of [['win',1,1,'predWin'],['top3',3,3,'predTop3']]){
+    const base=limit/n,pooled=(b[event]+m.smoothing*base)/(b.heads+m.smoothing),
+     detailed=(a[event]+m.smoothing*base)/(a.heads+m.smoothing);
+    [base,pooled,detailed].forEach((p,j)=>{
+     perRace[event][j]+=c[k]*(1-p)**2+(c[0]-c[k])*p*p;
+    });
+    z[predKey]+=c[0]*detailed;
+   }
+  }
+  for(const event of ['win','top3'])for(let j=0;j<3;j++)loss[event][j]+=perRace[event][j]/n;
+  tested++;testDays.add(target.date);
+  varied+=Number(cells.filter(c=>c[0]>0).length>1);
+  split+=Number((cells[0][0]>0&&cells[1][0]>0)||(cells[2][0]>0&&cells[3][0]>0));
+ }
+ const days=testDays.size,show=tested>=m.showRaces&&days>=m.showDays;
+ return {complete:targets.length,tested,days,varied,split,timeHold,historyHold,supportHold,lateHold,show,
+  sampleTargetMet:tested>=m.targetRaces&&days>=m.targetDays&&split>=m.variedRaces,
+  metrics:Object.fromEntries(['win','top3'].map(e=>[e,show?loss[e].map(v=>v/tested):null])),
+  bands:bands.map(b=>({heads:b.heads,races:b.races,days:b.days.size,
+   // Grade calibration rows use horse weighting, distinct from race-equal
+   // Brier averages. Small observations do not display rates.
+   rates:show&&b.heads>=30&&b.races>=10&&b.days.size>=3?
+    [b.predWin/b.heads,b.win/b.heads,b.predTop3/b.heads,b.top3/b.heads]:null}))};
+}
+
 function renderFactorCalibrationStudy(prestart,rows){
  const status=$('factorCalibrationStatus'),host=$('factorCalibrationRows');
  host.replaceChildren();
@@ -2497,17 +2558,49 @@ function signedCalibrationStudy(checked){
   pre.set(id,item.prestart);rows.push(item.outcome);
   if(v.referenceStatus==='verified')refs.push({id,categories:v.categories});
  }
- return {pairs:rows.length,references:refs.length,factors:FACTOR_OUTCOME_FACTORS.map((_,i)=>{
+ const trainingTargets=new Set(refs.filter(r=>r.categories[0]==='matched').map(r=>r.id));
+ return {pairs:rows.length,references:refs.length,
+  training:{all:trainingGradeStudy(pre,rows),matched:trainingGradeStudy(pre,rows,trainingTargets)},
+  factors:FACTOR_OUTCOME_FACTORS.map((_,i)=>{
   const targets=new Set(refs.filter(r=>r.categories[i]==='matched').map(r=>r.id));
   const different=refs.filter(r=>r.categories[i]==='different').length;
   return {matched:targets.size,different,held:rows.length-targets.size-different,
    calibration:factorCalibrationStudy(pre,rows,i,targets)};
  })};
 }
+function renderTrainingGradeScope(title,s){
+ const scope=el('details',undefined,'arc-failure-row');
+ scope.append(el('summary',title+'｜比較 '+s.tested+'/'+s.complete+'R・'+s.days+'日'));
+ scope.append(el('p','S/AまたはB/Cが同居する対象 '+s.split+'R／評価差あり '+s.varied+'R。保留：時刻 '+s.timeHold+'R／過去同頭数なし '+s.historyHold+'R／評価帯の資料不足 '+s.supportHold+'R。うち照合遅れ '+s.lateHold+'R。','muted'));
+ if(s.show){
+  for(const [label,event] of [['1着','win'],['3着内','top3']]){
+   const [base,pooled,detailed]=s.metrics[event],delta=pooled-detailed;
+   scope.append(el('p',label+'：頭数基準 '+base.toFixed(3)+'／2段階 '+pooled.toFixed(3)+'／4段階 '+detailed.toFixed(3)),
+    el('p','4段階の改善幅（2段階比） '+(delta>=0?'+':'')+delta.toFixed(3),'muted'));
+  }
+  scope.append(el('p',s.sampleTargetMet?'件数目安到達・独立検証前':'長期検証の資料不足','muted'));
+ }else scope.append(el('p','誤差比較は10R・3日以上まで保留。','muted'));
+ const grade=el('details');
+ grade.append(el('summary','評価帯別の再計算率と実績（頭数重み）'));
+ const rate=x=>(100*x).toFixed(1)+'%';
+ s.bands.forEach((b,i)=>{
+  grade.append(el('p',['S','A','B','C'][i]+'：'+b.heads+'頭・'+b.races+'R・'+b.days+'日｜'+(b.rates?
+   '1着 再計算 '+rate(b.rates[0])+'／実績 '+rate(b.rates[1])+'｜3着内 再計算 '+rate(b.rates[2])+'／実績 '+rate(b.rates[3]):
+   '資料不足（30頭・10R・3日が必要）'),'muted'));
+ });
+ scope.append(grade);
+ return scope;
+}
+
 function renderSignedCalibration(checked){
  const host=$('signedCalibrationRows'),status=$('signedCalibrationStatus'),s=signedCalibrationStudy(checked);
  host.replaceChildren();
  status.textContent='元記録 署名確認 '+s.pairs+'/'+checked.length+'R／分類署名確認 '+s.references+'R。未確認の元記録 '+(checked.length-s.pairs)+'Rは集計外。公式確定前の研究です。';
+ const training=el('details',undefined,'arc-failure-row');
+ training.append(el('summary','調教評価の区別力（4段階と2段階）'),
+  renderTrainingGradeScope('署名確認済み全対象',s.training.all),
+  renderTrainingGradeScope('JRA候補の調教一致対象（事後選択・参考）',s.training.matched));
+ host.append(training);
  for(let i=0;i<s.factors.length;i++){
   const {matched,different,held,calibration:f}=s.factors[i],part=el('details',undefined,'arc-failure-row');
   part.append(el('summary',FACTOR_OUTCOME_NAMES[i]+'｜一致対象 '+matched+'R｜比較 '+f.tested+'R'));
