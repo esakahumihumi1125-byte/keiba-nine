@@ -390,6 +390,15 @@ class OwnerJraFactorReferencePrivateTests(unittest.TestCase):
             self.assertTrue(v["records"][0]["pairVerified"])
             self.assertEqual(v["records"][0]["referenceStatus"],"verified")
             self.assertEqual(v["records"][0]["categories"],ref["receipt"]["snapshot"]["categories"])
+            from test_owner_jra_factor_signed import course_lock
+            context_study={"records":[{**study["records"][0],"courseContext":course_lock(secret)}]}
+            response=call(app,recheck,method="POST",data=context_study)
+            self.assertEqual(response["status"],"200 OK")
+            context_checked=json.loads(response["body"])["records"][0]
+            self.assertEqual(context_checked["courseContextStatus"],"verified")
+            self.assertEqual(context_checked["courseContext"],{"surface":"芝","distanceM":1600,"turn":"左"})
+            self.assertNotIn("runners",repr(context_checked))
+
             probe.assert_called_once()
 
             self.assertNotIn("horses",repr(ref))

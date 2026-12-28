@@ -1,6 +1,6 @@
 """Synthetic trusted-source candidate and classification-only signed receipt."""
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import shutil
 import subprocess
@@ -32,6 +32,12 @@ def pair():
     p = originals()
     o = issue_factor_outcomes(p, results(), SECRET, DAY, now=AFTER, source_read_count=1)["receipts"]
     return p[0], o[0]
+
+
+def course_lock(secret=SECRET, *, offset=0):
+    from test_owner_draw_weight_study import example, BEFORE
+    from owner_draw_weight_study import issue_draw_locks
+    return issue_draw_locks(*example(),secret,BEFORE+timedelta(minutes=offset))[0]
 
 
 def issue(p, o, c):
@@ -115,11 +121,50 @@ class SignedJraResearchTests(unittest.TestCase):
             with self.assertRaises(FactorCaptureError):
                 verify_calibration_batch(records,SECRET)
 
+    def test_course_context_requires_same_signed_capture_and_roster(self):
+        from owner_draw_weight_study import _sign, LOCK
+        p,o=pair()
+        row=dict(prestart=p,outcome=o,reference=None,courseContext=course_lock())
+        original=deepcopy(row)
+        result=verify_calibration_batch([row],SECRET)["records"][0]
+        self.assertEqual(row,original)
+        self.assertTrue(result["pairVerified"])
+        self.assertEqual(result["courseContextStatus"],"verified")
+        self.assertEqual(result["courseContextSignature"],row["courseContext"]["signature"])
+        self.assertEqual(result["courseContext"],{"surface":"芝","distanceM":1600,"turn":"左"})
+        for k in ("runners","horseName","bracket_number","weight_to_carry","weightCounts","frameCounts"):
+            self.assertNotIn(k,repr(result))
+        missing=verify_calibration_batch([{**row,"courseContext":None}],SECRET)["records"][0]
+        self.assertEqual(missing["courseContextStatus"],"missing")
+        self.assertIsNone(missing["courseContext"])
+        # Valid but separately captured context is not same-capture evidence.
+        different_time=course_lock(offset=1)
+        tamper=deepcopy(row["courseContext"]);tamper["snapshot"]["distanceM"]=1800
+        different_roster=deepcopy(row["courseContext"])
+        different_roster["snapshot"]["runners"][-1][0]=5
+        different_roster["signature"]=_sign(different_roster["snapshot"],SECRET,LOCK)
+        different_off=deepcopy(row["courseContext"])
+        different_off["snapshot"]["scheduledOffAt"]="2099-01-01T12:01:00+09:00"
+        different_off["signature"]=_sign(different_off["snapshot"],SECRET,LOCK)
+        for lock in (different_time,tamper,different_roster,different_off):
+            v=verify_calibration_batch([{**row,"courseContext":lock}],SECRET)["records"][0]
+            self.assertTrue(v["pairVerified"]) # old studies remain available
+            self.assertEqual(v["courseContextStatus"],"invalid")
+            self.assertIsNone(v["courseContextSignature"])
+            self.assertIsNone(v["courseContext"])
+        failed=verify_calibration_batch([{**row,"outcome":{**o,"signature":"0"*64}}],SECRET)["records"][0]
+        self.assertFalse(failed["pairVerified"])
+        self.assertEqual(failed["courseContextStatus"],"invalid")
+        old=verify_calibration_batch([{k:v for k,v in row.items() if k!="courseContext"}],SECRET)["records"][0]
+        self.assertNotIn("courseContextStatus",old)
+
     @unittest.skipUnless(shutil.which("node"),"Node required")
     def test_browser_accepts_only_bound_verified_reply(self):
         p,o=pair()
         row=dict(prestart=p,outcome=o,reference=issue(p,o,candidate())["receipt"])
         report=verify_calibration_batch([row],SECRET)
+        course_row={**row,"courseContext":course_lock()}
+        course_report=verify_calibration_batch([course_row],SECRET)
         calibration=JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
         helpers=JS[JS.index("function checkedCalibrationBatch("):JS.index("function renderSignedCalibration(")]
         harness=r"""
@@ -144,6 +189,18 @@ assert.equal(allOnly.training.all.complete,1);
 assert.equal(allOnly.training.matched.complete,0);
 assert.equal(allOnly.pace.all.complete,1);assert.equal(allOnly.pace.matched.complete,0);
 assert.equal(study.factors[4].held,1);
+const course=signedCalibrationStudy(checkedCalibrationBatch(data.courseReport,[data.courseRow]));
+assert.equal(course.course.verified,1);assert.equal(course.course.zone.eligible,1);
+assert.equal(course.course.exact.eligible,1);assert.equal(course.course.exact.tested,0);
+assert.equal(course.course.matchedExact.eligible,1);
+assert.equal(study.course.verified,0);assert.equal(study.course.zone.contextHold,1);
+const contextBad=structuredClone(data.courseReport);contextBad.records[0].courseContext.distanceM=1800;
+assert.throws(()=>checkedCalibrationBatch(contextBad,[data.courseRow]));
+const contextHeld=structuredClone(data.courseReport);
+Object.assign(contextHeld.records[0],{courseContextStatus:'invalid',courseContextSignature:null,courseContext:null});
+const heldCourse=signedCalibrationStudy(checkedCalibrationBatch(contextHeld,[data.courseRow]));
+assert.equal(heldCourse.course.verified,0);assert.equal(heldCourse.course.invalid,1);
+assert.equal(heldCourse.training.all.complete,1);
 const bad=structuredClone(data.report);bad.records[0].categories[0]='different';
 assert.throws(()=>checkedCalibrationBatch(bad,[data.row]));
 const failed=structuredClone(data.report);Object.assign(failed.records[0],{pairVerified:false,
@@ -153,7 +210,7 @@ assert.equal(held.pairs,0);assert.equal(held.references,0);assert.equal(held.fac
 assert.equal(held.training.all.complete,0);assert.equal(held.training.matched.complete,0);
 assert.equal(held.pace.all.complete,0);assert.equal(held.pace.matched.complete,0);
 """
-        r=subprocess.run(["node","-e",harness],input=json.dumps(dict(row=row,report=report),ensure_ascii=False),text=True,capture_output=True)
+        r=subprocess.run(["node","-e",harness],input=json.dumps(dict(row=row,report=report,courseRow=course_row,courseReport=course_report),ensure_ascii=False),text=True,capture_output=True)
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertIn('id="signedCalibrationPanel"',HTML)
 

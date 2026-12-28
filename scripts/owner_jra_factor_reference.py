@@ -148,6 +148,23 @@ def verify_jra_factor_reference(row, prestart, outcome, secret, day, track, race
     return s
 
 
+def _same_capture_course_context(lock, prestart, secret):
+    """Verify a previously issued neutral context lock, not client metadata.
+
+    Both receipt types are issued at the same final server gate. Different
+    captures of a repeated race coordinate are deliberately NOT joined.
+    Return only the course fields required for this diagnostic.
+    """
+    from owner_draw_weight_study import verify_draw_locks
+    c = verify_draw_locks([lock], secret, prestart["date"])[0]
+    if (any(c[k] != prestart[k] for k in ("date", "track", "race", "runnerCount"))
+            or _stamp(c["capturedAt"]) != _stamp(prestart["capturedAt"])
+            or _stamp(c["scheduledOffAt"]) != _stamp(prestart["scheduledOffAt"])
+            or [r[0] for r in c["runners"]] != [h["number"] for h in prestart["horses"]]):
+        raise FactorCaptureError("Course context not bound to the same capture")
+    return {k: c[k] for k in ("surface", "distanceM", "turn")}
+
+
 def verify_calibration_batch(records, secret):
     """Recheck bounded existing receipts; never fetch, store, or attest results.
 
@@ -160,11 +177,16 @@ def verify_calibration_batch(records, secret):
     _sign({}, secret)  # fail closed for an unavailable signing key
     checked, seen = [], set()
     for i, item in enumerate(records):
-        if type(item) is not dict or set(item) != {"prestart", "outcome", "reference"}:
+        if type(item) is not dict or set(item) not in ({"prestart", "outcome", "reference"},
+                {"prestart", "outcome", "reference", "courseContext"}):
             raise FactorCaptureError("Invalid verification item")
+        with_context = "courseContext" in item
         row = dict(index=i, pairVerified=False, referenceStatus="invalid",
                    prestartSignature=None, outcomeSignature=None,
                    referenceSignature=None, categories=None)
+        if with_context:
+            row.update(courseContextStatus="invalid", courseContextSignature=None,
+                       courseContext=None)
         p, o, ref = item["prestart"], item["outcome"], item["reference"]
         try:
             s = p["snapshot"]
@@ -172,7 +194,7 @@ def verify_calibration_batch(records, secret):
             if type(d) is not str or not re.fullmatch(r"20[0-9]{6}", d):
                 raise FactorCaptureError("Invalid race date")
             day = d[:4] + "-" + d[4:6] + "-" + d[6:]
-            _records(p, o, secret, day, track, race)
+            prestart, _ = _records(p, o, secret, day, track, race)
         except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
             checked.append(row)
             continue
@@ -190,6 +212,17 @@ def verify_calibration_batch(records, secret):
                            categories=verified["categories"][:])
             except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
                 pass
+        if with_context:
+            lock = item["courseContext"]
+            if lock is None:
+                row["courseContextStatus"] = "missing"
+            else:
+                try:
+                    context = _same_capture_course_context(lock, prestart, secret)
+                    row.update(courseContextStatus="verified",
+                               courseContextSignature=lock["signature"], courseContext=context)
+                except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
+                    pass
         checked.append(row)
     return dict(version="owner-jra-calibration-verification-1", records=checked,
                 researchOnly=True, officialJraVerified=False, formalScoreReady=False,

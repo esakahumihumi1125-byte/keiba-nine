@@ -7,6 +7,79 @@ from owner_100yen_review_ui import HTML, JS
 
 @unittest.skipUnless(shutil.which("node"), "Node needed for browser metric test")
 class FactorCalibrationTests(unittest.TestCase):
+    def test_course_context_conditions_have_paired_forward_only_targets(self):
+        helper=JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
+        script=r"""
+const assert=require('node:assert/strict');
+function factorIdentity(s){return s.date+'|'+s.track+'|'+s.race;}
+""" + helper + r"""
+const prestart=new Map(),rows=[],contexts=new Map();
+const west=[[2,1,2,2],[2,0,0,1],[2,0,0,0],[2,0,0,0],[0,0,0,0]];
+const east=[[2,0,0,0],[2,0,0,0],[2,0,0,1],[2,1,2,2],[0,0,0,0]];
+const close=(a,b)=>assert(Math.abs(a-b)<1e-12,a+' != '+b);
+function add(d,r,track,cells,opts={}){
+ const date='209901'+String(d).padStart(2,'0'),iso='2099-01-'+String(d).padStart(2,'0');
+ const p={date,track,race:r,runnerCount:opts.n||8,
+  capturedAt:iso+'T10:00:00+09:00',scheduledOffAt:iso+'T12:00:00+09:00'};
+ const o={date,track,race:r,runnerCount:p.runnerCount,observedAt:opts.observed||iso+'T14:00:00+09:00',
+  counts:Array.from({length:10},()=>cells.map(c=>[...c]))};
+ const id=factorIdentity(p);prestart.set(id,{snapshot:p});rows.push({snapshot:o});
+ if(!opts.noContext)contexts.set(id,{surface:opts.surface||'芝',distanceM:opts.distance||1600,
+  turn:track==='京都'?'右':'左'});
+}
+// Two equally sized synthetic contexts, opposite grade outcomes. Zone
+// pools them; exact-course model sees only earlier rows in its own context.
+for(let d=1;d<=5;d++)for(let r=1;r<=(d<=2?3:4);r++){
+ add(d,r,'京都',west);add(d,r,'東京',east);
+}
+let z=courseDistanceGradeStudy(prestart,rows,contexts,'zone');
+let e=courseDistanceGradeStudy(prestart,rows,contexts,'exact');
+assert.equal(z.complete,36);assert.equal(z.eligible,36);assert.equal(z.tested,24);
+assert.equal(e.tested,24);assert.equal(e.days,3);assert.equal(e.groups.length,2);
+assert.equal(e.historyHold,6);assert.equal(e.supportHold,6);
+assert.equal(e.groups[0].tested,12);assert.equal(e.groups[1].tested,12);
+assert(e.groups.every(g=>g.show));
+close(z.metrics.win[1],z.metrics.win[2]);close(z.metrics.top3[1],z.metrics.top3[2]);
+assert(e.metrics.win[2]<e.metrics.win[1]);assert(e.metrics.top3[2]<e.metrics.top3[1]);
+close(e.metrics.win[0],.109375);close(e.metrics.top3[0],.234375);
+close(e.metrics.win[1],z.metrics.win[1]);close(e.metrics.top3[1],z.metrics.top3[1]);
+const before=JSON.stringify(rows);
+assert.deepEqual(courseDistanceGradeStudy(prestart,[...rows].reverse(),contexts,'exact'),e);
+assert.equal(JSON.stringify(rows),before);
+const selected=courseDistanceGradeStudy(prestart,rows,contexts,'exact',new Set(['20990105|京都|1']));
+assert.equal(selected.eligible,1);assert.equal(selected.tested,1);assert.equal(selected.metrics.win,null);
+// Exact context mismatch must not contaminate the exact cohort; broader
+// predefined zone may reuse 1600m evidence for an 1800m grade.
+add(6,1,'京都',west,{distance:1800});
+add(6,2,'京都',west,{distance:1801});
+add(6,3,'京都',west,{surface:'ダート'});
+add(6,4,'京都',west,{noContext:true});
+z=courseDistanceGradeStudy(prestart,rows,contexts,'zone');
+e=courseDistanceGradeStudy(prestart,rows,contexts,'exact');
+assert.equal(z.contextHold,1);assert.equal(e.contextHold,1);
+assert.equal(z.tested,25);assert.equal(e.tested,24);
+assert.equal(e.groups.find(g=>g.label.includes('1800m')).tested,0);
+assert.equal(e.groups.find(g=>g.label.includes('1801m')).metrics.win,null);
+assert.equal(z.groups.find(g=>g.label.includes('1801〜2400m')).tested,0);
+// Date without timely observation is unavailable even if course matches.
+prestart.clear();rows.length=0;contexts.clear();
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)
+ add(d,r,'京都',west,{observed:'2099-01-03T10:00:00+09:00'});
+add(3,1,'京都',west);
+e=courseDistanceGradeStudy(prestart,rows,contexts,'exact');
+assert.equal(e.tested,0);assert.equal(e.lateHold,4);assert.equal(e.metrics.top3,null);
+// Head count and partial grades are independent validity gates.
+prestart.clear();rows.length=0;contexts.clear();
+for(let d=1;d<=2;d++)for(let r=1;r<=3;r++)
+ add(d,r,'京都',[[1,1,1,1],[1,0,1,1],[1,0,0,1],[1,0,0,0],[0,0,0,0]],{n:4});
+add(3,1,'京都',west);
+add(3,2,'京都',[[7,1,2,3],[0,0,0,0],[0,0,0,0],[0,0,0,0],[1,0,0,0]]);
+e=courseDistanceGradeStudy(prestart,rows,contexts,'exact');
+assert.equal(e.complete,7);assert.equal(e.tested,0);assert.equal(e.historyHold,4);
+"""
+        run=subprocess.run(["node","-e",script],text=True,capture_output=True)
+        self.assertEqual(run.returncode,0,run.stderr)
+
     def test_pace_race_consistency_and_highest_band_holdout(self):
         helper = JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
         script = r"""
