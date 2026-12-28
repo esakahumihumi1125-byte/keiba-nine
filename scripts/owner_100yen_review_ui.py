@@ -47,6 +47,10 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <button id="provisionalCheck" type="button">固定3連単とJRDB暫定着順を参考照合</button>
 <p id="provisionalStatus" class="muted" role="status">まだ照合していません。自動で成績APIは呼びません。</p>
 <div id="provisionalRaces"></div></section>
+<section id="factorOutcomePanel"><h2>項目別の採点検証（研究用）</h2>
+<p class="muted">上の「固定3連単とJRDB暫定着順を参考照合」と同じ成績取得で集計します。追加JRDB照会は0回。発走前の研究採点が保存された全頭一致レースのみ。1着率・連対率・3着内率は実測頭数に対する参考値で、正式100点採点やJRA公式照合ではありません。</p>
+<p id="factorOutcomeStatus" class="muted" role="status">端末の研究採点記録を確認します。</p>
+<div id="factorOutcomeSelected"></div><div id="factorOutcomeAll"></div></section>
 <section id="providerPayoffReference"><h2>JRDB払戻で100円仮想収支を参考照合</h2>
 <p class="muted">発走前に保存した署名付き研究用3連単だけを、JRDBの払戻資料（/thj）と照合します。<strong>実購入・JRA公式独立確認・正式な回収率ではありません。</strong>欠損・返還・組番が読めない場合は保留にします。ここを押した時だけJRDBを最大1回照会。既存記録は変更しません。</p>
 <button id="thjCheck" type="button">保存した3連単の仮想払戻を照合（1回）</button>
@@ -523,6 +527,167 @@ function showPreliminary(data){
    '（JRA公式・払戻は未照合）','muted'));
  }
 }
+
+const FACTOR_PRESTART_KEY='keiba-nine-owner-factor-observations-v1';
+const FACTOR_OUTCOME_KEY='keiba-nine-owner-factor-outcomes-v1';
+const FACTOR_OUTCOME_FACTORS=['training','recent','course_distance','pace','ground','pedigree',
+ 'draw_weight','jockey_stable','rotation','body_condition'];
+const FACTOR_OUTCOME_NAMES=['調教','近走','コース・距離','展開・脚質','馬場','血統',
+ '枠・斤量','騎手・厩舎','ローテーション','馬体重'];
+const FACTOR_OUTCOME_BANDS=['S','A','B','C','未評価'];
+function factorIdentity(s){return s.date+'|'+s.track+'|'+s.race;}
+function factorLocalList(key,limit){
+ const raw=localStorage.getItem(key);
+ if(raw&&raw.length>limit)throw Error('研究記録の容量超過');
+ const rows=JSON.parse(raw||'[]');
+ if(!Array.isArray(rows)||rows.length>360)throw Error('研究記録の件数不正');
+ return rows;
+}
+function factorPrestartIndex(){
+ const rows=factorLocalList(FACTOR_PRESTART_KEY,1500000),map=new Map();
+ for(const item of rows){
+  const s=item?.snapshot;
+  if(!s||s.version!=='owner-factor-observation-lock-1'||s.policyVersion!=='research-6'||
+     s.sourceKind!=='same-request-seven-factor-research'||
+     s.researchOnly!==true||s.formalScoreReady!==false||s.officialJraVerified!==false||
+     s.actualPurchase!==false||!/^20\d{6}$/.test(s.date)||
+     !['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'].includes(s.track)||
+     !Number.isInteger(s.race)||s.race<1||s.race>12||
+     typeof item.signature!=='string'||!/^[a-f0-9]{64}$/.test(item.signature)||
+     JSON.stringify(s.factorKeys)!==JSON.stringify(FACTOR_OUTCOME_FACTORS)||
+     !Number.isInteger(s.runnerCount)||s.runnerCount<4||s.runnerCount>18||
+     !Array.isArray(s.horses)||s.horses.length!==s.runnerCount||
+     !Number.isFinite(Date.parse(s.capturedAt))||!Number.isFinite(Date.parse(s.scheduledOffAt))||
+     Date.parse(s.capturedAt)>=Date.parse(s.scheduledOffAt))
+   throw Error('発走前研究採点の形式不正');
+  const nums=new Set();
+  for(const h of s.horses){
+   if(!Number.isInteger(h?.number)||h.number<1||h.number>18||nums.has(h.number)||
+      !Array.isArray(h.slots)||h.slots.length!==10||
+      h.slots.some(x=>!Array.isArray(x)||x.length!==2||!FACTOR_OUTCOME_BANDS.includes(x[0])))
+    throw Error('研究採点の馬番・項目不正');
+   nums.add(h.number);
+  }
+  const id=factorIdentity(s);
+  if(map.has(id))throw Error('研究採点重複');
+  map.set(id,item);
+ }
+ return map;
+}
+function validateFactorOutcome(item,prestart){
+ const s=item?.snapshot, original=s&&prestart.get(factorIdentity(s)), p=original?.snapshot;
+ if(!p||Object.keys(item).sort().join(',')!=='signature,snapshot'||
+    Object.keys(s).sort().join(',')!==
+     'actualPurchase,bands,counts,date,factorKeys,formalScoreReady,observedAt,officialJraVerified,policyVersion,prestartSignature,race,researchOnly,runnerCount,sourceKind,track,version'||
+    s.version!=='owner-factor-outcome-observation-1'||s.policyVersion!=='research-6'||
+    s.sourceKind!=='jrdb-tse-provisional-full-roster'||
+    s.researchOnly!==true||s.officialJraVerified!==false||s.formalScoreReady!==false||
+    s.actualPurchase!==false||s.prestartSignature!==original.signature||
+    typeof item.signature!=='string'||!/^[a-f0-9]{64}$/.test(item.signature)||
+    s.runnerCount!==p.runnerCount||!Number.isFinite(Date.parse(s.observedAt))||
+    Date.parse(s.observedAt)<Date.parse(p.scheduledOffAt)||
+    JSON.stringify(s.factorKeys)!==JSON.stringify(FACTOR_OUTCOME_FACTORS)||
+    JSON.stringify(s.bands)!==JSON.stringify(FACTOR_OUTCOME_BANDS)||
+    !Array.isArray(s.counts)||s.counts.length!==10)
+  throw Error('成績研究と発走前記録の不一致');
+ for(let i=0;i<10;i++){
+  const counts=s.counts[i];
+  if(!Array.isArray(counts)||counts.length!==5)throw Error('研究成績の評価別件数不正');
+  for(let j=0;j<5;j++){
+   const cell=counts[j],n=p.horses.filter(h=>h.slots[i][0]===FACTOR_OUTCOME_BANDS[j]).length;
+   if(!Array.isArray(cell)||cell.length!==4||cell.some(x=>!Number.isInteger(x))||
+      cell[0]!==n||cell[1]<0||cell[1]>cell[2]||cell[2]>cell[3]||cell[3]>cell[0])
+    throw Error('研究成績の件数不一致');
+  }
+  if([0,1,2,3].some((k)=>counts.reduce((sum,c)=>sum+c[k],0)!==[p.runnerCount,1,2,3][k]))
+   throw Error('全頭分の研究成績が揃っていません');
+ }
+ return s;
+}
+function factorOutcomeHistory(prestart){
+ const rows=factorLocalList(FACTOR_OUTCOME_KEY,900000),ids=new Set();
+ for(const item of rows){
+  const s=validateFactorOutcome(item,prestart),id=factorIdentity(s);
+  if(ids.has(id))throw Error('研究成績の重複');
+  ids.add(id);
+ }
+ return {rows,ids};
+}
+function totalsForFactorOutcomes(rows){
+ const matrix=Array.from({length:10},()=>Array.from({length:5},()=>[0,0,0,0]));
+ for(const row of rows)
+  row.snapshot.counts.forEach((bands,i)=>bands.forEach((cell,j)=>
+   cell.forEach((n,k)=>matrix[i][j][k]+=n)));
+ return matrix;
+}
+function renderFactorOutcomeScope(target,title,rows){
+ target.replaceChildren();
+ const total=rows.reduce((n,r)=>n+r.snapshot.runnerCount,0);
+ target.append(el('h3',title+'：'+rows.length+'R／'+total+'頭'));
+ if(!rows.length){target.append(el('p','照合済みの研究採点はまだありません。','muted'));return;}
+ const matrix=totalsForFactorOutcomes(rows);
+ for(let i=0;i<10;i++){
+  const section=el('details');
+  const assessed=matrix[i].slice(0,4).reduce((sum,c)=>sum+c[0],0);
+  section.append(el('summary',FACTOR_OUTCOME_NAMES[i]+'（評価済 '+assessed+'頭／未評価 '+matrix[i][4][0]+'頭）'));
+  if(!assessed)section.append(el('p','評価済みの対象馬がいないため率は未集計。','muted'));
+  else for(let j=0;j<4;j++){
+   const [n,w,p,q]=matrix[i][j];
+   const rate=(k)=>n?(100*k/n).toFixed(1)+'% ('+k+'/'+n+')':'—';
+   section.append(el('p',FACTOR_OUTCOME_BANDS[j]+'：'+n+'頭｜1着 '+rate(w)+
+    '｜連対 '+rate(p)+'｜3着内 '+rate(q),'muted'));
+  }
+  target.append(section);
+ }
+}
+function showFactorOutcomeHistory(day,note=''){
+ const node=$('factorOutcomeStatus');
+ try{
+  const prestart=factorPrestartIndex(),{rows}=factorOutcomeHistory(prestart),compact=day.replaceAll('-','');
+  const picked=rows.filter(x=>x.snapshot.date===compact);
+  const captured=[...prestart.values()].filter(r=>r.snapshot.date===compact).length;
+  renderFactorOutcomeScope($('factorOutcomeSelected'),'選択日',picked);
+  renderFactorOutcomeScope($('factorOutcomeAll'),'端末内の累計',rows);
+  node.textContent='選択日：発走前保存 '+captured+'R／照合済 '+picked.length+'R／未照合 '+(captured-picked.length)+
+   'R。JRDB暫定着順による研究用 research-6 の集計。初回記録を保持（保存後の署名再検証は未実施）。'+
+   '少数の成績から長期の精度や配点変更は判断しません。'+note;
+ }catch(_){
+  $('factorOutcomeSelected').replaceChildren();$('factorOutcomeAll').replaceChildren();
+  node.textContent='研究採点または照合記録を読み取れません。既存記録を削除せず確認してください。';
+ }
+}
+function saveFactorOutcomeReview(result,requested,day){
+ if(!requested.length)return;
+ const compact=day.replaceAll('-','');
+ if(!result||result.version!=='owner-factor-outcome-review-1'||
+    result.date!==compact||result.status!=='reviewed'||result.additionalProviderReads!==0||
+    result.researchOnly!==true||result.officialJraVerified!==false||result.formalScoreReady!==false||
+    result.actualPurchase!==false||![0,1].includes(result.sourceReadCount)||
+    result.raceCount!==requested.length||!Array.isArray(result.receipts)||
+    result.observedRaceCount!==result.receipts.length||
+    result.pendingRaceCount!==requested.length-result.receipts.length||
+    result.receipts.length>requested.length||(result.sourceReadCount===0&&result.receipts.length))
+  throw Error('研究採点の照合形式不正');
+ const prestart=factorPrestartIndex(),{rows,ids}=factorOutcomeHistory(prestart),next=rows.slice();
+ const allowed=new Map(requested.map(x=>[factorIdentity(x.snapshot),x.signature]));
+ const seen=new Set();
+ let added=0;
+ for(const item of result.receipts){
+  const s=validateFactorOutcome(item,prestart),id=factorIdentity(s);
+  if(seen.has(id)||s.date!==compact||allowed.get(id)!==s.prestartSignature)throw Error('照合対象不一致');
+  seen.add(id);
+  if(!ids.has(id)){next.push(item);ids.add(id);added++;}
+ }
+ if(next.length>360)throw Error('研究成績の保存上限');
+ if(added){
+  const raw=JSON.stringify(next);
+  if(raw.length>900000)throw Error('研究成績の容量上限');
+  localStorage.setItem(FACTOR_OUTCOME_KEY,raw);
+  if(localStorage.getItem(FACTOR_OUTCOME_KEY)!==raw)throw Error('保存を確認できません');
+ }
+ showFactorOutcomeHistory(day,' 今回新規 '+added+'R／初回維持 '+(seen.size-added)+'R／今回保留 '+result.pendingRaceCount+'R。');
+}
+
 let preliminaryRequest=0;
 function clearPreliminary(){
  clearThj();
@@ -530,6 +695,7 @@ function clearPreliminary(){
  $('provisionalRaces').replaceChildren();
  $('provisionalStatus').textContent='まだ照合していません。自動で成績APIは呼びません。';
  $('provisionalCheck').disabled=false;
+ showFactorOutcomeHistory($('day').value);
 }
 $('provisionalCheck').onclick=async()=>{
  const seq=++preliminaryRequest,day=$('day').value,btn=$('provisionalCheck');
@@ -543,15 +709,25 @@ $('provisionalCheck').onclick=async()=>{
   const {receipts,source,coverageNote}=await signedForPreliminary(day);
   if(seq!==preliminaryRequest)return;
   const expected=expectedPreliminaryRaces(receipts,day);
+  let factorReceipts=[];
+  try{
+   factorReceipts=[...factorPrestartIndex().values()].filter(r=>r.snapshot.date===day.replaceAll('-',''));
+   if(factorReceipts.length>36||JSON.stringify(factorReceipts).length>250000)throw Error('研究採点上限');
+  }catch(_){factorReceipts=[];}
+  const payload=factorReceipts.length?{date:day,receipts,factorReceipts}:{date:day,receipts};
   const res=await fetch('/api/owner-prestart-tse-review',{
    method:'POST',cache:'no-store',credentials:'same-origin',
    headers:{'X-Keiba-Request':'private','Content-Type':'application/json','Accept':'application/json'},
-   body:JSON.stringify({date:day,receipts})
+   body:JSON.stringify(payload)
   });
   if(!res.ok)throw Error('成績照合失敗');
   const report=checkedPreliminary(await res.json(),day,expected);
   if(seq!==preliminaryRequest)return;
   showPreliminary(report);
+  if(factorReceipts.length){
+   try{saveFactorOutcomeReview(report.factorOutcomeReview,factorReceipts,day);}
+   catch(_){showFactorOutcomeHistory(day,' 今回の研究採点照合は保留（既存記録は維持）。');}
+  }else showFactorOutcomeHistory(day);
   $('provisionalStatus').textContent=source+'記録 '+expected.size+
    'Rをすべて対象にJRDB暫定着順との参考比較が完了。'+
    'この保存元以外の未固定・別保存レースは含みません。'+
@@ -2095,6 +2271,7 @@ function updateDateNavigation(){
  $('arcResultCurrentLink').href='/owner-100yen-review'+suffix;
 }
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
+showFactorOutcomeHistory($('day').value);
 updateDateNavigation();
 $('day').onchange=(event)=>{
  resultTrack=null;resultRace=0;updateDateNavigation();

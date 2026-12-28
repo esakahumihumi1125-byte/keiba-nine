@@ -4469,6 +4469,7 @@ def create_app(settings=None):
                 'actualPurchase': False,
             })
         if method == 'POST' and path == '/api/owner-prestart-tse-review':
+            from owner_factor_outcome_review import issue_factor_outcomes, REPORT as FACTOR_OUTCOME_REPORT
             # Opt-in postrace comparison of existing server-signed 3連単.
             # No client result/payout/odds input; not independent JRA truth.
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
@@ -4488,13 +4489,15 @@ def create_app(settings=None):
                     'error': '発走前固定記録の形式が不正です。'})
             try:
                 size = int(environ.get('CONTENT_LENGTH', '0'))
-                if not 0 < size <= 70000:
+                if not 0 < size <= 400000:
                     raise ReceiptError('Unexpected review size')
                 raw = environ['wsgi.input'].read(size)
                 if len(raw) != size:
                     raise ReceiptError('Incomplete review input')
                 args = json.loads(raw)
-                if not isinstance(args, dict) or set(args) != {'date', 'receipts'}:
+                if (not isinstance(args, dict) or set(args) not in (
+                        {'date', 'receipts'}, {'date','receipts','factorReceipts'})
+                        or ('factorReceipts' not in args and size > 70000)):
                     raise ReceiptError('Results cannot be supplied by client')
                 selected = args['date']
                 if archive_enabled(settings):
@@ -4513,9 +4516,30 @@ def create_app(settings=None):
                     raise ReceiptError('No verified signed tickets')
                 stamp = datetime.fromisoformat(_now_in_jst())
                 from keiba_100yen_review import _time
+                # Optional factor study is isolated from the ordinary ticket
+                # review; always reuse its one result read, never fetch separately.
+                def attach_factor_outcomes(report, rows, read_count):
+                    if 'factorReceipts' not in args:
+                        return report
+                    try:
+                        factor_key = (archive_signing_secret(settings)
+                                      if archive_enabled(settings) else password)
+                        report['factorOutcomeReview'] = issue_factor_outcomes(
+                            args['factorReceipts'], rows, factor_key,
+                            selected.replace('-', ''), now=stamp,
+                            source_read_count=read_count)
+                    except (ValueError, TypeError, KeyError, ArithmeticError, ArchiveUnavailable):
+                        report['factorOutcomeReview'] = {
+                            'version':FACTOR_OUTCOME_REPORT, 'status':'unavailable',
+                            'date':selected.replace('-', ''), 'additionalProviderReads':0,
+                            'researchOnly':True, 'officialJraVerified':False,
+                            'formalScoreReady':False, 'actualPurchase':False,
+                        }
+                    return report
                 if not any(stamp >= _time(p['scheduledOffAt']) for p in originals):
-                    return response('200 OK', compare_prestart_tickets(
-                        originals, [], selected, now=stamp, source_read_count=0))
+                    pending = compare_prestart_tickets(
+                        originals, [], selected, now=stamp, source_read_count=0)
+                    return response('200 OK', attach_factor_outcomes(pending, [], 0))
             except (ValueError, TypeError, KeyError, ReceiptError,
                     ReviewInputError, ArchiveUnavailable):
                 return response('400 Bad Request', {
@@ -4528,7 +4552,7 @@ def create_app(settings=None):
                     TypeError, KeyError, ReceiptError):
                 return response('502 Bad Gateway', {
                     'error': 'JRDB暫定着順を安全に照合できません。元の記録は変更しません。'})
-            return response('200 OK', comparison)
+            return response('200 OK', attach_factor_outcomes(comparison, source, 1))
         if method == 'POST' and path == '/api/owner-prestart-thj-review':
             # Provider /thj supplies 100-yen payoff observations, not JRA-
             # certified historical ROI. Explicit owner tap only: no timer,

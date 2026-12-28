@@ -1,0 +1,122 @@
+"""Synthetic outcome-rate study tests, no live provider access."""
+from copy import deepcopy
+from datetime import datetime
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+from test_owner_seven_factor_coverage import example
+from test_owner_factor_observations import SECRET, BEFORE
+from owner_factor_observation_receipts import issue_factor_captures, FactorCaptureError
+from owner_factor_outcome_review import issue_factor_outcomes, verify_factor_outcomes
+
+DAY = "20990101"
+AFTER = datetime.fromisoformat("2099-01-01T13:00:00+09:00")
+
+
+def originals():
+    r = example()
+    r['raceCount'] = len(r['races'])
+    return issue_factor_captures(r, SECRET, BEFORE)
+
+
+def results():
+    return [{"racekey":"0599ab01","racedate":DAY,
+             "horse_number":f"{n:02d}","order_of_finish":str(place)}
+            for place,n in enumerate((4,1,3,2),1)]
+
+
+class FactorOutcomeTests(unittest.TestCase):
+    def issue(self, rows=None, now=AFTER, source_read_count=1):
+        return issue_factor_outcomes(originals(), results() if rows is None else rows,
+                                     SECRET, DAY, now=now, source_read_count=source_read_count)
+
+    def test_full_roster_counts_and_unknown_not_zero(self):
+        initial, rows = originals(), results()
+        old_initial, old_rows = deepcopy(initial), deepcopy(rows)
+        report = issue_factor_outcomes(initial, rows, SECRET, DAY, now=AFTER, source_read_count=1)
+        self.assertEqual(initial, old_initial)
+        self.assertEqual(rows, old_rows)
+        self.assertEqual(report["observedRaceCount"], 1)
+        self.assertEqual(report["pendingRaceCount"], 0)
+        self.assertEqual(report["additionalProviderReads"], 0)
+        self.assertFalse(report["officialJraVerified"])
+        snap = verify_factor_outcomes(report["receipts"], initial, SECRET, DAY)[0]
+        # S training is horse 1 in second; C training horse 4 wins.
+        self.assertEqual(snap["counts"][0], [[1,0,1,1],[1,0,0,0],
+                                           [1,0,0,1],[1,1,1,1],[0,0,0,0]])
+        self.assertEqual(snap["counts"][4][4], [4,1,2,3])
+        self.assertEqual(snap["counts"][4][3], [0,0,0,0])
+        self.assertFalse(snap["formalScoreReady"])
+        self.assertFalse(snap["actualPurchase"])
+        for field in ("racekey", "horse_number", "order_of_finish", "horses"):
+            self.assertNotIn(field, repr(report))
+
+    def test_partial_duplicate_roster_withdrawal_and_preoff_hold(self):
+        for rows in (results()[:3],
+                     results()+[results()[0]],
+                     results()[:3]+[{**results()[3],"horse_number":"05"}],
+                     results()[:3]+[{**results()[3],"order_of_finish":"3"}],
+                     results()[:3]+[{**results()[3],"trouble_classification":"1"}],
+                     results()[:3]+[{**results()[3],"racekey":"0599bb01"}]):
+            with self.subTest(rows=rows):
+                report=self.issue(rows)
+                self.assertEqual(report["observedRaceCount"],0)
+                self.assertEqual(report["pendingRaceCount"],1)
+                self.assertFalse(report["receipts"])
+        self.assertEqual(self.issue(now=BEFORE)["observedRaceCount"],0)
+        self.assertEqual(self.issue([],now=BEFORE,source_read_count=0)["observedRaceCount"],0)
+        with self.assertRaises(FactorCaptureError):
+            self.issue(source_read_count=0)
+
+    def test_tampering_and_wrong_day_cannot_verify(self):
+        orig = originals()
+        row = self.issue()["receipts"][0]
+        bad = deepcopy(row)
+        # Move the training win to another band; all totals still valid but HMAC fails.
+        bad["snapshot"]["counts"][0][0][1] = 1
+        bad["snapshot"]["counts"][0][3][1] = 0
+        for candidates in ([bad], [row,row], [{**row,"signature":"f"*64}]):
+            with self.assertRaises(FactorCaptureError):
+                verify_factor_outcomes(candidates,orig,SECRET,DAY)
+        wrong = deepcopy(orig)
+        wrong[0]["signature"]="0"*64
+        with self.assertRaises(FactorCaptureError):
+            issue_factor_outcomes(wrong,results(),SECRET,DAY,now=AFTER,source_read_count=1)
+
+    @unittest.skipUnless(shutil.which("node"), "Node needed for device-storage test")
+    def test_device_aggregate_and_first_write(self):
+        first = self.issue()
+        later = self.issue(list(reversed(results())),
+                           now=datetime.fromisoformat("2099-01-01T14:00:00+09:00"))
+        src=(Path(__file__).resolve().parents[1]/"scripts"/"owner_100yen_review_ui.py").read_text(encoding="utf-8")
+        block=src[src.index("const FACTOR_PRESTART_KEY="):src.index("let preliminaryRequest=0;")]
+        harness = """
+const assert=require('node:assert/strict'), data=JSON.parse(require('fs').readFileSync(0,'utf8'));
+const storage=new Map(), nodes=new Map();
+const localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)};
+const el=(tag,text)=>({tag,textContent:text,children:[],append(...items){this.children.push(...items)},replaceChildren(){this.children=[]}});
+const $=key=>{if(!nodes.has(key))nodes.set(key,el('div',''));return nodes.get(key);};
+""" + block + """
+localStorage.setItem(FACTOR_PRESTART_KEY,JSON.stringify(data.prestart));
+saveFactorOutcomeReview(data.first,data.prestart,'2099-01-01');
+const first=localStorage.getItem(FACTOR_OUTCOME_KEY);
+assert.ok(first);
+const pre=factorPrestartIndex(),hist=factorOutcomeHistory(pre);
+assert.equal(hist.rows.length,1);
+assert.deepEqual(totalsForFactorOutcomes(hist.rows)[0][3],[1,1,1,1]);
+saveFactorOutcomeReview(data.later,data.prestart,'2099-01-01');
+assert.equal(localStorage.getItem(FACTOR_OUTCOME_KEY),first);
+const bad=structuredClone(data.later);bad.receipts[0].snapshot.counts[0][0][0]=2;
+assert.throws(()=>saveFactorOutcomeReview(bad,data.prestart,'2099-01-01'));
+assert.equal(localStorage.getItem(FACTOR_OUTCOME_KEY),first);
+"""
+        subprocess.run(["node","-e",harness], input=json.dumps(
+            {"prestart":originals(),"first":first,"later":later}),
+            text=True,check=True,capture_output=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
