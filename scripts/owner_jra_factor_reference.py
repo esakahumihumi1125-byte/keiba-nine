@@ -146,3 +146,51 @@ def verify_jra_factor_reference(row, prestart, outcome, secret, day, track, race
             or not hmac.compare_digest(sig, _sign(s,secret))):
         raise FactorCaptureError("Invalid research reference signature or binding")
     return s
+
+
+def verify_calibration_batch(records, secret):
+    """Recheck bounded existing receipts; never fetch, store, or attest results.
+
+    The client uses verified pairs for time-ordered historical training. A
+    verified reference classification selects retrospective evaluation targets
+    only; it has no issuance timestamp and must not select training samples.
+    """
+    if type(records) is not list or not 1 <= len(records) <= 12:
+        raise FactorCaptureError("Invalid verification batch")
+    _sign({}, secret)  # fail closed for an unavailable signing key
+    checked, seen = [], set()
+    for i, item in enumerate(records):
+        if type(item) is not dict or set(item) != {"prestart", "outcome", "reference"}:
+            raise FactorCaptureError("Invalid verification item")
+        row = dict(index=i, pairVerified=False, referenceStatus="invalid",
+                   prestartSignature=None, outcomeSignature=None,
+                   referenceSignature=None, categories=None)
+        p, o, ref = item["prestart"], item["outcome"], item["reference"]
+        try:
+            s = p["snapshot"]
+            d, track, race = s["date"], s["track"], s["race"]
+            if type(d) is not str or not re.fullmatch(r"20[0-9]{6}", d):
+                raise FactorCaptureError("Invalid race date")
+            day = d[:4] + "-" + d[4:6] + "-" + d[6:]
+            _records(p, o, secret, day, track, race)
+        except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
+            checked.append(row)
+            continue
+        identity = (d, track, race)
+        if identity in seen:
+            raise FactorCaptureError("Duplicate verified race")
+        seen.add(identity)
+        row.update(pairVerified=True, prestartSignature=p["signature"],
+                   outcomeSignature=o["signature"],
+                   referenceStatus="missing" if ref is None else "invalid")
+        if ref is not None:
+            try:
+                verified = verify_jra_factor_reference(ref, p, o, secret, day, track, race)
+                row.update(referenceStatus="verified", referenceSignature=ref["signature"],
+                           categories=verified["categories"][:])
+            except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
+                pass
+        checked.append(row)
+    return dict(version="owner-jra-calibration-verification-1", records=checked,
+                researchOnly=True, officialJraVerified=False, formalScoreReady=False,
+                actualPurchase=False, additionalProviderReads=0)

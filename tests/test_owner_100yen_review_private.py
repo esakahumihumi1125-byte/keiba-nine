@@ -350,6 +350,20 @@ class OwnerJraFactorReferencePrivateTests(unittest.TestCase):
             self.assertTrue(ref["researchReceiptsVerified"])
             self.assertFalse(ref["officialJraVerified"])
             verify_jra_factor_reference(ref["receipt"],pre[0],out[0],secret,DATE,"東京",1)
+            recheck="/api/owner-verify-jra-factor-study"
+            study={"records":[dict(prestart=pre[0],outcome=out[0],reference=ref["receipt"])]}
+            self.assertIn(call(app,recheck,method="POST",auth="",data=study)["status"].split()[0],("303","401"))
+            self.assertEqual(call(app,recheck,method="POST",data=study,HTTP_SEC_FETCH_SITE="cross-site")["status"],"403 Forbidden")
+            self.assertEqual(call(app,recheck,method="POST",data={**study,"candidate":candidate()})["status"],"400 Bad Request")
+            checked=call(app,recheck,method="POST",data=study)
+            self.assertEqual(checked["status"],"200 OK")
+            v=json.loads(checked["body"])
+            self.assertEqual(v["additionalProviderReads"],0)
+            self.assertTrue(v["records"][0]["pairVerified"])
+            self.assertEqual(v["records"][0]["referenceStatus"],"verified")
+            self.assertEqual(v["records"][0]["categories"],ref["receipt"]["snapshot"]["categories"])
+            probe.assert_called_once()
+
             self.assertNotIn("horses",repr(ref))
             modified={**body,"factorOutcome":{**body["factorOutcome"],"signature":"0"*64}}
             other=call(app,path,method="POST",data=modified)

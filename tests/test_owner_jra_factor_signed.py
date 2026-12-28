@@ -8,7 +8,7 @@ import unittest
 
 from owner_factor_observation_receipts import FactorCaptureError
 from owner_factor_outcome_review import issue_factor_outcomes
-from owner_jra_factor_reference import issue_jra_factor_reference, verify_jra_factor_reference
+from owner_jra_factor_reference import issue_jra_factor_reference, verify_jra_factor_reference, verify_calibration_batch
 from owner_100yen_review_ui import HTML, JS
 from test_owner_factor_outcomes import originals, results, SECRET, DAY, AFTER
 
@@ -78,6 +78,70 @@ class SignedJraResearchTests(unittest.TestCase):
         r=issue_jra_factor_reference(p,o,candidate(),SECRET,DATE,"東京",1,now=AFTER.replace(hour=11))
         self.assertEqual(r["status"],"held")
         self.assertIsNone(r["receipt"])
+
+    def test_rechecks_pair_and_classification_without_disclosing_material(self):
+        p,o=pair()
+        ref=issue(p,o,candidate())["receipt"]
+        row=dict(prestart=p,outcome=o,reference=ref)
+        before=deepcopy(row)
+        verified=verify_calibration_batch([row],SECRET)
+        self.assertEqual(row,before)
+        self.assertEqual(verified["additionalProviderReads"],0)
+        self.assertFalse(verified["officialJraVerified"])
+        self.assertFalse(verified["formalScoreReady"])
+        v=verified["records"][0]
+        self.assertTrue(v["pairVerified"])
+        self.assertEqual(v["referenceStatus"],"verified")
+        self.assertEqual(v["categories"],ref["snapshot"]["categories"])
+        self.assertEqual(v["referenceSignature"],ref["signature"])
+        self.assertNotIn("horses",repr(verified))
+        self.assertNotIn("counts",repr(verified))
+        self.assertNotIn("ticket",repr(verified))
+        missing=verify_calibration_batch([{**row,"reference":None}],SECRET)["records"][0]
+        self.assertTrue(missing["pairVerified"])
+        self.assertEqual(missing["referenceStatus"],"missing")
+        altered=deepcopy(row);altered["reference"]["snapshot"]["categories"][0]="different"
+        invalid=verify_calibration_batch([altered],SECRET)["records"][0]
+        self.assertTrue(invalid["pairVerified"])
+        self.assertEqual(invalid["referenceStatus"],"invalid")
+        self.assertIsNone(invalid["categories"])
+        for field in ("prestart","outcome"):
+            altered=deepcopy(row);altered[field]["signature"]="0"*64
+            invalid=verify_calibration_batch([altered],SECRET)["records"][0]
+            self.assertFalse(invalid["pairVerified"])
+            self.assertIsNone(invalid["categories"])
+            self.assertIsNone(invalid["prestartSignature"])
+        for records in ([],[row,row],[row]*13,[{**row,"result":candidate()}]):
+            with self.assertRaises(FactorCaptureError):
+                verify_calibration_batch(records,SECRET)
+
+    @unittest.skipUnless(shutil.which("node"),"Node required")
+    def test_browser_accepts_only_bound_verified_reply(self):
+        p,o=pair()
+        row=dict(prestart=p,outcome=o,reference=issue(p,o,candidate())["receipt"])
+        report=verify_calibration_batch([row],SECRET)
+        calibration=JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
+        helpers=JS[JS.index("function checkedCalibrationBatch("):JS.index("function renderSignedCalibration(")]
+        harness=r"""
+const assert=require('node:assert/strict'),data=JSON.parse(require('fs').readFileSync(0,'utf8'));
+function factorIdentity(s){return s.date+'|'+s.track+'|'+s.race;}
+const FACTOR_OUTCOME_FACTORS=Array(10).fill('');
+""" + calibration + helpers + r"""
+const checked=checkedCalibrationBatch(data.report,[data.row]);
+const study=signedCalibrationStudy(checked);
+assert.equal(study.pairs,1);assert.equal(study.references,1);
+assert.equal(study.factors[0].matched,1);assert.equal(study.factors[0].calibration.tested,0);
+assert.equal(study.factors[4].held,1);
+const bad=structuredClone(data.report);bad.records[0].categories[0]='different';
+assert.throws(()=>checkedCalibrationBatch(bad,[data.row]));
+const failed=structuredClone(data.report);Object.assign(failed.records[0],{pairVerified:false,
+ referenceStatus:'invalid',prestartSignature:null,outcomeSignature:null,referenceSignature:null,categories:null});
+const held=signedCalibrationStudy(checkedCalibrationBatch(failed,[data.row]));
+assert.equal(held.pairs,0);assert.equal(held.references,0);assert.equal(held.factors[0].matched,0);
+"""
+        r=subprocess.run(["node","-e",harness],input=json.dumps(dict(row=row,report=report),ensure_ascii=False),text=True,capture_output=True)
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertIn('id="signedCalibrationPanel"',HTML)
 
     @unittest.skipUnless(shutil.which("node"),"Node required")
     def test_first_classification_stays_and_post_is_one_read(self):

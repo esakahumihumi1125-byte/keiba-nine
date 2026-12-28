@@ -33,6 +33,10 @@ assert.equal(z.baseline,0.234375);
 const expected=[.6875,.4375,.1875,.1875];
 const direct=usual.slice(0,4).reduce((n,c,i)=>n+c[3]*(1-expected[i])**2+(c[0]-c[3])*expected[i]**2,0)/8;
 assert.equal(z.loss,direct);
+const selection=new Set(['20990103|東京|1']);
+const selected=factorCalibrationStudy(prestart,rows,0,selection);
+assert.equal(selected.complete,1);assert.equal(selected.tested,1);assert.equal(selected.loss,direct);
+assert.equal(factorCalibrationStudy(prestart,rows,0,new Set()).tested,0);
 assert(z.loss<z.baseline);
 assert.equal(z.show,false);assert.equal(z.enough,false);
 // An earlier race in the same day is not learned from even when observed

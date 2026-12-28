@@ -2776,6 +2776,35 @@ def create_app(settings=None):
             except (ValueError, TypeError, KeyError, UnicodeDecodeError):
                 return response('400 Bad Request', {'error': '開催日・対象レースを確認してください。'})
             return response('200 OK', report)
+        if method == 'POST' and path == '/api/owner-verify-jra-factor-study':
+            # Owner-authenticated revalidation of existing study signatures.
+            # No provider calls, persistence, score or settlement changes.
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
+                    or settings.get('GITHUB_ACTIONS') == 'true'):
+                return response('404 Not Found', {'error': '本人専用サービスでのみ利用できます。'})
+            from owner_jra_factor_reference import verify_calibration_batch
+            try:
+                if (environ.get('QUERY_STRING', '')
+                        or environ.get('CONTENT_TYPE', '').split(';')[0].strip().lower()
+                        != 'application/json'):
+                    raise ValueError()
+                size = int(environ.get('CONTENT_LENGTH', '0'))
+                if not 0 < size <= 384000:
+                    raise ValueError()
+                raw = environ['wsgi.input'].read(size)
+                if len(raw) != size:
+                    raise ValueError()
+                args = json.loads(raw)
+                if type(args) is not dict or set(args) != {'records'}:
+                    raise ValueError()
+                secret = archive_signing_secret(settings) if archive_enabled(settings) else password
+                report = verify_calibration_batch(args['records'], secret)
+            except ArchiveUnavailable:
+                return response('503 Service Unavailable', {'error': '研究署名の確認を保留します。'})
+            except (ValueError, TypeError, KeyError, UnicodeDecodeError, RecursionError):
+                return response('400 Bad Request', {'error': '研究記録の確認形式が不正です。'})
+            return response('200 OK', report)
         if ((method == 'GET' and path in ('/api/jra/result-candidate', '/api/jra/result-auto-candidate'))
                 or (method == 'POST' and path == '/api/jra/result-factor-candidate')):
             # Same existing bounded JRA read. Optional POST verifies the
