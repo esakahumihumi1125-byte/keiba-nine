@@ -100,6 +100,56 @@ assert.equal(z.tested,0);assert.equal(z.historyHold,1);
         run=subprocess.run(["node","-e",script],text=True,capture_output=True)
         self.assertEqual(run.returncode,0,run.stderr)
 
+    def test_pairwise_day_sensitivity_is_descriptive_and_gated(self):
+        helper=JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
+        script=r"""
+const assert=require('node:assert/strict');
+function factorIdentity(s){return s.date+'|'+s.track+'|'+s.race;}
+""" + helper + r"""
+const close=(a,b)=>assert(Math.abs(a-b)<1e-12,a+' != '+b);
+const day=(races,diff)=>({races,byFactor:[{win:0,top3:0},{win:diff,top3:-diff}]});
+const days=new Map([['20270103',day(10,1)],['20270101',day(2,-.4)],['20270102',day(3,-.3)]]);
+const x=commonPairStability(days,0,1,'win');
+close(x.raceMean,.3/15);close(x.dayMean,(.1-.2-.1)/3);
+close(x.omittedMin,-.7/5);close(x.omittedMax,.7/13);
+assert.deepEqual(x.days,{left:1,tied:0,right:2});assert.equal(x.stability,'mixed');
+assert.deepEqual(commonPairStability(new Map([...days].reverse()),0,1,'win'),x);
+const y=commonPairStability(days,1,0,'win');
+close(y.raceMean,-x.raceMean);close(y.omittedMin,-x.omittedMax);
+assert.equal(commonPairStability(new Map([['20270103',day(10,1)]]),0,1,'win'),null);
+const stable=new Map([['20270101',day(2,.2)],['20270102',day(3,.3)],['20270103',day(4,.4)]]);
+assert.equal(commonPairStability(stable,0,1,'win').stability,'left');
+assert.equal(commonPairStability(stable,0,1,'top3').stability,'right');
+const tie=new Map([['20270101',day(2,0)],['20270102',day(3,0)]]);
+assert.equal(commonPairStability(tie,0,1,'win').stability,'mixed');
+const pre=new Map(),rows=[];
+const normal=[[2,1,2,2],[2,0,0,1],[2,0,0,0],[2,0,0,0],[0,0,0,0]];
+const reverse=[[2,0,0,0],[2,0,0,0],[2,0,0,1],[2,1,2,2],[0,0,0,0]];
+const flat=[[8,1,2,3],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+for(let d=1;d<=8;d++)for(let race=1;race<=6;race++){
+ const date='2099010'+d,iso='2099-01-0'+d;
+ const p={date,track:'東京',race,runnerCount:8,capturedAt:iso+'T10:00:00+09:00',scheduledOffAt:iso+'T12:00:00+09:00'};
+ const o={date,track:p.track,race,runnerCount:8,observedAt:iso+'T14:00:00+09:00',counts:[normal,reverse,flat,normal,normal,flat,flat,normal,normal,flat]};
+ pre.set(factorIdentity(p),{snapshot:p});rows.push({snapshot:o});
+}
+const short=commonFactorComparison(pre,rows.slice(0,24),[0,1]);
+assert.equal(short.pairReady,false);assert.equal(short.pairs[0].ready,false);
+assert.equal(short.pairs[0].metrics.win,null);
+const long=commonFactorComparison(pre,rows,[0,1,2,3,4,7,8]);
+assert.equal(long.tested,36);assert.equal(long.days,6);assert.equal(long.pairReady,true);
+assert.equal(long.pairs.length,21);
+assert.equal(long.pairs.filter(p=>p.ready).length,15);
+assert(long.pairs.filter(p=>p.left===2||p.right===2).every(p=>!p.ready&&p.metrics.win===null));
+const first=long.pairs.find(p=>p.left===0&&p.right===1);
+close(first.metrics.win.raceMean,long.factors[1].metrics.win.loss-long.factors[0].metrics.win.loss);
+const equal=long.pairs.find(p=>p.left===0&&p.right===3);
+close(equal.metrics.win.raceMean,0);assert.equal(equal.metrics.win.stability,'mixed');
+const restricted=commonFactorComparison(pre,rows,[0,1],new Set(rows.slice(-6).map(r=>factorIdentity(r.snapshot))));
+assert.equal(restricted.tested,6);assert(!restricted.pairReady);
+"""
+        run=subprocess.run(["node","-e",script],text=True,capture_output=True)
+        self.assertEqual(run.returncode,0,run.stderr)
+
     def test_recent_grade_order_fit_and_forward_only_discrimination(self):
         helper=JS[JS.index("function factorGradeAgreement("):JS.index("function renderFactorWeightStudy(")]
         script=r"""
