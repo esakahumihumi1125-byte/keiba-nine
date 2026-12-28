@@ -57,6 +57,9 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <section id="bodyStudyPanel"><h2>馬体重・前走比の同条件研究</h2>
 <p class="muted">発走前の馬体資料確認で保存した区分を、上の固定3連単の参考照合と同じJRDB成績で比較（追加照会0回）。競馬場・芝ダート・距離・回り・頭数別。馬場・クラス・性齢・能力・発表時刻は未調整・未確認。区分の境界は研究用で、正式採点や好走の断定ではありません。</p>
 <p id="bodyStudyStatus" class="muted" role="status">この端末の馬体研究記録を確認します。</p><div id="bodyStudyGroups"></div></section>
+<section id="paddockStudyPanel"><h2>パドック情報の同条件研究</h2>
+<p class="muted">発走前に全出走馬の数値資料が揃ったレースだけ、同一R内の相対低値・中間・高値帯（同値は同区分）を保存し、上の固定3連単参考照合と同じJRDB成績で比較します。追加照会0回。競馬場・芝ダート・距離・回り・頭数別。指数の意味・発表時刻・馬場・クラス・馬の能力等は未確認・未調整で、高値が好走を意味するとは限りません。正式採点なし。</p>
+<p id="paddockStudyStatus" class="muted" role="status">この端末のパドック研究記録を確認します。</p><div id="paddockStudyGroups"></div></section>
 <section id="providerPayoffReference"><h2>JRDB払戻で100円仮想収支を参考照合</h2>
 <p class="muted">発走前に保存した署名付き研究用3連単だけを、JRDBの払戻資料（/thj）と照合します。<strong>実購入・JRA公式独立確認・正式な回収率ではありません。</strong>欠損・返還・組番が読めない場合は保留にします。ここを押した時だけJRDBを最大1回照会。既存記録は変更しません。</p>
 <button id="thjCheck" type="button">保存した3連単の仮想払戻を照合（1回）</button>
@@ -535,6 +538,154 @@ function showPreliminary(data){
 }
 
 
+const PADDOCK_LOCK_KEY='keiba-nine-owner-paddock-study-lock-v1';
+const PADDOCK_BANDS=['lower','middle','upper'];
+const PADDOCK_CONTEXT=['track','surface','distanceM','turn','runnerCount'];
+function paddockId(s){return s.date+'|'+s.track+'|'+s.race;}
+function paddockList(key,cap){
+ const raw=localStorage.getItem(key);if(raw&&raw.length>cap)throw Error('研究記録容量上限');
+ const rows=JSON.parse(raw||'[]');if(!Array.isArray(rows)||rows.length>360)throw Error('研究記録形式不正');
+ return rows;
+}
+function paddockMode(s,version){
+ return s&&s.version===version&&s.contract==='paddock-relative-study-1'&&
+  s.researchOnly===true&&s.officialJraVerified===false&&s.sourceTimestampVerified===false&&s.formalScoreReady===false&&s.actualPurchase===false&&
+  /^20\d{6}$/.test(s.date)&&['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'].includes(s.track)&&
+  Number.isInteger(s.race)&&s.race>=1&&s.race<=12&&['芝','ダート'].includes(s.surface)&&
+  Number.isInteger(s.distanceM)&&s.distanceM>=800&&s.distanceM<=3600&&['右','左','直線'].includes(s.turn)&&
+  Number.isInteger(s.runnerCount)&&s.runnerCount>=4&&s.runnerCount<=18;
+}
+function paddockReceiptShape(item){
+ return item&&Object.keys(item).sort().join(',')==='signature,snapshot'&&
+  typeof item.signature==='string'&&/^[a-f0-9]{64}$/.test(item.signature);
+}
+function validatePaddockLock(item){
+ const s=item?.snapshot;
+ if(!paddockReceiptShape(item)||!paddockMode(s,'owner-paddock-cohort-lock-1')||
+    Object.keys(s).sort().join(',')!=='actualPurchase,capturedAt,contract,date,distanceM,formalScoreReady,officialJraVerified,race,researchOnly,runnerCount,runners,scheduledOffAt,sourceTimestampVerified,surface,track,turn,version'||
+    !Number.isFinite(Date.parse(s.capturedAt))||!Number.isFinite(Date.parse(s.scheduledOffAt))||
+    Date.parse(s.capturedAt)>=Date.parse(s.scheduledOffAt)||
+    Date.parse(s.scheduledOffAt)-Date.parse(s.capturedAt)>86400000||
+    new Date(s.capturedAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).replaceAll('-','')!==s.date||
+    new Date(s.scheduledOffAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).replaceAll('-','')!==s.date||
+    !Array.isArray(s.runners)||s.runners.length!==s.runnerCount)
+  throw Error('パドック研究固定記録不正');
+ let n=0;
+ for(const r of s.runners){
+  if(!Array.isArray(r)||r.length!==2||!Number.isInteger(r[0])||r[0]<=n||r[0]>18||
+     !PADDOCK_BANDS.includes(r[1]))
+   throw Error('パドック研究の馬番/区分不正');
+  n=r[0];
+ }
+ if(new Set(s.runners.map(r=>r[1])).size<2)throw Error('区分差なし');
+ return s;
+}
+function paddockLockIndex(){
+ const index=new Map();
+ for(const item of paddockList(PADDOCK_LOCK_KEY,600000)){
+  const s=validatePaddockLock(item),id=paddockId(s);
+  if(index.has(id))throw Error('パドック研究記録重複');
+  index.set(id,item);
+ }
+ return index;
+}
+
+
+const PADDOCK_RESULT_KEY='keiba-nine-owner-paddock-study-outcomes-v1';
+function validatePaddockOutcome(item,locks){
+ const s=item?.snapshot,p=locks.get(s&&paddockId(s)),original=p?.snapshot;
+ if(!paddockReceiptShape(item)||!paddockMode(s,'owner-paddock-cohort-outcome-1')||!p||
+    Object.keys(s).sort().join(',')!=='actualPurchase,contract,counts,date,distanceM,formalScoreReady,observedAt,officialJraVerified,prestartSignature,race,researchOnly,runnerCount,sourceTimestampVerified,surface,track,turn,version'||
+    s.prestartSignature!==p.signature||PADDOCK_CONTEXT.some(k=>s[k]!==original[k])||
+    !Number.isFinite(Date.parse(s.observedAt))||Date.parse(s.observedAt)<Date.parse(original.scheduledOffAt))
+  throw Error('パドック研究結果の署名/対象不一致');
+ const rows=s.counts;
+ if(!Array.isArray(rows)||rows.length!==3)throw Error('パドック集計不正');
+ for(let i=0;i<3;i++){
+  const c=rows[i],n=original.runners.filter(r=>r[1]===PADDOCK_BANDS[i]).length;
+  if(!Array.isArray(c)||c.length!==4||c.some(x=>!Number.isInteger(x))||c[0]!==n||
+      c[1]<0||c[1]>c[2]||c[2]>c[3]||c[3]>c[0])throw Error('パドック集計件数不正');
+ }
+ if([0,1,2,3].some(k=>rows.reduce((a,c)=>a+c[k],0)!==[s.runnerCount,1,2,3][k]))throw Error('着順不完全');
+ return s;
+}
+function paddockOutcomeIndex(locks){
+ const index=new Map();
+ for(const row of paddockList(PADDOCK_RESULT_KEY,650000)){
+  const s=validatePaddockOutcome(row,locks),id=paddockId(s);
+  if(index.has(id))throw Error('パドック研究結果重複');
+  index.set(id,row);
+ }
+ return index;
+}
+function paddockCohortGroups(rows){
+ const groups=new Map();
+ for(const row of rows){
+  const s=row.snapshot,key=JSON.stringify(PADDOCK_CONTEXT.map(k=>s[k]));
+  if(!groups.has(key))groups.set(key,{context:s,races:0,counts:Array.from({length:3},()=>[0,0,0,0]),bandRaces:[0,0,0]});
+  const g=groups.get(key);g.races++;
+  s.counts.forEach((c,i)=>{
+   if(c[0])g.bandRaces[i]++;
+   c.forEach((n,k)=>g.counts[i][k]+=n);
+  });
+ }
+ return [...groups.values()].sort((a,b)=>b.races-a.races);
+}
+function showPaddockOutcomes(day,note=''){
+ const status=$('paddockStudyStatus'),box=$('paddockStudyGroups');
+ try{
+  const locks=paddockLockIndex(),rows=[...paddockOutcomeIndex(locks).values()],
+   compact=day.replaceAll('-',''),captured=[...locks.values()].filter(r=>r.snapshot.date===compact).length,
+   matched=rows.filter(r=>r.snapshot.date===compact).length;
+  const groups=paddockCohortGroups(rows);
+  status.textContent='選択日：保存 '+captured+'R／照合 '+matched+'R／保留 '+(captured-matched)+
+   'R。端末累計 '+rows.length+'R・同条件 '+groups.length+
+   '組。初回記録を維持、保存後の署名再検証は未実施。'+note;
+  box.replaceChildren();
+  if(!groups.length){box.append(el('p','まだ照合できたパドック研究記録はありません。','muted'));return;}
+  for(const g of groups){
+   const s=g.context,d=el('details');
+   d.append(el('summary',s.track+' '+s.surface+s.distanceM+'m '+s.turn+'・'+s.runnerCount+'頭｜'+g.races+'R'));
+   const labels=['相対低値帯','相対中間帯','相対高値帯'];
+   for(let i=0;i<3;i++){
+    const [n,w,p,q]=g.counts[i],races=g.bandRaces[i],
+     rate=k=>n?(100*k/n).toFixed(1)+'% ('+k+'/'+n+')':'—';
+    d.append(el('p',labels[i]+'：'+races+'R・'+n+'頭｜1着 '+rate(w)+'｜連対 '+rate(p)+'｜3着内 '+rate(q)+
+     (races<10||n<30?'（少数・参考）':'（記述統計）'),'muted'));
+   }
+   box.append(d);
+  }
+ }catch(_){box.replaceChildren();status.textContent='パドック研究記録を確認できません。既存記録は消しません。';}
+}
+function savePaddockOutcomes(report,requested,day){
+ if(!requested.length)return;
+ const compact=day.replaceAll('-','');
+ if(!report||report.version!=='owner-paddock-cohort-review-1'||report.date!==compact||report.status!=='reviewed'||
+    report.additionalProviderReads!==0||![0,1].includes(report.sourceReadCount)||report.researchOnly!==true||
+    report.officialJraVerified!==false||report.sourceTimestampVerified!==false||report.formalScoreReady!==false||report.actualPurchase!==false||
+    report.raceCount!==requested.length||!Array.isArray(report.receipts)||
+    report.observedRaceCount!==report.receipts.length||report.pendingRaceCount!==requested.length-report.receipts.length||
+    report.receipts.length>requested.length||(!report.sourceReadCount&&report.receipts.length))
+  throw Error('パドック研究結果形式不正');
+ const locks=paddockLockIndex(),existing=paddockOutcomeIndex(locks),allowed=new Map(requested.map(x=>[paddockId(x.snapshot),x.signature])),
+  fresh=new Set();
+ let added=0;
+ for(const row of report.receipts){
+  const s=validatePaddockOutcome(row,locks),id=paddockId(s);
+  if(s.date!==compact||fresh.has(id)||allowed.get(id)!==s.prestartSignature)throw Error('パドック研究結果対象違い');
+  fresh.add(id);if(!existing.has(id)){existing.set(id,row);added++;}
+ }
+ if(existing.size>360)throw Error('パドック研究保存上限');
+ if(added){
+  const raw=JSON.stringify([...existing.values()]);
+  if(raw.length>650000)throw Error('パドック研究保管容量上限');
+  localStorage.setItem(PADDOCK_RESULT_KEY,raw);
+  if(localStorage.getItem(PADDOCK_RESULT_KEY)!==raw)throw Error('パドック研究保管未確認');
+ }
+ showPaddockOutcomes(day,' 今回新規 '+added+'R／初回維持 '+(fresh.size-added)+'R。');
+}
+
+
 const BODY_LOCK_KEY='keiba-nine-owner-body-study-lock-v1';
 const BODY_BANDS=['under400','400to449','450to499','500plus'],CHANGE_BANDS=['minus10plus','minus2to9','near_zero','plus2to9','plus10plus','unknown'];
 const BODY_CONTEXT=['track','surface','distanceM','turn','runnerCount'];
@@ -1010,7 +1161,7 @@ function clearPreliminary(){
  $('provisionalStatus').textContent='まだ照合していません。自動で成績APIは呼びません。';
  $('provisionalCheck').disabled=false;
  showFactorOutcomeHistory($('day').value);
- showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);
+ showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);
 }
 $('provisionalCheck').onclick=async()=>{
  const seq=++preliminaryRequest,day=$('day').value,btn=$('provisionalCheck');
@@ -1039,7 +1190,13 @@ $('provisionalCheck').onclick=async()=>{
    bodyReceipts=[...bodyLockIndex().values()].filter(r=>r.snapshot.date===day.replaceAll('-',''));
    if(bodyReceipts.length>36||JSON.stringify(bodyReceipts).length>100000)throw Error('馬体研究上限');
   }catch(_){bodyReceipts=[];}
+  let paddockReceipts=[];
+  try{
+   paddockReceipts=[...paddockLockIndex().values()].filter(r=>r.snapshot.date===day.replaceAll('-',''));
+   if(paddockReceipts.length>36||JSON.stringify(paddockReceipts).length>100000)throw Error('パドック研究上限');
+  }catch(_){paddockReceipts=[];}
   const payload={date:day,receipts};
+  if(paddockReceipts.length)payload.paddockReceipts=paddockReceipts;
   if(bodyReceipts.length)payload.bodyReceipts=bodyReceipts;
   if(factorReceipts.length)payload.factorReceipts=factorReceipts;
   if(drawReceipts.length)payload.drawReceipts=drawReceipts;
@@ -1064,6 +1221,10 @@ $('provisionalCheck').onclick=async()=>{
    try{saveBodyOutcomes(report.bodyStudyReview,bodyReceipts,day);}
    catch(_){showBodyOutcomes(day,' 今回の馬体研究照合は保留。');}
   }else showBodyOutcomes(day);
+  if(paddockReceipts.length){
+   try{savePaddockOutcomes(report.paddockStudyReview,paddockReceipts,day);}
+   catch(_){showPaddockOutcomes(day,' 今回のパドック研究照合は保留。');}
+  }else showPaddockOutcomes(day);
   $('provisionalStatus').textContent=source+'記録 '+expected.size+
    'Rをすべて対象にJRDB暫定着順との参考比較が完了。'+
    'この保存元以外の未固定・別保存レースは含みません。'+
@@ -2608,7 +2769,7 @@ function updateDateNavigation(){
 }
 $('day').value=fromForecast||recentWeekendDate(dayOfWeek===6?6:0);
 showFactorOutcomeHistory($('day').value);
- showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);
+ showDrawOutcomes($('day').value);showBodyOutcomes($('day').value);showPaddockOutcomes($('day').value);
 updateDateNavigation();
 $('day').onchange=(event)=>{
  resultTrack=null;resultRace=0;updateDateNavigation();

@@ -84,7 +84,7 @@ def _measured_band(weight,change):
     return body,band
 
 
-def _exact_active_pairs(entries,prestart):
+def _exact_active_rows(entries,prestart):
     # The legacy presence audit may join by one identifier. For a frozen
     # study every supplied nonempty identifier must independently resolve.
     if any(e.get("withdrawn_flag") not in ("0","1") for e in entries):
@@ -112,11 +112,14 @@ def _exact_active_pairs(entries,prestart):
     active=sorted((e["horse_number"] for e in entries if e["withdrawn_flag"]=="0"))
     if not 4<=len(active)<=18 or any(n not in matched for n in active):
         raise FactorCaptureError("Incomplete active body roster")
+    return [(int(n),matched[n]) for n in active]
+
+
+def _exact_active_pairs(entries,prestart):
     result=[]
-    for n in active:
-        raw=matched[n]
+    for n,raw in _exact_active_rows(entries,prestart):
         body,change=_measured_band(raw.get("horse_weight"),raw.get("weight_cycling"))
-        result.append([int(n),body,change])
+        result.append([n,body,change])
     return result
 
 
