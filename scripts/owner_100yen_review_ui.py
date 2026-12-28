@@ -41,12 +41,13 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">対象Rより前の開催日、かつ対象Rの発走前保存より前に照合した同じ頭数の成績のみ使用。同日・後日取得の成績は学習に使いません。評価帯ごと12頭・5R・2日以上を必要とし、頭数だけの基準で12頭分の平滑化を行う暫定方式です。</p>
 <p class="muted">3着内の二乗誤差（Brier）を全頭・各R等重みで比較。小さいほど良く、改善幅は頭数基準の誤差−研究評価の誤差。10R・3日未満は誤差を表示しません。30R・5日・評価差20Rは件数目安にすぎません。過去時点の保存済みモデル予測ではなく再計算による研究です。JRDB暫定照合・保存後の署名再検証なし。正式採点・勝率・買い目や配点には不使用。</p>
 </details>
-<details class="arc-failure-details" id="signedCalibrationPanel"><summary>署名確認済みの時系列検証（調教・展開・コース・馬場）</summary>
+<details class="arc-failure-details" id="signedCalibrationPanel"><summary>署名確認済みの時系列検証（調教・近走・展開・コース・馬場）</summary>
 <p class="muted">端末内の既存研究記録を本人専用サーバーで再検証します。追加のJRDB・JRA取得、保存・変更なし。</p>
 <button type="button" id="signedCalibrationVerify">保存記録の署名を確認して比較</button>
 <p id="signedCalibrationStatus" role="status" class="muted">未実行。署名確認後のみ表示します。</p>
 <div id="signedCalibrationRows"></div>
 <p class="muted">コース・距離：既存の距離コード由来の研究評価に、同時刻・同馬番構成で署名確認できた枠斤量研究のコース条件を接続。過去日・発走前取得・同頭数かつ署名確認済みの資料のみ。芝ダートと固定距離帯、さらに競馬場・距離・回りを一致させた条件を別々に、全条件の評価帯モデルと同じRで比較。評価帯12頭・5R・2日以上、12頭平滑化、二乗誤差は10R・3日以上。内外回り・クラス・馬の能力・実際の同コース過去成績は未調整。正式採点・買い目への反映なし。</p>
+<p class="muted">近走：最大直近3走の加重IDMに基づく既存の研究評価。S→A→B→Cの順が実績に合うか、過去日・事前取得・同頭数の資料で自由な4段階率と順序制約ありの率を同一の後日Rで比較します。評価帯12頭・5R・2日以上、12頭平滑化、誤差は10R・3日以上。異なる評価帯同士の1着・3着内の区別率はレース等重みで、同評価や比較不能Rを除き10R・3日以上。着差・相手関係・個々の上昇度や1走評価と複数走評価の区別はこの保存記録からはできません。正式採点・買い目に反映しません。</p>
 <p class="muted">馬場：同時保存の署名付き事前馬場（良・稍重・重・不良）のみ。芝ダート・距離帯・頭数を揃え、全馬場の評価帯と同馬場の評価帯を同じ後日Rで比較。他馬場の資料も各対象評価帯で12頭・5R・2日以上必要。未確認・事後の馬場は使用しません。馬場変更・競馬場・クラス・馬の能力等は未調整で、個々の馬の道悪適性や正式採点の証明ではありません。</p>
 <p class="muted">展開・脚質：評価帯別の再計算率と、全馬の1着合計を1頭・3着内合計を3頭に整合させた同じ研究モデルを比較。1着の率は3着内の率以下に制約。過去日・発走前取得・同頭数の資料のみで各評価帯12頭・5R・2日以上、12頭平滑化。二乗誤差が小さいほど良い。最高評価帯の成績は全同点Rを除外して頭数基準と比較。誤差・最高評価帯の率は各10R・3日以上で仮表示。実際のペース・脚質位置や勝率の確定ではなく、コース等未調整。正式採点・買い目には反映しません。</p>
 <p class="muted">調教：既存のS/A/B/C評価とS+A・B+Cの2段階を同じRで比較。頭数だけの基準も併記。過去開催・同頭数かつ発走前に照合済みの資料限定。評価帯ごと12頭・5R・2日以上、12頭分を頭数基準に平滑化。1着・3着内の二乗誤差が小さいほど良い。4段階の改善幅は2段階の誤差−4段階の誤差。着順・馬名の追加保存なし。コース・クラス等は未調整で、正式な勝率や採点ではありません。</p>
@@ -1811,6 +1812,100 @@ function trainingGradeStudy(prestart,rows,targetIds=null){
     [b.predWin/b.heads,b.win/b.heads,b.predTop3/b.heads,b.top3/b.heads]:null}))};
 }
 
+// Weighted decreasing isotonic fit of supported past grade rates. Merge
+// adjacent blocks only when the higher grade's rate is lower. Unknown or
+// undersupported grades stay null; they never provide invented observations.
+function recentOrderedRates(rates,weights){
+ if(rates.length!==4||weights.length!==4||rates.some((p,g)=>
+    !Number.isFinite(weights[g])||weights[g]<0||(weights[g]===0?p!==null:
+     !Number.isFinite(p)||p<0||p>1)))throw Error('近走順序の形式不正');
+ const blocks=[];
+ for(let g=0;g<4;g++){
+  if(!weights[g])continue;
+  blocks.push({grades:[g],w:weights[g],sum:weights[g]*rates[g]});
+  while(blocks.length>1){
+   const a=blocks[blocks.length-2],b=blocks[blocks.length-1];
+   if(a.sum/a.w>=b.sum/b.w)break;
+   blocks.splice(-2,2,{grades:[...a.grades,...b.grades],w:a.w+b.w,sum:a.sum+b.sum});
+  }
+ }
+ const out=Array(4).fill(null);
+ for(const b of blocks)for(const g of b.grades)out[g]=b.sum/b.w;
+ return out;
+}
+// Within each race, a higher-grade event-positive runner paired with a
+// lower-grade event-negative runner counts as concordant; the reverse is
+// discordant. Same-grade and same-outcome pairs cannot assess grade ordering.
+function recentGradeConcordance(cells,col){
+ let concordant=0,discordant=0;
+ for(let a=0;a<4;a++)for(let b=a+1;b<4;b++){
+  concordant+=cells[a][col]*(cells[b][0]-cells[b][col]);
+  discordant+=cells[b][col]*(cells[a][0]-cells[a][col]);
+ }
+ const pairs=concordant+discordant;
+ return pairs?{rate:concordant/pairs,pairs}:null;
+}
+function recentGradeStudy(prestart,rows,targetIds=null){
+ const cases=factorCalibrationCases(prestart,rows,1),m=FACTOR_CALIBRATION_MIN;
+ const targets=targetIds===null?cases:cases.filter(r=>targetIds.has(r.id));
+ const days=new Set(),loss={win:[0,0,0],top3:[0,0,0]};
+ const contrast=()=>({races:0,days:new Set(),sum:0,pairs:0});
+ const checks={win:contrast(),top3:contrast()};
+ const bands=Array.from({length:4},()=>({heads:0,races:0,days:new Set(),win:0,top3:0}));
+ const inversions={win:0,top3:0};
+ let tested=0,varied=0,timeHold=0,historyHold=0,supportHold=0,lateHold=0;
+ for(const t of targets){
+  if(!t.timeOK){timeHold++;continue;}
+  const history=cases.filter(r=>r.timeOK&&r.date<t.date&&r.runnerCount===t.runnerCount);
+  const prior=history.filter(r=>r.observed<t.captured);
+  if(!prior.length){historyHold++;if(history.length)lateHold++;continue;}
+  const support=Array.from({length:4},()=>({heads:0,win:0,top3:0,races:0,days:new Set()}));
+  for(const r of prior)r.cells.slice(0,4).forEach((c,g)=>{
+   if(!c[0])return;
+   const b=support[g];b.heads+=c[0];b.win+=c[1];b.top3+=c[3];b.races++;b.days.add(r.date);
+  });
+  const ready=support.map(b=>b.heads>=m.heads&&b.races>=m.races&&b.days.size>=m.days);
+  const cells=t.cells.slice(0,4),n=t.runnerCount;
+  if(cells.some((c,g)=>c[0]&&!ready[g])){
+   supportHold++;if(prior.length<history.length)lateHold++;continue;
+  }
+  const weights=support.map((b,g)=>ready[g]?b.heads+m.smoothing:0);
+  for(const [event,col,k] of [['win',1,1],['top3',3,3]]){
+   const base=k/n,raw=support.map((b,g)=>ready[g]?(b[event]+m.smoothing*base)/weights[g]:null);
+   const ordered=recentOrderedRates(raw,weights);
+   if(raw.some((p,g)=>p!==null&&raw.slice(g+1).some(q=>q!==null&&q>p+1e-12)))inversions[event]++;
+   const raceLoss=[0,0,0];
+   cells.forEach((c,g)=>{
+    if(!c[0])return;
+    [base,raw[g],ordered[g]].forEach((p,j)=>{
+     raceLoss[j]+=c[col]*(1-p)**2+(c[0]-c[col])*p*p;
+    });
+   });
+   raceLoss.forEach((v,j)=>loss[event][j]+=v/n);
+   const order=recentGradeConcordance(cells,col),x=checks[event];
+   if(order){x.races++;x.days.add(t.date);x.sum+=order.rate;x.pairs+=order.pairs;}
+  }
+  cells.forEach((c,g)=>{
+   if(!c[0])return;const b=bands[g];
+   b.heads+=c[0];b.races++;b.days.add(t.date);b.win+=c[1];b.top3+=c[3];
+  });
+  tested++;days.add(t.date);
+  varied+=Number(cells.filter(c=>c[0]>0).length>1);
+ }
+ const show=tested>=m.showRaces&&days.size>=m.showDays;
+ const events=['win','top3'];
+ return {complete:targets.length,tested,days:days.size,varied,timeHold,historyHold,supportHold,lateHold,show,
+  sampleTargetMet:tested>=m.targetRaces&&days.size>=m.targetDays&&varied>=m.variedRaces,
+  metrics:Object.fromEntries(events.map(e=>[e,show?loss[e].map(v=>v/tested):null])),
+  inversions:show?inversions:null,
+  concordance:Object.fromEntries(events.map(e=>{
+   const x=checks[e];return [e,{races:x.races,days:x.days.size,pairs:x.pairs,
+    rate:x.races>=m.showRaces&&x.days.size>=m.showDays?x.sum/x.races:null}];
+  })),
+  bands:bands.map(b=>({heads:b.heads,races:b.races,days:b.days.size,
+   rates:show&&b.heads>=30&&b.races>=10&&b.days.size>=3?[b.win/b.heads,b.top3/b.heads]:null}))};
+}
+
 // The pace hypothesis is race-relative. Test a fixed consistency adjustment
 // against the ordinary per-band marginals, before choosing any scoring rule.
 // Use a common log-odds offset to preserve ordering and keep rates in (0,1).
@@ -2778,12 +2873,14 @@ function signedCalibrationStudy(checked){
   else contextMissing++;
  }
  const trainingTargets=new Set(refs.filter(r=>r.categories[0]==='matched').map(r=>r.id));
+ const recentTargets=new Set(refs.filter(r=>r.categories[1]==='matched').map(r=>r.id));
  const paceTargets=new Set(refs.filter(r=>r.categories[3]==='matched').map(r=>r.id));
  const courseTargets=new Set(refs.filter(r=>r.categories[2]==='matched').map(r=>r.id));
  const groundTargets=new Set(refs.filter(r=>r.categories[4]==='matched').map(r=>r.id));
  const groundKnown=[...contexts.values()].filter(c=>KNOWN_GOINGS.includes(c.going)).length;
  return {pairs:rows.length,references:refs.length,
   training:{all:trainingGradeStudy(pre,rows),matched:trainingGradeStudy(pre,rows,trainingTargets)},
+  recent:{all:recentGradeStudy(pre,rows),matched:recentGradeStudy(pre,rows,recentTargets)},
   pace:{all:paceGradeStudy(pre,rows),matched:paceGradeStudy(pre,rows,paceTargets)},
   course:{verified:contexts.size,missing:contextMissing,invalid:contextInvalid,
    zone:courseDistanceGradeStudy(pre,rows,contexts,'zone'),
@@ -2798,6 +2895,36 @@ function signedCalibrationStudy(checked){
   return {matched:targets.size,different,held:rows.length-targets.size-different,
    calibration:factorCalibrationStudy(pre,rows,i,targets)};
  })};
+}
+function renderRecentGradeScope(title,s){
+ const scope=el('details',undefined,'arc-failure-row');
+ scope.append(el('summary',title+'｜比較 '+s.tested+'/'+s.complete+'R・'+s.days+'日'));
+ scope.append(el('p','評価差あり '+s.varied+'R。保留：時刻 '+s.timeHold+'R／過去同頭数なし '+s.historyHold+'R／評価帯の資料不足 '+s.supportHold+'R。うち照合遅れ '+s.lateHold+'R。','muted'));
+ const rate=v=>(100*v).toFixed(1)+'%';
+ if(s.show){
+  for(const [label,event] of [['1着','win'],['3着内','top3']]){
+   const [base,free,ordered]=s.metrics[event],delta=free-ordered;
+   scope.append(el('p',label+'：頭数基準 '+base.toFixed(3)+'／自由4段階 '+free.toFixed(3)+'／順序制約 '+ordered.toFixed(3)),
+    el('p','順序制約の改善幅 '+(delta>=0?'+':'')+delta.toFixed(3)+'／過去資料で評価順の逆転があった対象 '+s.inversions[event]+'R','muted'));
+  }
+  scope.append(el('p',s.sampleTargetMet?'件数目安到達・独立検証前':'長期検証の資料不足','muted'));
+ }else scope.append(el('p','誤差比較は10R・3日以上まで保留。','muted'));
+ const ranking=el('details');
+ ranking.append(el('summary','評価順と実績の一致度（異なる評価帯の2頭比較）'));
+ for(const [title,event] of [['1着','win'],['3着内','top3']]){
+  const c=s.concordance[event];
+  ranking.append(el('p',title+'：'+c.races+'R・'+c.days+'日／比較可能 '+c.pairs+'組｜'+
+   (c.rate===null?'資料不足（10R・3日以上）':'上位評価が好成績 '+rate(c.rate)+'（無差別基準50%）'),'muted'));
+ }
+ ranking.append(el('p','同評価・両方成功・両方失敗の組は比較せず、各R等重み。的中率ではありません。','muted'));
+ scope.append(ranking);
+ const grade=el('details');
+ grade.append(el('summary','S/A/B/C別の実績（頭数重み）'));
+ for(const [i,b] of s.bands.entries()){
+  grade.append(el('p',['S','A','B','C'][i]+'：'+b.heads+'頭・'+b.races+'R・'+b.days+'日｜'+
+   (b.rates?'1着 '+rate(b.rates[0])+'／3着内 '+rate(b.rates[1]):'資料不足（30頭・10R・3日以上）'),'muted'));
+ }
+ scope.append(grade);return scope;
 }
 function renderTrainingGradeScope(title,s){
  const scope=el('details',undefined,'arc-failure-row');
@@ -2884,6 +3011,11 @@ function renderSignedCalibration(checked){
   renderTrainingGradeScope('署名確認済み全対象',s.training.all),
   renderTrainingGradeScope('JRA候補の調教一致対象（事後選択・参考）',s.training.matched));
  host.append(training);
+ const recent=el('details',undefined,'arc-failure-row');
+ recent.append(el('summary','近走評価の順序・区別力検証'),
+  renderRecentGradeScope('署名確認済み全対象',s.recent.all),
+  renderRecentGradeScope('JRA候補の近走一致対象（事後選択・参考）',s.recent.matched));
+ host.append(recent);
  const pace=el('details',undefined,'arc-failure-row');
  pace.append(el('summary','展開・脚質のレース内整合と最高評価帯'),
   renderPaceGradeScope('署名確認済み全対象',s.pace.all),
