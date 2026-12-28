@@ -413,6 +413,14 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.match(await page.locator('#arcMailSummary').textContent(),/分類のない旧記録は未分類/);
       assert.match(await page.locator('#arcFailureBreakdown .arc-failure-row').first().textContent(),/不的中 1R.*未分類 1R/);
       assert.match(await page.locator('#arcChangeDiagnostics').textContent(),/実可変案 0R／同一R照合 0R/);
+      // Weight study is accessible on the main result page and reads only existing local receipts.
+      await page.locator('#factorWeightPanel > summary').click();
+      assert.match(await page.locator('#factorWeightStatus').textContent(),/発走前保存 0R・0頭／照合 0R・0頭/);
+      assert.equal(await page.locator('#factorWeightRows > details').count(),10);
+      await page.locator('#factorWeightRows > details').first().locator('summary').click();
+      assert.match(await page.locator('#factorWeightRows > details').first().textContent(),/調教.*研究 30点.*承認仕様 28.57点.*保存記録なし/);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+      await page.locator('#factorWeightPanel > summary').click();
       const dayTransitions=page.locator('#arcStageTransitions .arc-failure-row');
       assert.match(await dayTransitions.nth(0).textContent(),/外れ→的中 1R／的中→外れ 0R/);
       assert.match(await dayTransitions.nth(1).textContent(),/候補漏れの変化は未集計/);

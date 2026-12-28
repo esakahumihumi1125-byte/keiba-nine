@@ -68,6 +68,8 @@ class Owner100YenPageTests(unittest.TestCase):
         self.assertIn('id="arcStageTransitions"', page)
         self.assertIn('id="arcStageTransitionDetails"', page)
         self.assertIn("stageTransitionMetric", js)
+        self.assertIn('id="factorWeightPanel"', page)
+        self.assertIn("factorGradeAgreement", js)
         self.assertIn("未確定", js)
         self.assertNotIn("innerHTML", js)
         self.assertIn("keiba-nine-owner-server-receipts-v1", js)

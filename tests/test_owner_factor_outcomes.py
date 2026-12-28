@@ -11,6 +11,7 @@ from test_owner_seven_factor_coverage import example
 from test_owner_factor_observations import SECRET, BEFORE
 from owner_factor_observation_receipts import issue_factor_captures, FactorCaptureError
 from owner_factor_outcome_review import issue_factor_outcomes, verify_factor_outcomes
+from evaluation_policy import OWNER_FORMAL_FACTORS, OWNER_APPROVED_RAW_FACTORS
 
 DAY = "20990101"
 AFTER = datetime.fromisoformat("2099-01-01T13:00:00+09:00")
@@ -86,6 +87,51 @@ class FactorOutcomeTests(unittest.TestCase):
         with self.assertRaises(FactorCaptureError):
             issue_factor_outcomes(wrong,results(),SECRET,DAY,now=AFTER,source_read_count=1)
 
+    @unittest.skipUnless(shutil.which("node"), "Node needed for browser metric test")
+    def test_equal_race_agreement_temporal_split_and_policy_labels(self):
+        src=(Path(__file__).resolve().parents[1]/"scripts"/"owner_100yen_review_ui.py").read_text(encoding="utf-8")
+        names=src[src.index("const FACTOR_OUTCOME_FACTORS="):src.index("function factorIdentity(")]
+        metrics=src[src.index("const FACTOR_STUDY_RESEARCH_WEIGHTS="):src.index("function renderFactorWeightStudy(")]
+        harness = """
+const assert=require('node:assert/strict'), policy=JSON.parse(require('fs').readFileSync(0,'utf8'));
+""" + names + metrics + """
+assert.deepEqual(FACTOR_STUDY_RESEARCH_WEIGHTS,FACTOR_OUTCOME_FACTORS.map(k=>policy.research[k]));
+assert.deepEqual(FACTOR_STUDY_APPROVED_RAW,FACTOR_OUTCOME_FACTORS.map(k=>policy.approved[k]));
+assert.equal(FACTOR_STUDY_RAW_TOTAL,105);
+const good=[[1,1,1,1],[1,0,1,1],[1,0,0,1],[1,0,0,0],[0,0,0,0]];
+const bad=[[5,0,0,0],[1,0,0,1],[1,0,1,1],[1,1,1,1],[0,0,0,0]];
+const tied=[[0,0,0,0],[4,1,2,3],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+const missing=[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[4,1,2,3]];
+assert.equal(factorGradeAgreement(good,1),1);assert.equal(factorGradeAgreement(good,3),1);
+assert.equal(factorGradeAgreement(bad,1),0);assert.equal(factorGradeAgreement(bad,3),0);
+assert.equal(factorGradeAgreement(tied,1),0.5);assert.equal(factorGradeAgreement(tied,3),0.5);
+assert.equal(factorGradeAgreement(missing,1),null);assert.equal(factorGradeAgreement(missing,3),null);
+const make=(date,cells)=>({snapshot:{date,runnerCount:cells.reduce((n,c)=>n+c[0],0),
+ counts:Array.from({length:10},(_,i)=>i===0?cells:[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],
+   [cells.reduce((n,c)=>n+c[0],0),1,2,3]])}});
+const rows=[make('20990103',bad),make('20990101',good),make('20990102',tied),make('20990104',missing)];
+const balanced=factorAgreementSlice(rows.slice(0,2),0);assert.equal(balanced.races,2);
+assert.equal(balanced.win,0.5);assert.equal(balanced.top3,0.5); // equal race, not equal horse-pair weighting
+const temporal=factorTemporalSplit(rows);assert.deepEqual(temporal.earlyDates,['20990101','20990102']);
+assert.deepEqual(temporal.lateDates,['20990103','20990104']);
+assert.equal(factorTemporalSplit(rows.slice(0,1)).later.length,0);
+const pre=new Map(rows.map((r,i)=>[String(i),{snapshot:{runnerCount:r.snapshot.runnerCount,
+ horses:Array.from({length:r.snapshot.runnerCount},()=>({slots:Array.from({length:10},(_,j)=>[j===0&&i!==3?'S':'未評価',null])}))}}]));
+const study=factorWeightStudy(pre,rows);
+assert.equal(study.saved,4);assert.equal(study.compared,4);
+const training=study.factors[0],pedigree=study.factors[5];
+assert.equal(training.whole.races,3);assert.equal(training.whole.varied,2);
+assert.equal(training.whole.win,0.5);assert.equal(training.whole.top3,0.5);
+assert.equal(training.early.win,0.75);assert.equal(training.late.win,0);
+assert.equal(training.assessed,16);assert.equal(training.completeSaved,3);
+assert.equal(training.enough,false);assert.equal(training.status,'比較件数不足');
+assert.equal(pedigree.whole.win,null);assert.equal(pedigree.status,'未評価（採点未実施）');
+assert.equal(factorStudyRate(null),'未集計');
+"""
+        subprocess.run(["node","-e",harness], input=json.dumps(
+            {"research":OWNER_FORMAL_FACTORS,"approved":OWNER_APPROVED_RAW_FACTORS}),
+            text=True,check=True,capture_output=True)
+
     @unittest.skipUnless(shutil.which("node"), "Node needed for device-storage test")
     def test_device_aggregate_and_first_write(self):
         first = self.issue()
@@ -105,6 +151,7 @@ localStorage.setItem('keiba-nine-owner-server-receipts-v1','unchanged-original')
 const initial=storage.get(FACTOR_PRESTART_KEY);
 showFactorOutcomeHistory('2099-01-01');
 assert.equal(localStorage.getItem(FACTOR_OUTCOME_KEY),null);
+assert.match($('factorWeightStatus').textContent,/発走前保存 1R・4頭／照合 0R/);
 assert.equal(storage.get(FACTOR_PRESTART_KEY),initial);
 saveFactorOutcomeReview(data.first,data.prestart,'2099-01-01');
 const first=localStorage.getItem(FACTOR_OUTCOME_KEY);
@@ -112,6 +159,11 @@ assert.ok(first);
 const pre=factorPrestartIndex(),hist=factorOutcomeHistory(pre);
 assert.equal(hist.rows.length,1);
 assert.deepEqual(totalsForFactorOutcomes(hist.rows)[0][3],[1,1,1,1]);
+assert.match($('factorWeightStatus').textContent,/照合 1R・4頭/);
+const w=factorWeightStudy(pre,hist.rows);
+assert.equal(w.factors[0].whole.win,0);
+assert.equal(w.factors[4].whole.win,null);
+assert.equal(w.factors[4].assessed,0);
 saveFactorOutcomeReview(data.later,data.prestart,'2099-01-01');
 assert.equal(localStorage.getItem(FACTOR_OUTCOME_KEY),first);
 const bad=structuredClone(data.later);bad.receipts[0].snapshot.counts[0][0][0]=2;
