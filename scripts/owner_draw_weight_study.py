@@ -260,3 +260,118 @@ def verify_draw_outcomes(outcomes,receipts,secret,day):
             raise FactorCaptureError("Draw outcome signature mismatch")
         seen.add(coord); output.append(s)
     return output
+
+
+# Fixed forward-only diagnostic for the neutral frame/weight cohorts. Neither
+# thresholds nor context are selected after seeing results. The broad layout
+# study ignores going deliberately and is separate from exact-known-going.
+CALIBRATION_VERSION = "owner-draw-weight-calibration-1"
+_CALIBRATION_CONTEXTS = (
+    ("layout", ("track", "surface", "distanceM", "turn", "runnerCount")),
+    ("known_going", CONTEXT),
+)
+_CALIBRATION_FIELDS = ("frameCounts", "weightCounts")
+
+
+def _draw_forward_metric(cases, field, mode, context):
+    tested_days = set()
+    tested = varied = history_hold = support_hold = late_hold = unknown = 0
+    win_loss = win_base = top_loss = top_base = 0.0
+    for p, o, captured, observed in cases:
+        if mode == "known_going" and p["going"] == "未確認":
+            unknown += 1
+            continue
+        coord = tuple(p[k] for k in context)
+        # Availability is stricter than event date: old results retrieved late
+        # must not be learned from by a historically earlier prediction.
+        history = [(q, r, seen) for q, r, _, seen in cases
+                   if q["date"] < p["date"]
+                   and tuple(q[k] for k in context) == coord]
+        prior = [(q, r) for q, r, seen in history if seen < captured]
+        if not prior:
+            history_hold += 1
+            late_hold += bool(history)
+            continue
+        # Each category must have support across prior races and dates, not
+        # merely a large number of runners in a single meeting.
+        bands = []
+        for i in range(3):
+            samples = [(q["date"], r[field][i]) for q, r in prior if r[field][i][0]]
+            bands.append((sum(c[0] for _, c in samples), sum(c[1] for _, c in samples),
+                          sum(c[3] for _, c in samples), len(samples),
+                          len({d for d, _ in samples})))
+        cells = o[field]
+        if any(c[0] and (b[0] < 12 or b[3] < 5 or b[4] < 2)
+               for c, b in zip(cells, bands)):
+            support_hold += 1
+            late_hold += len(prior) < len(history)
+            continue
+        n = p["runnerCount"]
+        # Marginal 1st / top-3 probabilities are diagnostic rates (not a
+        # joint forecast or normalized race probability). Equal race weight.
+        base1, base3 = 1/n, 3/n
+        w = wb = t = tb = 0.0
+        for cell, band in zip(cells, bands):
+            count, first, _, top3 = cell
+            heads, prior_first, prior_top3, _, _ = band
+            if not count:
+                continue
+            a = (prior_first + 12*base1)/(heads+12)
+            b = (prior_top3 + 12*base3)/(heads+12)
+            w += first*(1-a)**2 + (count-first)*a*a
+            wb += first*(1-base1)**2 + (count-first)*base1*base1
+            t += top3*(1-b)**2 + (count-top3)*b*b
+            tb += top3*(1-base3)**2 + (count-top3)*base3*base3
+        tested += 1
+        tested_days.add(p["date"])
+        varied += sum(c[0] > 0 for c in cells) > 1
+        win_loss += w/n
+        win_base += wb/n
+        top_loss += t/n
+        top_base += tb/n
+    days = len(tested_days)
+    show = tested >= 10 and days >= 3
+    return dict(field=field, context=mode, tested=tested, days=days, varied=varied,
+                historyHold=history_hold, supportHold=support_hold,
+                lateHold=late_hold, unknownGoing=unknown, show=show,
+                sampleTargetMet=tested >= 30 and days >= 5 and varied >= 20,
+                winLoss=win_loss/tested if show else None,
+                winBaseline=win_base/tested if show else None,
+                top3Loss=top_loss/tested if show else None,
+                top3Baseline=top_base/tested if show else None)
+
+
+def calibrate_draw_history(records, secret):
+    """Verify existing stored pairs and return aggregate-only diagnostic loss.
+
+    No source fetch, new identifiers, persistence or change to any existing
+    signed records; neither model nor results are promoted to formal grades.
+    """
+    if type(records) is not list or not 1 <= len(records) <= 360:
+        raise FactorCaptureError("Invalid study pair count")
+    _sign({}, secret, LOCK)
+    verified, seen = [], set()
+    for entry in records:
+        if type(entry) is not dict or set(entry) != {"prestart", "outcome"}:
+            raise FactorCaptureError("Invalid study pair shape")
+        lock, outcome = entry["prestart"], entry["outcome"]
+        try:
+            day = lock["snapshot"]["date"]
+            p = verify_draw_locks([lock], secret, day)[0]
+            o = verify_draw_outcomes([outcome], [lock], secret, day)[0]
+            captured, observed = _stamp(p["capturedAt"]), _stamp(o["observedAt"])
+        except (ValueError, TypeError, KeyError, ArithmeticError, AttributeError):
+            continue
+        coord = p["date"], p["track"], p["race"]
+        if coord in seen:
+            raise FactorCaptureError("Duplicate authenticated race")
+        seen.add(coord)
+        verified.append((p, o, captured, observed))
+    verified.sort(key=lambda r: (r[0]["date"], r[0]["track"], r[0]["race"]))
+    comparisons = [_draw_forward_metric(verified, field, mode, context)
+                   for field in _CALIBRATION_FIELDS
+                   for mode, context in _CALIBRATION_CONTEXTS]
+    return dict(version=CALIBRATION_VERSION, received=len(records),
+                verified=len(verified), comparisons=comparisons,
+                researchOnly=True, officialJraVerified=False, formalScoreReady=False,
+                actualPurchase=False, additionalProviderReads=0)

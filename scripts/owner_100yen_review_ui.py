@@ -80,7 +80,12 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div id="factorOutcomeSelected"></div><div id="factorOutcomeAll"></div></section>
 <section id="drawOutcomePanel"><h2>枠・斤量の同条件研究</h2>
 <p class="muted">発走前の枠区分と同じレース内の相対斤量を、上の固定3連単の参考照合と同じJRDB成績で比較。追加照会0回。競馬場・芝ダート・距離・回り・馬場・頭数別に集計。クラス・馬の能力等は未調整で、正式採点・有利不利の断定ではありません。</p>
-<p id="drawOutcomeStatus" class="muted" role="status">この端末の枠・斤量研究記録を確認します。</p><div id="drawOutcomeGroups"></div></section>
+<p id="drawOutcomeStatus" class="muted" role="status">この端末の枠・斤量研究記録を確認します。</p><div id="drawOutcomeGroups"></div><details id="drawCalibrationPanel" class="arc-failure-details"><summary>枠・斤量の後日検証（署名確認）</summary>
+<button id="drawCalibrationVerify" type="button">保存記録で予測誤差を比較</button>
+<p id="drawCalibrationStatus" class="muted" role="status">未実行。署名確認後のみ表示します。</p>
+<div id="drawCalibrationRows"></div>
+<p class="muted">過去の開催日かつ対象の発走前保存より前に取得した成績のみ。競馬場・芝ダート・距離・回り・頭数が一致する資料と、さらに事前馬場が一致する資料を別々に比較します。馬場を区別しない比較は参考です。各区分に12頭・5R・2日以上、頭数基準で12頭分の平滑化。1着・3着内の二乗誤差は小さいほど良く、10R・3日未満は保留。30R・5日・評価差20Rは件数目安のみ。能力・クラス等は未調整で、正式な勝率・採点・買い目ではありません。追加照会・記録保存なし。</p>
+</details></section>
 <section id="bodyStudyPanel"><h2>馬体重・前走比の同条件研究</h2>
 <p class="muted">発走前の馬体資料確認で保存した区分を、上の固定3連単の参考照合と同じJRDB成績で比較（追加照会0回）。競馬場・芝ダート・距離・回り・頭数別。馬場・クラス・性齢・能力・発表時刻は未調整・未確認。区分の境界は研究用で、正式採点や好走の断定ではありません。</p>
 <p id="bodyStudyStatus" class="muted" role="status">この端末の馬体研究記録を確認します。</p><div id="bodyStudyGroups"></div></section>
@@ -1395,7 +1400,63 @@ function drawCohortGroups(rows){
  }
  return [...groups.values()].sort((a,b)=>b.races-a.races);
 }
+let drawCalibrationSource=null;
+function drawCalibrationSourceKey(){
+ return JSON.stringify([DRAW_LOCK_KEY,DRAW_RESULT_KEY].map(k=>localStorage.getItem(k)));
+}
+function refreshDrawCalibration(){
+ if(drawCalibrationSource===null)return;
+ let same=false;
+ try{same=drawCalibrationSourceKey()===drawCalibrationSource;}catch(_){}
+ if(same)return;
+ drawCalibrationSource=null;
+ $('drawCalibrationRows').replaceChildren();
+ $('drawCalibrationStatus').textContent='保存記録が変わりました。再確認してください。';
+}
+function checkedDrawCalibration(report,received){
+ const expected=[['frameCounts','layout'],['frameCounts','known_going'],['weightCounts','layout'],['weightCounts','known_going']];
+ const count=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max;
+ if(!report||report.version!=='owner-draw-weight-calibration-1'||report.received!==received||
+    !count(report.verified,received)||report.researchOnly!==true||report.officialJraVerified!==false||
+    report.formalScoreReady!==false||report.actualPurchase!==false||report.additionalProviderReads!==0||
+    !Array.isArray(report.comparisons)||report.comparisons.length!==4)throw Error('枠斤量の検証応答不正');
+ for(let i=0;i<4;i++){
+  const m=report.comparisons[i];
+  if(!m||m.field!==expected[i][0]||m.context!==expected[i][1]||
+     !['tested','days','varied','historyHold','supportHold','lateHold','unknownGoing'].every(k=>count(m[k],report.verified))||
+     m.tested+m.historyHold+m.supportHold+m.unknownGoing!==report.verified||
+     m.days>m.tested||m.varied>m.tested||m.lateHold>m.historyHold+m.supportHold||
+     (m.context==='layout'&&m.unknownGoing!==0)||
+     m.show!==(m.tested>=10&&m.days>=3)||
+     m.sampleTargetMet!==(m.tested>=30&&m.days>=5&&m.varied>=20)||
+     !['winLoss','winBaseline','top3Loss','top3Baseline'].every(k=>m.show?
+      typeof m[k]==='number'&&Number.isFinite(m[k])&&m[k]>=0&&m[k]<=1:m[k]===null))
+   throw Error('枠斤量の検証件数不正');
+ }
+ return report;
+}
+function renderDrawCalibration(report){
+ const host=$('drawCalibrationRows'),status=$('drawCalibrationStatus');
+ host.replaceChildren();
+ status.textContent='署名確認 '+report.verified+'/'+report.received+'R（未確認 '+(report.received-report.verified)+'Rは除外）。JRDB暫定照合の研究。';
+ for(const m of report.comparisons){
+  const title=(m.field==='frameCounts'?'枠位置':'相対斤量')+'｜'+(m.context==='layout'?'コース・頭数':'同条件＋事前馬場');
+  const detail=el('details',undefined,'arc-failure-row');
+  detail.append(el('summary',title+'｜比較 '+m.tested+'R・'+m.days+'日'));
+  detail.append(el('p','過去同条件なし '+m.historyHold+'R／区分資料不足 '+m.supportHold+'R／馬場未確認 '+m.unknownGoing+'R。うち照合遅れを含む保留 '+m.lateHold+'R。','muted'));
+  if(m.show){
+   for(const [label,base,loss] of [['1着',m.winBaseline,m.winLoss],['3着内',m.top3Baseline,m.top3Loss]]){
+    const d=base-loss;
+    detail.append(el('p',label+'：頭数基準 '+base.toFixed(3)+'／区分評価 '+loss.toFixed(3)+'／改善幅 '+(d>=0?'+':'')+d.toFixed(3)));
+   }
+   detail.append(el('p',m.sampleTargetMet?'件数目安到達・独立検証前':'長期検証の資料不足','muted'));
+  }else detail.append(el('p','誤差比較は10R・3日以上まで保留。','muted'));
+  host.append(detail);
+ }
+}
+
 function showDrawOutcomes(day,note=''){
+ refreshDrawCalibration();
  const status=$('drawOutcomeStatus'),box=$('drawOutcomeGroups');
  try{
   const locks=drawLockIndex(),rows=[...drawOutcomeIndex(locks).values()],
@@ -2459,6 +2520,30 @@ function renderSignedCalibration(checked){
   host.append(part);
  }
 }
+if(typeof window!=='undefined'){
+ window.addEventListener('storage',refreshDrawCalibration);
+ window.addEventListener('focus',refreshDrawCalibration);
+ window.addEventListener('pageshow',refreshDrawCalibration);
+}
+$('drawCalibrationVerify').onclick=async()=>{
+ const btn=$('drawCalibrationVerify'),status=$('drawCalibrationStatus'),host=$('drawCalibrationRows');
+ if(btn.disabled)return;
+ btn.disabled=true;host.replaceChildren();drawCalibrationSource=null;
+ try{
+  const source=drawCalibrationSourceKey(),locks=drawLockIndex(),outcomes=drawOutcomeIndex(locks);
+  const records=[...outcomes].map(([id,outcome])=>({prestart:locks.get(id),outcome}));
+  if(!records.length){status.textContent='端末内に照合済みの枠・斤量研究記録がありません。追加照会なし。';return;}
+  status.textContent='研究署名と過去日の成績を確認中（追加取得なし）。';
+  const result=await fetch('/api/owner-draw-weight-calibration',{method:'POST',credentials:'same-origin',cache:'no-store',
+   headers:{'X-Keiba-Request':'private','Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({records})});
+  if(!result.ok)throw Error('枠斤量の検証保留');
+  const report=checkedDrawCalibration(await result.json(),records.length);
+  if(source!==drawCalibrationSourceKey())throw Error('保存記録が変わりました');
+  renderDrawCalibration(report);drawCalibrationSource=source;
+ }catch(_){host.replaceChildren();status.textContent='枠・斤量の時系列検証を保留しました。既存記録は変更しません。';}
+ finally{btn.disabled=false;}
+};
+
 $('signedCalibrationVerify').onclick=async()=>{
  const btn=$('signedCalibrationVerify'),status=$('signedCalibrationStatus'),host=$('signedCalibrationRows');
  if(btn.disabled)return;
