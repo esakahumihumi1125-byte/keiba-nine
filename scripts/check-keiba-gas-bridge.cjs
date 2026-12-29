@@ -734,7 +734,25 @@ console.log('Gmail bridge synthetic mail parser, secret gate and cutoff PASS');
  const impossible={first:[1],second:[1,2],third:[3],points:1};
  assert.equal(ctx.arcResultPlan_(impossible,{order:[1,2,3],off,received:2000,amount:12340},off,locked).coverageReason,'hit');
 
- assert.deepEqual(Object.keys(projectedRace.preday).sort(),['adaptive','candidateHit','candidateReturnedYen','coverageReason','points','status']);
+ assert.deepEqual(Object.keys(projectedRace.preday).sort(),['adaptive','allocationStudy','candidateHit','candidateReturnedYen','coverageReason','points','status']);
+ const allocationTickets=[[1,2,3],[1,3,2],[2,1,3],[2,3,1]],rank=new Map([[1,100],[2,80],[3,60]]);
+ for(const cap of [2,3]){
+  for(const subset of [allocationTickets,allocationTickets.slice(0,3)]){
+   const allocations=ctx.arcAllocationUnits_(subset,rank,cap);
+   assert.equal(allocations.reduce((n,v)=>n+v.units,0),subset.length);
+   assert.ok(allocations.every(v=>v.units>=0&&v.units<=cap));
+  }
+ }
+ const rankIndex={method:'preday-rating-midrank-percentile-v1',horses:[{number:1,index:100},{number:2,index:80},{number:3,index:60}]};
+ for(const [order,expected] of [[[1,2,3],[24680,37020]],[[1,3,2],[24680,12340]],[[2,1,3],[0,0]],[[4,5,6],[0,0]]]){
+  const study=ctx.arcAllocationStudy_(allocationTickets,rankIndex,{order,amount:12340});
+  assert.equal(study.status,'compared');
+  assert.deepEqual([study.cap200.candidateReturnedYen,study.cap300.candidateReturnedYen],expected);
+  assert.ok(!JSON.stringify(study).includes('ticket'));
+ }
+ const tied={...rankIndex,horses:rankIndex.horses.map(h=>({...h,index:100}))};
+ assert.equal(ctx.arcAllocationStudy_(allocationTickets,tied,{order:[1,2,3],amount:12340}).status,'rank_tie');
+ assert.equal(ctx.arcAllocationStudy_(allocationTickets,null,{order:[1,2,3],amount:12340}).status,'missing_index');
  assert.equal(firstPreTab.getLastRow(),13);assert.equal(firstFinalTab.getLastRow(),2);
  const raw=JSON.stringify(resultProjection);
  for(const forbidden of ['架空一','3連単','2-4-5','formation','signature',token])
