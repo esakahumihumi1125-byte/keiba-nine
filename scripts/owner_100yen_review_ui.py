@@ -83,6 +83,9 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <section id="factorOutcomePanel"><h2>項目別の採点検証（研究用）</h2>
 <p class="muted">上の「固定3連単とJRDB暫定着順を参考照合」と同じ成績取得で集計します。追加JRDB照会は0回。発走前の研究採点が保存された全頭一致レースのみ。1着率・連対率・3着内率は実測頭数に対する参考値で、正式100点採点やJRA公式照合ではありません。</p>
 <p id="factorOutcomeStatus" class="muted" role="status">端末の研究採点記録を確認します。</p>
+<details id="factorSampleCoveragePanel" class="arc-failure-details"><summary>検証対象の偏り・照合範囲</summary>
+<p class="muted">この端末に発走前保存した研究記録を分母に、全頭照合済みの件数を比較。JRA全開催数は分母に含めません。構成差は照合済みの割合から保存済みの割合を引いた値（ポイント）で、偏りの有無を断定する統計検定ではありません。</p>
+<div id="factorSampleCoverageRows"></div></details>
 <div id="factorOutcomeSelected"></div><div id="factorOutcomeAll"></div></section>
 <section id="drawOutcomePanel"><h2>枠・斤量の同条件研究</h2>
 <p class="muted">発走前の枠区分と同じレース内の相対斤量を、上の固定3連単の参考照合と同じJRDB成績で比較。追加照会0回。競馬場・芝ダート・距離・回り・馬場・頭数別に集計。クラス・馬の能力等は未調整で、正式採点・有利不利の断定ではありません。</p>
@@ -2291,6 +2294,58 @@ function refreshSignedCalibration(){
  $('signedCalibrationRows').replaceChildren();
  $('signedCalibrationStatus').textContent='保存記録が変わりました。署名を再確認してください。';
 }
+// Sampling coverage is descriptive only; use the same shape-checked local
+// records and exact prestart/outcome identity joins as the other study views.
+function factorSampleCoverage(prestart,rows,day=null){
+ const matched=new Set(rows.map(r=>factorIdentity(r.snapshot)));
+ const chosen=[...prestart.values()].filter(r=>day===null||r.snapshot.date===day);
+ const orderedTracks=['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'];
+ const fieldKeys=['4〜7頭','8〜11頭','12〜15頭','16〜18頭'];
+ const fieldKey=n=>fieldKeys[n<=7?0:n<=11?1:n<=15?2:3];
+ const aggregate=group=>{
+  const items=new Map();
+  for(const row of chosen){
+   const s=row.snapshot,key=group(s);
+   const c=items.get(key)??{key,saved:0,matched:0,savedHeads:0,matchedHeads:0};
+   c.saved++;c.savedHeads+=s.runnerCount;
+   if(matched.has(factorIdentity(s))){c.matched++;c.matchedHeads+=s.runnerCount;}
+   items.set(key,c);
+  }
+  return items;
+ };
+ const races=chosen.length,joined=chosen.filter(r=>matched.has(factorIdentity(r.snapshot))).length;
+ const summarize=(items,keys)=>keys.filter(k=>items.has(k)).map(k=>{
+  const c=items.get(k);
+  return {...c,coverage:c.matched/c.saved,
+   shareChange:joined?100*(c.matched/joined-c.saved/races):null};
+ });
+ const dates=aggregate(s=>s.date),tracks=aggregate(s=>s.track),fields=aggregate(s=>fieldKey(s.runnerCount));
+ return {saved:races,matched:joined,dates:summarize(dates,[...dates.keys()].sort().reverse()),
+  tracks:summarize(tracks,orderedTracks),fields:summarize(fields,fieldKeys)};
+}
+function renderFactorSampleCoverage(prestart,rows,day){
+ const host=$('factorSampleCoverageRows');
+ host.replaceChildren();
+ const rate=(n,d)=>d?(100*n/d).toFixed(1)+'%':'未集計';
+ const diff=n=>n===null?'未集計':(Math.abs(n)<.05?'0.0':(n>0?'+':'')+n.toFixed(1))+'pt';
+ for(const [label,scope] of [['選択日',day],['端末内累計',null]]){
+  const study=factorSampleCoverage(prestart,rows,scope),part=el('details',undefined,'arc-failure-row');
+  part.append(el('summary',label+'｜全頭照合 '+study.matched+'/'+study.saved+'R（'+rate(study.matched,study.saved)+'）'));
+  if(!study.saved){part.append(el('p','発走前の研究記録がありません。','muted'));host.append(part);continue;}
+  const groups=[['競馬場',study.tracks],['出走頭数',study.fields]];
+  if(scope===null)groups.push(['開催日',study.dates]);
+  for(const [heading,entries] of groups){
+   const block=el('details');block.append(el('summary',heading+'別'));
+   for(const c of entries){
+    const name=heading==='開催日'?c.key.slice(0,4)+'/'+c.key.slice(4,6)+'/'+c.key.slice(6):c.key;
+    block.append(el('p',name+'：全頭照合 '+c.matched+'/'+c.saved+'R（'+rate(c.matched,c.saved)+'）｜'+
+     c.matchedHeads+'/'+c.savedHeads+'頭｜レース構成差 '+diff(c.shareChange),'muted'));
+   }
+   part.append(block);
+  }
+  host.append(part);
+ }
+}
 function showFactorOutcomeHistory(day,note=''){
  refreshSignedCalibration();
  const node=$('factorOutcomeStatus');
@@ -2300,6 +2355,7 @@ function showFactorOutcomeHistory(day,note=''){
   const captured=[...prestart.values()].filter(r=>r.snapshot.date===compact).length;
   renderFactorOutcomeScope($('factorOutcomeSelected'),'選択日',picked);
   renderFactorOutcomeScope($('factorOutcomeAll'),'端末内の累計',rows);
+  renderFactorSampleCoverage(prestart,rows,compact);
   renderFactorWeightStudy(prestart,rows);
   renderFactorCalibrationStudy(prestart,rows);
   node.textContent='選択日：発走前保存 '+captured+'R／照合済 '+picked.length+'R／未照合 '+(captured-picked.length)+
@@ -2307,6 +2363,7 @@ function showFactorOutcomeHistory(day,note=''){
    '少数の成績から長期の精度や配点変更は判断しません。'+note;
  }catch(_){
   $('factorOutcomeSelected').replaceChildren();$('factorOutcomeAll').replaceChildren();
+  $('factorSampleCoverageRows').replaceChildren();
   $('factorWeightRows').replaceChildren();$('factorWeightStatus').textContent='研究記録を確認できません。既存記録は削除しません。';
   $('factorCalibrationRows').replaceChildren();$('factorCalibrationStatus').textContent='研究記録を確認できないため校正を保留。既存記録は変更しません。';
   node.textContent='研究採点または照合記録を読み取れません。既存記録を削除せず確認してください。';
