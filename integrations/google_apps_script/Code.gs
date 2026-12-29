@@ -1192,7 +1192,37 @@ function arcResultMailRows_(body,meta,received) {
   finish();
   return [...found.values()];
 }
-function arcResultPlan_(formation, result, off, locked) {
+// Same-budget research only. The order uses the frozen first/second/third
+// indices lexicographically; results do not determine the allocation.
+function arcAllocationUnits_(tickets, rank, cap) {
+  const score=t=>t.map(n=>rank.get(n));
+  const compare=(a,b)=>b[0]-a[0]||b[1]-a[1]||b[2]-a[2];
+  const sorted=tickets.map(t=>({ticket:t,score:score(t)})).sort((a,b)=>compare(a.score,b.score));
+  const units=sorted.map((_,i)=>Math.min(cap,Math.max(0,sorted.length-i*cap)));
+  for(let i=1;i<sorted.length;i++)
+    if(units[i-1]!==units[i]&&compare(sorted[i-1].score,sorted[i].score)===0)return null;
+  return sorted.map((row,i)=>({ticket:row.ticket,units:units[i]}));
+}
+function arcAllocationStudy_(tickets,index,result) {
+  const version='arc-same-budget-allocation-1';
+  const held=status=>({version,status,cap200:null,cap300:null});
+  if(!index||!['preday-rating-midrank-percentile-v1','final-total-midrank-percentile-v1'].includes(index.method)||
+    !Array.isArray(index.horses)||index.horses.length>18||index.horses.some(h=>!h||
+    !Number.isInteger(h.number)||h.number<1||h.number>18||!Number.isInteger(h.index)||h.index<0||h.index>100))
+    return held('missing_index');
+  const rank=new Map(index.horses.map(h=>[h.number,h.index]));
+  if(rank.size!==index.horses.length||tickets.some(t=>t.some(n=>!rank.has(n))))return held('missing_index');
+  const a=arcAllocationUnits_(tickets,rank,2),b=arcAllocationUnits_(tickets,rank,3);
+  if(!a||!b)return held('rank_tie');
+  const summary=allocation=>{
+    const match=allocation.find(row=>row.ticket.every((n,i)=>n===result.order[i]));
+    const units=match?.units||0;
+    return {points:allocation.filter(row=>row.units>0).length,candidateHit:units>0,
+      candidateReturnedYen:units*result.amount};
+  };
+  return {version,status:'compared',cap200:summary(a),cap300:summary(b)};
+}
+function arcResultPlan_(formation, result, off, locked, index = null) {
   if(!formation||![formation.first,formation.second,formation.third].every(a=>Array.isArray(a)&&a.length&&new Set(a).size===a.length&&a.every(n=>Number.isInteger(n)&&n>=1&&n<=18)))throw new Error('Invalid saved reference plan');
   // Use only horses that appear in a valid distinct-horse frozen ticket.
   // Classify locally; the outgoing projection never contains actual finish rows.
@@ -1207,7 +1237,8 @@ function arcResultPlan_(formation, result, off, locked) {
   const pool=new Set(tickets.flat()),first=new Set(tickets.map(t=>t[0]));
   const coverageReason=hit?'hit':![a,b,c].every(n=>pool.has(n))?'candidate_missing':
     !first.has(a)?'winner_missing':'order_missing';
-  return {points,status:'candidate_compared',candidateHit:hit,candidateReturnedYen:hit?result.amount:0,coverageReason};
+  return {points,status:'candidate_compared',candidateHit:hit,candidateReturnedYen:hit?result.amount:0,coverageReason,
+    allocationStudy:arcAllocationStudy_(tickets,index,result)};
 }
 function arcResultMailComparison_(day,now) {
   // Requires explicit owner opt-in. Read-only; no trigger changes or record writes.
@@ -1251,9 +1282,9 @@ function arcResultMailComparison_(day,now) {
     for(const stage of ['preday','final']){
       const s=row[stage];if(!s)continue;
       const off=Date.parse(s.scheduledOffAt),locked=Date.parse(s.lockedAt);
-      const p=arcResultPlan_(s.formation,result,off,locked);
-      // Only points, hit flag, derived return and coarse coverage reason leave GAS.
-      if(s.adaptive)p.adaptive=arcResultPlan_(s.adaptive.formation,result,off,locked);
+      const p=arcResultPlan_(s.formation,result,off,locked,s.index);
+      // Only points, hit flags, derived returns and coarse coverage/research summaries leave GAS.
+      if(s.adaptive)p.adaptive=arcResultPlan_(s.adaptive.formation,result,off,locked,s.index);
       projected[stage]=p;
     }
     output.push(projected);

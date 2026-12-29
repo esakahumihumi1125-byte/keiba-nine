@@ -3,6 +3,8 @@ import copy
 import json
 import sys
 import unittest
+import shutil
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock
@@ -11,7 +13,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from owner_mail_reference_review import (
     validate_archive_reply, read_reference_archives, review_mail_reference_batch,
     MailReferenceUnavailable, KINDS, VERSION, _coverage_reason, _pool_coverage,
-    read_mail_result_comparison,
+    read_mail_result_comparison, _allocation_units, _allocation_study, _validate_allocation_study,
 )
 from owner_mail_bridge import BRIDGE_URL, BRIDGE_TOKEN
 from owner_research79_archive_reference import ArchiveReviewChanged
@@ -63,6 +65,59 @@ def candidate(url, day, track, race):
 
 
 class MailReferenceReviewTests(unittest.TestCase):
+    def test_same_budget_study_uses_only_fixed_order_and_holds_ties(self):
+        tickets = {(1,2,3),(1,3,2),(2,1,3),(2,3,1)}
+        rank = {1:100,2:80,3:60}
+        for count in (2,3):
+            for subset in (tickets, tickets-{(2,3,1)}):
+                a = _allocation_units(subset,rank,count)
+                self.assertEqual(sum(a.values()),len(subset))
+                self.assertTrue(all(0<=v<=count for v in a.values()))
+        for ticket, expected in [([1,2,3],(24680,37020)),
+                                  ([1,3,2],(24680,12340)),
+                                  ([2,1,3],(0,0)),([4,5,6],(0,0))]:
+            result = [{"ticket":ticket,"payoutYen":12340}]
+            a = _allocation_study(tickets,rank,result)
+            self.assertEqual(a["status"],"compared")
+            values = (a["cap200"]["candidateReturnedYen"],a["cap300"]["candidateReturnedYen"])
+            self.assertEqual(values,expected)
+            hit=tuple(ticket) in tickets
+            plan={"points":4,"status":"candidate_compared","candidateHit":hit,
+                  "candidateReturnedYen":12340 if hit else 0,"allocationStudy":a}
+            _validate_allocation_study(plan)
+            self.assertNotIn("ticket",json.dumps(a))
+        self.assertEqual(_allocation_study(tickets,{1:100,2:100,3:100},result)["status"],"rank_tie")
+        self.assertEqual(_allocation_study(tickets,None,result)["status"],"missing_index")
+        self.assertEqual(_allocation_study(tickets,rank,result*2)["status"],"multiple_results")
+        study = _allocation_study(tickets,rank,[{"ticket":[1,2,3],"payoutYen":12340}])
+        plan={"points":4,"status":"candidate_compared","candidateHit":True,
+              "candidateReturnedYen":12340,"allocationStudy":study}
+        for key,value in (("points",3),("candidateReturnedYen",12341),("candidateHit",False)):
+            bad=copy.deepcopy(plan);bad["allocationStudy"]["cap200"][key]=value
+            with self.assertRaises(MailReferenceUnavailable):
+                _validate_allocation_study(bad)
+        bad=copy.deepcopy(plan);bad["allocationStudy"]["cap200"].update(candidateHit=False,candidateReturnedYen=0)
+        with self.assertRaises(MailReferenceUnavailable):
+            _validate_allocation_study(bad)
+        if shutil.which("node"):
+            from owner_100yen_review_ui import JS
+            validator=JS[JS.index("function validAllocationStudy("):JS.index("function checkedMailRow(")]
+            metric=JS[JS.index("function allocationStudyMetrics("):JS.index("function renderAllocationStudy(")]
+            harness="""
+const assert=require('node:assert/strict'),p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+"""+validator+metric+"""
+assert.equal(validAllocationStudy(p),true);
+const bad=structuredClone(p);bad.allocationStudy.cap200.candidateReturnedYen=12341;
+assert.equal(validAllocationStudy(bad),false);
+const old=structuredClone(p);delete old.allocationStudy;
+const pending={...old,status:'result_pending',candidateHit:null,candidateReturnedYen:null};
+const m=allocationStudyMetrics([{final:p},{final:old},{final:pending},{final:bad}],'final');
+assert.equal(m.n,1);assert.equal(m.count.legacy,1);assert.equal(m.count.pending,1);assert.equal(m.count.invalid,1);
+assert.deepEqual(m.stats.map(v=>v.stake),[400,400,400]);
+assert.deepEqual(m.stats.map(v=>v.returned),[12340,24680,37020]);
+"""
+            subprocess.run(["node","-e",harness],input=json.dumps(plan),text=True,capture_output=True,check=True)
+
     def test_same_result_is_read_once_and_separate_reference_returns(self):
         archives=decoded([receipt("preday")],[receipt("final")])
         probe=Mock(side_effect=candidate)
@@ -78,6 +133,7 @@ class MailReferenceReviewTests(unittest.TestCase):
         self.assertTrue(pre["candidateHit"])
         self.assertEqual(pre["coverageReason"],"hit")
         self.assertIsNone(pre["podiumCovered"],"dead heat excluded from pool counts")
+        self.assertEqual(pre["allocationStudy"]["status"],"multiple_results")
         self.assertIsNone(final["paddockOutsidePodium"])
         self.assertGreater(pre["candidateReturnedYen"],0)
         self.assertFalse(final["candidateHit"])
@@ -107,6 +163,7 @@ class MailReferenceReviewTests(unittest.TestCase):
             read=lambda *a,**k:archives,resolve=links,probe=probe)
         pre,final=(report["races"][0][s] for s in ("preday","final"))
         self.assertEqual((pre["podiumCovered"],final["podiumCovered"]),(3,0))
+        self.assertEqual(pre["allocationStudy"]["status"],"missing_index")
         self.assertIsNone(pre["paddockOutsidePodium"])
         self.assertEqual(final["paddockOutsidePodium"],[7])
         self.assertEqual(archives,before)
@@ -282,6 +339,15 @@ class MailReferenceReviewTests(unittest.TestCase):
         self.assertFalse(result["officialJraVerified"])
         self.assertFalse(result["settlementReady"])
         self.assertEqual(result["races"][0]["preday"]["candidateReturnedYen"],12340)
+        modern=copy.deepcopy(raw)
+        modern["races"][0]["preday"]["allocationStudy"]=_allocation_study(
+            {(1,2,3),(1,3,2),(2,1,3),(2,3,1)},{1:100,2:80,3:60},
+            [{"ticket":[1,2,3],"payoutYen":12340}])
+        self.assertEqual(check(modern)["races"][0]["preday"]["allocationStudy"]["cap300"]["candidateReturnedYen"],37020)
+        for field,value in (("rawFinish",[1,2,3]),("status","bogus")):
+            bad=copy.deepcopy(modern);bad["races"][0]["preday"]["allocationStudy"][field]=value
+            with self.assertRaises(MailReferenceUnavailable):
+                check(bad)
         # Old GAS replies remain valid; new replies may add only a coarse label.
         for reason,hit in (("hit",True),("candidate_missing",False),
                            ("winner_missing",False),("order_missing",False)):

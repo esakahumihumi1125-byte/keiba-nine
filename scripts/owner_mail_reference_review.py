@@ -181,6 +181,8 @@ def validate_archive_reply(raw, stage, day, *, now):
                     raise MailReferenceUnavailable("Invalid final index timestamp")
         record = {"track":s["track"], "race":s["race"], "lockedAt":locked,
                   "off":off,"tickets":tickets,"signature":item["signature"]}
+        if "index" in s:
+            record["rankIndex"] = {h["number"]: h["index"] for h in s["index"]["horses"]}
         if final:
             record["paddock"] = tuple(s["paddock"])
         if "adaptive" in s:
@@ -248,6 +250,85 @@ def _pool_coverage(candidate, tickets, paddock=None):
     covered = len(podium & pool)
     outside = sorted((podium & set(paddock)) - pool) if paddock is not None else None
     return covered, outside
+
+
+ALLOCATION_VERSION = "arc-same-budget-allocation-1"
+
+
+def _allocation_units(tickets, rank, cap):
+    """Fixed hypothetical concentration with an exact 100-yen-unit budget.
+
+    Lexicographic archived index of first/second/third; no result or odds
+    enters the allocation. A score tie across different unit counts is held
+    rather than broken by a horse number or the realized result.
+    """
+    ordered = sorted(tickets, key=lambda t: tuple(rank[n] for n in t), reverse=True)
+    units = [min(cap, max(0, len(ordered)-i*cap)) for i in range(len(ordered))]
+    for i in range(1, len(ordered)):
+        if (units[i-1] != units[i] and
+                tuple(rank[n] for n in ordered[i-1]) == tuple(rank[n] for n in ordered[i])):
+            return None
+    return dict(zip(ordered, units))
+
+
+def _allocation_study(tickets, rank, podiums):
+    # Called only on an ordinary, already checked result. No archived plan
+    # is changed; only derived counts and hypothetical returns leave memory.
+    def held(reason):
+        return {"version": ALLOCATION_VERSION, "status": reason,
+                "cap200": None, "cap300": None}
+    if len(podiums) != 1:
+        return held("multiple_results")
+    if rank is None or any(n not in rank for t in tickets for n in t):
+        return held("missing_index")
+    allocations = [_allocation_units(tickets, rank, cap) for cap in (2, 3)]
+    if any(a is None for a in allocations):
+        return held("rank_tie")
+    result = podiums[0]
+    target, payout = tuple(result["ticket"]), result["payoutYen"]
+    def summary(a):
+        count = a.get(target, 0)
+        return {"points": sum(v > 0 for v in a.values()),
+                "candidateHit": count > 0, "candidateReturnedYen": count*payout}
+    return {"version": ALLOCATION_VERSION, "status": "compared",
+            "cap200": summary(allocations[0]), "cap300": summary(allocations[1])}
+
+
+def _validate_allocation_study(plan, *, allow_multiple=False):
+    # Old GAS replies intentionally remain supported. No raw result/odds or
+    # inferred allocation is accepted from an arbitrary client.
+    if "allocationStudy" not in plan:
+        return
+    a = plan["allocationStudy"]
+    held = ("missing_index", "rank_tie", "multiple_results") if allow_multiple else ("missing_index", "rank_tie")
+    if (type(a) is not dict or set(a) != {"version", "status", "cap200", "cap300"}
+            or a["version"] != ALLOCATION_VERSION or a["status"] not in ("compared", *held)
+            or plan["status"] != "candidate_compared"):
+        raise MailReferenceUnavailable("Invalid allocation study")
+    if a["status"] != "compared":
+        if a["cap200"] is not None or a["cap300"] is not None:
+            raise MailReferenceUnavailable("Invalid held allocation")
+        return
+    for key, cap in (("cap200", 2), ("cap300", 3)):
+        v = a[key]
+        if (type(v) is not dict or set(v) != {"points", "candidateHit", "candidateReturnedYen"}
+                or type(v["points"]) is not int or v["points"] != (plan["points"]+cap-1)//cap
+                or type(v["candidateHit"]) is not bool or type(v["candidateReturnedYen"]) is not int
+                or v["candidateReturnedYen"] < 0
+                or v["candidateHit"] != (v["candidateReturnedYen"] > 0)):
+            raise MailReferenceUnavailable("Invalid allocation result")
+        if v["candidateHit"]:
+            base = plan["candidateReturnedYen"]
+            if (not plan["candidateHit"] or not base or v["candidateReturnedYen"] % base
+                    or not 1 <= v["candidateReturnedYen"]//base <= cap):
+                raise MailReferenceUnavailable("Inconsistent equal-budget return")
+    if plan["candidateHit"]:
+        base = plan["candidateReturnedYen"]
+        pair = tuple(a[k]["candidateReturnedYen"]//base for k in ("cap200","cap300"))
+        possible = {tuple(min(cap,max(0,plan["points"]-i*cap)) for cap in (2,3))
+                    for i in range(plan["points"])}
+        if pair not in possible:
+            raise MailReferenceUnavailable("Inconsistent same-ticket allocation")
 
 
 def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=None,
@@ -359,12 +440,16 @@ def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=N
                 row[stage].update(status="candidate_compared",candidateHit=matched>0,
                                   candidateReturnedYen=amount,
                                   coverageReason=_coverage_reason(candidate,r["tickets"],matched),
-                                  podiumCovered=covered,paddockOutsidePodium=outside)
+                                  podiumCovered=covered,paddockOutsidePodium=outside,
+                                  allocationStudy=_allocation_study(r["tickets"],r.get("rankIndex"),
+                                      candidate["trifectaCandidates"]))
                 if "adaptiveTickets" in r:
                     alt_matched, alt_amount = _comparison(candidate,day,*k,r["adaptiveTickets"])
                     row[stage]["adaptive"].update(status="candidate_compared",
                         candidateHit=alt_matched>0,candidateReturnedYen=alt_amount,
-                         coverageReason=_coverage_reason(candidate,r["adaptiveTickets"],alt_matched))
+                         coverageReason=_coverage_reason(candidate,r["adaptiveTickets"],alt_matched),
+                        allocationStudy=_allocation_study(r["adaptiveTickets"],r.get("rankIndex"),
+                            candidate["trifectaCandidates"]))
             except (JraPublicProbeError,ValueError,TypeError):
                 continue
     # A pending or unavailable official source affects both sealed plans.
@@ -420,7 +505,7 @@ def read_mail_result_comparison(settings, day, *, now=None, opener=urlopen):
         keys={"points","status","candidateHit","candidateReturnedYen"}
         # Older GAS deployments return only the original fields. New ones
         # may add a coarse category, never raw finish order or source data.
-        allowed=keys | {"coverageReason"} | ({"adaptive"} if outer else set())
+        allowed=keys | {"coverageReason","allocationStudy"} | ({"adaptive"} if outer else set())
         if (type(p) is not dict or not keys <= set(p) <= allowed
                 or type(p["points"]) is not int or not 1<=p["points"]<=48
                 or p["status"] not in ("candidate_compared","result_pending")):
@@ -441,6 +526,7 @@ def read_mail_result_comparison(settings, day, *, now=None, opener=urlopen):
             if ((compared and reason not in allowed_reasons)
                     or (not compared and reason is not None)):
                 raise MailReferenceUnavailable("Invalid result mail coverage reason")
+        _validate_allocation_study(p)
         if outer:
             if "adaptive" in p:
                 validate_plan(p["adaptive"])
