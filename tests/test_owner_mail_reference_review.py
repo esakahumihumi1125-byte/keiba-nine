@@ -14,6 +14,7 @@ from owner_mail_reference_review import (
     validate_archive_reply, read_reference_archives, review_mail_reference_batch,
     MailReferenceUnavailable, KINDS, VERSION, _coverage_reason, _pool_coverage,
     read_mail_result_comparison, _allocation_units, _allocation_study, _validate_allocation_study,
+    read_allocation_readiness,
 )
 from owner_mail_bridge import BRIDGE_URL, BRIDGE_TOKEN
 from owner_research79_archive_reference import ArchiveReviewChanged
@@ -65,6 +66,46 @@ def candidate(url, day, track, race):
 
 
 class MailReferenceReviewTests(unittest.TestCase):
+    def test_allocation_readiness_is_authenticated_capability_only(self):
+        settings={"KEIBA_RENDER_PRIVATE_ONLY":"1",BRIDGE_URL:
+            "https://script.google.com/macros/s/AKfycABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmno/exec",
+            BRIDGE_TOKEN:"synthetic-token-0123456789ABCDEFG"}
+        calls=[]
+        class Response:
+            def __init__(self,data):self.data=data
+            def __enter__(self):return self
+            def __exit__(self,*_):return False
+            def read(self,n):
+                self.limit=n
+                return json.dumps(self.data).encode()
+        def check(data):
+            def open_once(req,timeout):
+                calls.append(json.loads(req.data))
+                self.assertEqual(timeout,8)
+                self.assertEqual(req.full_url,settings[BRIDGE_URL])
+                return Response(data)
+            return read_allocation_readiness(settings,opener=open_once)
+        self.assertEqual(read_allocation_readiness({},opener=lambda *_:self.fail("no request"))["status"],"not_configured")
+        value={"ok":True,"schema":"arc-allocation-readiness-v1",
+               "allocationVersion":"arc-same-budget-allocation-1",
+               "resultMailEnabled":True,"gmailReads":0,"archiveReads":0,"writes":0}
+        ready=check(value)
+        self.assertEqual(ready["status"],"ready")
+        self.assertTrue(ready["resultMailEnabled"])
+        self.assertEqual(ready["bridgeRequests"],1)
+        self.assertEqual(calls,[{"action":"allocation_readiness","token":settings[BRIDGE_TOKEN]}])
+        self.assertEqual(check({**value,"resultMailEnabled":False})["status"],"review_disabled")
+        for bad in ({"ok":False},{**value,"allocationVersion":"unknown"},
+                    {**value,"resultMailEnabled":1},{**value,"gmailReads":1},
+                    {**value,"archiveReads":False},{**value,"token":"unsafe"}):
+            result=check(bad)
+            self.assertEqual(result["status"],"unconfirmed")
+            self.assertIsNone(result["allocationVersion"])
+            self.assertIsNone(result["resultMailEnabled"])
+            self.assertIsNone(result["gmailReads"])
+            self.assertNotIn(settings[BRIDGE_TOKEN],json.dumps(result))
+            self.assertNotIn(settings[BRIDGE_URL],json.dumps(result))
+
     def test_same_budget_study_uses_only_fixed_order_and_holds_ties(self):
         tickets = {(1,2,3),(1,3,2),(2,1,3),(2,3,1)}
         rank = {1:100,2:80,3:60}
