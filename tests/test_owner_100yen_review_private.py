@@ -75,9 +75,13 @@ class Owner100YenPageTests(unittest.TestCase):
         self.assertIn("keiba-nine-owner-server-receipts-v1", js)
         self.assertIn("/api/owner-100yen-verify-receipts", js)
         # Existing predictions and settlement records remain read-only.
-        # Only the separately versioned research outcome store may be
-        # appended on an explicit signed result comparison (not page load).
-        self.assertEqual(js.count("localStorage.setItem"), 8)
+        # Only the separately versioned research outcome / anonymous day
+        # aggregate stores may be appended on explicit signed result comparison.
+        self.assertEqual(js.count("localStorage.setItem"), 9)
+        self.assertIn('id="factorContributionArchivePanel"', page)
+        self.assertIn("const FACTOR_CONTRIBUTION_ARCHIVE_KEY='keiba-nine-owner-factor-contribution-days-v1';", js)
+        self.assertEqual(js.count("localStorage.setItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY,raw)"), 1)
+        self.assertIn("/api/owner-factor-contribution-archive-verify", js)
         self.assertIn("localStorage.setItem(JRA_FACTOR_REF_KEY,raw)", js)
         self.assertIn("localStorage.setItem(ROTATION_RESULT_KEY,raw)", js)
         self.assertNotIn("localStorage.setItem(ROTATION_LOCK_KEY", js)
