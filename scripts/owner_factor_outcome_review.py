@@ -106,6 +106,85 @@ def _validate(snap, prestart, signature):
     return snap["date"], snap["track"], snap["race"]
 
 
+# Fixed scopes on the saved research-6 contribution units. Never reweight
+# old receipts or estimate joint performance from marginal outcome counts.
+CONTRIBUTION_SCOPES = {
+    "core2": ("training", "recent"),
+    "major5": ("training", "recent", "course_distance", "pace", "ground"),
+    "research7": ("training", "recent", "course_distance", "pace", "ground",
+                  "jockey_stable", "rotation"),
+}
+CONTRIBUTION_MIN_RACES = 10
+
+
+def _agreement(scores, finish, limit):
+    """Race-equal ordering of positive vs negative runners; ties get half."""
+    positives = [n for n, p in finish.items() if p <= limit]
+    negatives = [n for n, p in finish.items() if p > limit]
+    pairs = len(positives) * len(negatives)
+    good = tied = 0
+    for a in positives:
+        for b in negatives:
+            good += scores[a] > scores[b]
+            tied += scores[a] == scores[b]
+    return (good + tied / 2) / pairs, tied / pairs
+
+
+def _contribution_accumulator():
+    out = {}
+    for scope, keys in CONTRIBUTION_SCOPES.items():
+        models = {"combined": keys}
+        models.update({"single_" + k: (k,) for k in keys})
+        models.update({"without_" + k: tuple(x for x in keys if x != k) for k in keys})
+        out[scope] = {"raceCount": 0, "gradeHoldCount": 0,
+                      "models": {k: {"win": [0., 0.], "top3": [0., 0.]}
+                                 for k in models}, "definitions": models}
+    return out
+
+
+def _accumulate_contribution(acc, original, finish):
+    # Called only after signed prestart verification and exact, complete
+    # provisional roster / finish validation. All scope models use the SAME R.
+    horses = original["horses"]
+    for scope, keys in CONTRIBUTION_SCOPES.items():
+        target = acc[scope]
+        indices = {key: FACTORS.index(key) for key in keys}
+        if any(h["slots"][i][1] is None for h in horses for i in indices.values()):
+            target["gradeHoldCount"] += 1
+            continue
+        target["raceCount"] += 1
+        for model, factors in target["definitions"].items():
+            scores = {h["number"]: sum(h["slots"][indices[k]][1] for k in factors)
+                      for h in horses}
+            for event, limit in (("win", 1), ("top3", 3)):
+                agreement, tied = _agreement(scores, finish, limit)
+                cell = target["models"][model][event]
+                cell[0] += agreement
+                cell[1] += tied
+
+
+def _contribution_report(acc, observed_count):
+    scopes = []
+    for scope, keys in CONTRIBUTION_SCOPES.items():
+        group = acc[scope]
+        n = group["raceCount"]
+        show = n >= CONTRIBUTION_MIN_RACES
+        scopes.append({"scope": scope, "factorKeys": list(keys),
+                       "raceCount": n, "gradeHoldCount": group["gradeHoldCount"],
+                       "ratesShown": show,
+                       "models": {model: {event: (
+                           {"agreement": round(v[0]/n, 8), "tieRate": round(v[1]/n, 8)}
+                           if show else None) for event, v in events.items()}
+                           for model, events in group["models"].items()}})
+    return {"version": "owner-factor-contribution-study-1",
+            "policyVersion": OWNER_FORMAL_POLICY_VERSION,
+            "observedRaceCount": observed_count, "minRaces": CONTRIBUTION_MIN_RACES,
+            "scopeResults": scopes, "sameRaceSample": True, "equalRaceWeight": True,
+            "tiesHalfCredit": True, "researchOnly": True, "officialJraVerified": False,
+            "formalScoreReady": False, "additionalProviderReads": 0,
+            "outcomeStorageChanged": False, "calibrated": False}
+
+
 def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count):
     current = _stamp(now)
     if (type(source_read_count) is not int or source_read_count not in (0,1)
@@ -114,6 +193,7 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
     originals = verify_factor_captures(receipts, secret, day)
     groups = _provider_groups(rows, day)
     observations = []
+    contribution = _contribution_accumulator()
     pending = dict.fromkeys(PENDING_REASONS, 0)
     for original, receipt in zip(originals, receipts):
         group = groups.get((original["track"], original["race"]))
@@ -139,6 +219,7 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
             pending["finishIncomplete"] += 1
             continue
         finish = {horse: place for place,horse in group["places"].items()}
+        _accumulate_contribution(contribution, original, finish)
         counts = [[[0,0,0,0] for band in BANDS] for _ in FACTORS]
         for h in original["horses"]:
             place = finish[h["number"]]
@@ -160,6 +241,7 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
         "raceCount":len(originals), "observedRaceCount":len(observations),
         "pendingRaceCount":len(originals)-len(observations),
         "pendingReasonCounts":pending,
+        "factorContributionStudy":_contribution_report(contribution, len(observations)),
         "receipts": observations, "researchOnly":True, "officialJraVerified":False,
         "formalScoreReady":False, "actualPurchase":False,
         "additionalProviderReads":0, "sourceReadCount":source_read_count}
