@@ -442,6 +442,10 @@ JRDBはJRA公式から独立した結果確認ではないので、表示は暫�
 <details id="autoFactorCaptureCoverage"><summary>開催日別・発走前採点の保存状況</summary>
 <p id="autoFactorCaptureRaceCoverage" class="muted">取得資料との比較は未確認です。</p>
 <p id="autoFactorCaptureCoverageRows" class="muted" style="white-space:pre-line">保存済みの研究採点は未確認です。</p>
+<details id="autoFactorRaceCompleteness"><summary>レース別・研究採点の不足項目</summary>
+<p id="autoFactorRaceCompletenessStatus" class="muted" role="status">保存済みの研究採点は未確認です。</p>
+<p class="muted">対象7項目と、現行の研究採点に未統合の3項目（血統・枠斤量・馬体重）を区別します。7項目の充足は正式10項目採点の完成を意味しません。</p>
+<p id="autoFactorRaceCompletenessRows" class="muted" style="white-space:pre-line"></p></details>
 <p class="muted">全頭評価が揃ったRを優先して精度を検証します。未評価は0点に換算しません。ここでは端末内の初回記録の形式のみ確認し、署名の再確認は上のボタンで行います。正式採点・JRA公式照合・配点変更ではありません。</p></details>
 <p id="autoDrawLockStatus" class="muted" role="status">枠・斤量の発走前研究は未保存。</p>
 <p id="autoRotationStudyStatus" class="muted" role="status">ローテーション研究は未保存。</p>
@@ -5986,6 +5990,9 @@ const FACTOR_OBS_STORAGE='keiba-nine-owner-factor-observations-v1';
 const FACTOR_OBS_KEYS=['training','recent','course_distance','pace','ground','pedigree',
  'draw_weight','jockey_stable','rotation','body_condition'];
 const FACTOR_OBS_WEIGHTS=[30,3,17,17,12,6,3,10,1,1];
+const FACTOR_OBS_NAMES=['調教','近走','コース・距離','展開・脚質','馬場','血統','枠・斤量','騎手・厩舎','ローテーション','馬体重'];
+const FACTOR_OBS_UNMODELED=[5,6,9];
+const FACTOR_OBS_MODELED=FACTOR_OBS_KEYS.map((_,i)=>i).filter(i=>!FACTOR_OBS_UNMODELED.includes(i));
 let factorObservationSeq=0;
 function validateFactorObservation(receipt){
  const p=receipt?.snapshot;
@@ -6021,7 +6028,7 @@ function validateFactorObservation(receipt){
    if(!Array.isArray(slot)||slot.length!==2)throw Error('項目形式不正');
    const [grade,units]=slot;
    if(grade==='未評価'){if(units!==null)throw Error('未評価点数不正');continue;}
-   if([5,6,9].includes(j)||!['S','A','B','C'].includes(grade)||
+   if(FACTOR_OBS_UNMODELED.includes(j)||!['S','A','B','C'].includes(grade)||
       !Number.isInteger(units)||units<0||units>weight*10000||
       (j<2&&units!==Math.floor(({S:3,A:2,B:1,C:0})[grade]*weight/3)*10000))
     throw Error('研究点数不正');
@@ -6047,9 +6054,8 @@ function savedFactorObservations(day){
  return {all,selected,ids};
 }
 function factorCaptureCoverage(selected){
- const names=['調教','近走','コース・距離','展開・脚質','馬場','血統','枠・斤量','騎手・厩舎','ローテーション','馬体重'];
  const heads=selected.reduce((n,r)=>n+r.snapshot.runnerCount,0);
- return {heads,races:selected.length,factors:names.map((name,j)=>{
+ return {heads,races:selected.length,factors:FACTOR_OBS_NAMES.map((name,j)=>{
   let assessed=0,complete=0,partial=0,missing=0;
   for(const {snapshot:p} of selected){
    const n=p.horses.filter(h=>h.slots[j][0]!=='未評価').length;
@@ -6061,12 +6067,41 @@ function factorCaptureCoverage(selected){
   return {name,assessed,complete,partial,missing};
  })};
 }
+// Descriptive presence of the seven modeled slots, not grade magnitude or formal scores.
+function factorRaceCompleteness(selected){
+ const tracks=['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'];
+ const rows=selected.map(({snapshot:p})=>{
+  const counts=FACTOR_OBS_MODELED.map(j=>({
+   name:FACTOR_OBS_NAMES[j],missing:p.horses.filter(h=>h.slots[j][0]==='未評価').length
+  }));
+  const fullHeads=p.horses.filter(h=>FACTOR_OBS_MODELED.every(j=>h.slots[j][0]!=='未評価')).length;
+  const possible=p.runnerCount*FACTOR_OBS_MODELED.length;
+  const assessed=possible-counts.reduce((n,c)=>n+c.missing,0);
+  return {track:p.track,race:p.race,heads:p.runnerCount,fullHeads,possible,assessed,gaps:counts.filter(c=>c.missing>0)};
+ }).sort((a,b)=>tracks.indexOf(a.track)-tracks.indexOf(b.track)||a.race-b.race);
+ return {rows,heads:rows.reduce((n,r)=>n+r.heads,0),possible:rows.reduce((n,r)=>n+r.possible,0),
+  assessed:rows.reduce((n,r)=>n+r.assessed,0),fullHeads:rows.reduce((n,r)=>n+r.fullHeads,0),
+  fullRaces:rows.filter(r=>r.fullHeads===r.heads).length};
+}
+function renderFactorRaceCompleteness(selected){
+ const status=$('autoFactorRaceCompletenessStatus'),host=$('autoFactorRaceCompletenessRows');
+ host.textContent='';
+ const report=factorRaceCompleteness(selected);
+ if(!report.rows.length){status.textContent='この日の初回研究採点は未保存です。';return;}
+ status.textContent='研究対象7項目：評価済 '+report.assessed+'/'+report.possible+'枠｜7項目揃い '+report.fullHeads+'/'+report.heads+'頭・全頭揃い '+report.fullRaces+'/'+report.rows.length+'R';
+ host.textContent=report.rows.map(r=>r.track+r.race+'R：評価済 '+r.assessed+'/'+r.possible+'枠｜7項目揃い '+r.fullHeads+'/'+r.heads+'頭\n  '+(r.gaps.length?'未評価：'+r.gaps.map(g=>g.name+' '+g.missing+'頭').join('・'):'対象7項目の未評価なし')).join('\n\n');
+}
+function clearFactorRaceCompleteness(){
+ $('autoFactorRaceCompletenessStatus').textContent='研究採点の不足項目を確認できません。';
+ $('autoFactorRaceCompletenessRows').textContent='';
+}
 function showSavedFactorObservations(day,data=null){
  const btn=$('autoFactorCaptureVerify'),status=$('autoFactorCaptureStatus');
  const coverageNode=$('autoFactorCaptureCoverageRows'),raceNode=$('autoFactorCaptureRaceCoverage');
  try{
   const {selected}=savedFactorObservations(day);
   const coverage=factorCaptureCoverage(selected),horses=coverage.heads;
+  renderFactorRaceCompleteness(selected);
   const slots=coverage.factors.reduce((sum,f)=>sum+f.assessed,0);
   btn.disabled=!selected.length;
   status.textContent=selected.length?
@@ -6099,6 +6134,7 @@ function showSavedFactorObservations(day,data=null){
   btn.disabled=true;status.textContent='研究採点を読み取れません。保存済み記録を消さずに確認してください。';
   coverageNode.textContent='研究採点の保存状況を確認できません。';
   raceNode.textContent='取得資料との比較は保留です。';
+  clearFactorRaceCompleteness();
  }
 }
 function saveFactorObservations(data,day){
@@ -10129,6 +10165,7 @@ $('autoRun').onclick=async()=>{
    $('autoFactorCaptureStatus').textContent='研究採点の初回固定に失敗。既存予想記録は変更していません。';
    $('autoFactorCaptureCoverageRows').textContent='今回の保存状況は確認できません。';
    $('autoFactorCaptureRaceCoverage').textContent='今回の取得資料との比較は保留です。';
+   clearFactorRaceCompleteness();
    $('autoFactorCaptureVerify').disabled=true;
   }
   try{saveDrawLocks(body,day);}
