@@ -1535,30 +1535,58 @@ function factorLocalList(key,limit){
  if(!Array.isArray(rows)||rows.length>360)throw Error('研究記録の件数不正');
  return rows;
 }
+// Match the server's research-6 receipt shape before admitting a local record.
+// Shape verification is not HMAC verification; the signed server check is separate.
+function factorReceiptTime(value){
+ return typeof value==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN;
+}
 function factorPrestartIndex(){
  const rows=factorLocalList(FACTOR_PRESTART_KEY,1500000),map=new Map();
+ const weights=[30,3,17,17,12,6,3,10,1,1];
  for(const item of rows){
   const s=item?.snapshot;
-  if(!s||s.version!=='owner-factor-observation-lock-1'||s.policyVersion!=='research-6'||
+  if(!s||Object.keys(item).sort().join(',')!=='signature,snapshot'||
+     Object.keys(s).sort().join(',')!==
+      'actualPurchase,capturedAt,date,factorKeys,formalScoreReady,horses,officialJraVerified,policyVersion,race,researchOnly,runnerCount,scheduledOffAt,sourceKind,status,track,version'||
+     s.version!=='owner-factor-observation-lock-1'||s.policyVersion!=='research-6'||
      s.sourceKind!=='same-request-seven-factor-research'||
-     s.researchOnly!==true||s.formalScoreReady!==false||s.officialJraVerified!==false||
-     s.actualPurchase!==false||!/^20\d{6}$/.test(s.date)||
+     !['partial','partial_held'].includes(s.status)||s.researchOnly!==true||
+     s.formalScoreReady!==false||s.officialJraVerified!==false||
+     s.actualPurchase!==false||typeof s.date!=='string'||!/^20\d{6}$/.test(s.date)||
      !['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉'].includes(s.track)||
      !Number.isInteger(s.race)||s.race<1||s.race>12||
      typeof item.signature!=='string'||!/^[a-f0-9]{64}$/.test(item.signature)||
      JSON.stringify(s.factorKeys)!==JSON.stringify(FACTOR_OUTCOME_FACTORS)||
      !Number.isInteger(s.runnerCount)||s.runnerCount<4||s.runnerCount>18||
-     !Array.isArray(s.horses)||s.horses.length!==s.runnerCount||
-     !Number.isFinite(Date.parse(s.capturedAt))||!Number.isFinite(Date.parse(s.scheduledOffAt))||
-     Date.parse(s.capturedAt)>=Date.parse(s.scheduledOffAt))
+     !Array.isArray(s.horses)||s.horses.length!==s.runnerCount)
    throw Error('発走前研究採点の形式不正');
-  const nums=new Set();
+  const captured=factorReceiptTime(s.capturedAt),off=factorReceiptTime(s.scheduledOffAt);
+  if(!Number.isFinite(captured)||!Number.isFinite(off)||captured>=off||off-captured>7*86400000||
+     new Date(off).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).replaceAll('-','')!==s.date)
+   throw Error('発走前研究採点の日時不正');
+  let last=0;
   for(const h of s.horses){
-   if(!Number.isInteger(h?.number)||h.number<1||h.number>18||nums.has(h.number)||
-      !Array.isArray(h.slots)||h.slots.length!==10||
-      h.slots.some(x=>!Array.isArray(x)||x.length!==2||!FACTOR_OUTCOME_BANDS.includes(x[0])))
+   if(!h||Object.keys(h).sort().join(',')!=='number,slots'||
+      !Number.isInteger(h.number)||h.number<=last||h.number>18||
+      !Array.isArray(h.slots)||h.slots.length!==10)
     throw Error('研究採点の馬番・項目不正');
-   nums.add(h.number);
+   last=h.number;
+   let assessed=0;
+   for(let j=0;j<10;j++){
+    const slot=h.slots[j],weight=weights[j];
+    if(!Array.isArray(slot)||slot.length!==2)throw Error('研究採点の項目形式不正');
+    const [grade,units]=slot;
+    if(grade==='未評価'){
+     if(units!==null)throw Error('未評価は点数なし');
+     continue;
+    }
+    if([5,6,9].includes(j)||!['S','A','B','C'].includes(grade)||
+       !Number.isInteger(units)||units<0||units>weight*10000||
+       (j<2&&units!==Math.floor(({S:3,A:2,B:1,C:0})[grade]*weight/3)*10000))
+     throw Error('研究採点の点数不正');
+    assessed+=weight;
+   }
+   if(assessed<30||assessed>90)throw Error('評価済み配点不正');
   }
   const id=factorIdentity(s);
   if(map.has(id))throw Error('研究採点重複');
@@ -1576,8 +1604,9 @@ function validateFactorOutcome(item,prestart){
     s.researchOnly!==true||s.officialJraVerified!==false||s.formalScoreReady!==false||
     s.actualPurchase!==false||s.prestartSignature!==original.signature||
     typeof item.signature!=='string'||!/^[a-f0-9]{64}$/.test(item.signature)||
-    s.runnerCount!==p.runnerCount||!Number.isFinite(Date.parse(s.observedAt))||
-    Date.parse(s.observedAt)<Date.parse(p.scheduledOffAt)||
+    s.date!==p.date||s.track!==p.track||s.race!==p.race||
+    s.runnerCount!==p.runnerCount||!Number.isFinite(factorReceiptTime(s.observedAt))||
+    factorReceiptTime(s.observedAt)<factorReceiptTime(p.scheduledOffAt)||
     JSON.stringify(s.factorKeys)!==JSON.stringify(FACTOR_OUTCOME_FACTORS)||
     JSON.stringify(s.bands)!==JSON.stringify(FACTOR_OUTCOME_BANDS)||
     !Array.isArray(s.counts)||s.counts.length!==10)
