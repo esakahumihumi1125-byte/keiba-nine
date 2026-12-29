@@ -86,7 +86,10 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <details id="factorSampleCoveragePanel" class="arc-failure-details"><summary>検証対象の偏り・照合範囲</summary>
 <p class="muted">この端末に発走前保存した研究記録を分母に、全頭照合済みの件数を比較。JRA全開催数は分母に含めません。構成差は照合済みの割合から保存済みの割合を引いた値（ポイント）で、偏りの有無を断定する統計検定ではありません。</p>
 <div id="factorSampleCoverageRows"></div></details>
-<div id="factorOutcomeSelected"></div><div id="factorOutcomeAll"></div></section>
+<div id="factorOutcomeSelected"></div><div id="factorOutcomeAll"></div>
+<details id="factorContributionPanel" class="arc-failure-details"><summary>評価項目を1つずつ外した比較（今回照合のみ）</summary>
+<p class="muted">発走前に固定したresearch-6の研究点で、全頭評価済みの同一Rを2・5・7項目別に比較。全項目合計と単独・1項目除外を比較します。1着馬／3着内馬とその他の馬との評価順一致（各R等重み、同点は半分）。10R未満は数値保留。今回のJRDB暫定成績だけの記述比較・正式配点や最適化ではありません。旧保存成績の周辺集計から馬別結果を逆算しません。追加取得・新規保存なし。</p>
+<div id="factorContributionRows"><p class="muted">次の通常照合時に結果を表示します。</p></div></details></section>
 <section id="drawOutcomePanel"><h2>枠・斤量の同条件研究</h2>
 <p class="muted">発走前の枠区分と同じレース内の相対斤量を、上の固定3連単の参考照合と同じJRDB成績で比較。追加照会0回。競馬場・芝ダート・距離・回り・馬場・頭数別に集計。クラス・馬の能力等は未調整で、正式採点・有利不利の断定ではありません。</p>
 <p id="drawOutcomeStatus" class="muted" role="status">この端末の枠・斤量研究記録を確認します。</p><div id="drawOutcomeGroups"></div><details id="drawCalibrationPanel" class="arc-failure-details"><summary>枠・斤量の後日検証（署名確認）</summary>
@@ -2348,6 +2351,8 @@ function renderFactorSampleCoverage(prestart,rows,day){
 }
 function showFactorOutcomeHistory(day,note=''){
  refreshSignedCalibration();
+ const contribution=$('factorContributionRows');
+ if(contribution){contribution.replaceChildren();contribution.append(el('p','次の通常照合時に結果を表示します。','muted'));}
  const node=$('factorOutcomeStatus');
  try{
   const prestart=factorPrestartIndex(),{rows}=factorOutcomeHistory(prestart),compact=day.replaceAll('-','');
@@ -2386,6 +2391,58 @@ function factorPendingReasonNote(result){
  const parts=reasons.filter(([k])=>counts[k]>0).map(([k,label])=>label+' '+counts[k]+'R');
  return parts.length?' 保留内訳：'+parts.join('／')+'。':'';
 }
+// Read-only current-response summary. Never change or reject existing
+// outcome receipt writes because this optional research extension is absent.
+function renderFactorContribution(result){
+ const host=$('factorContributionRows');
+ if(!host)return;
+ host.replaceChildren();
+ try{
+  const v=result.factorContributionStudy;
+  if(!v){host.append(el('p','旧形式の照合結果：組合せ比較は未集計です。','muted'));return;}
+  const keysByScope=[['core2',[0,1]],['major5',[0,1,2,3,4]],['research7',[0,1,2,3,4,7,8]]];
+  if(v.version!=='owner-factor-contribution-study-1'||v.policyVersion!=='research-6'||
+     v.observedRaceCount!==result.observedRaceCount||v.minRaces!==10||
+     v.sameRaceSample!==true||v.equalRaceWeight!==true||v.tiesHalfCredit!==true||
+     v.researchOnly!==true||v.officialJraVerified!==false||v.formalScoreReady!==false||
+     v.additionalProviderReads!==0||v.outcomeStorageChanged!==false||v.calibrated!==false||
+     !Array.isArray(v.scopeResults)||v.scopeResults.length!==3)throw Error('研究比較の形式不正');
+  const sections=[];
+  for(const [j,[scope,indices]] of keysByScope.entries()){
+   const g=v.scopeResults[j],keys=indices.map(i=>FACTOR_OUTCOME_FACTORS[i]);
+   if(!g||g.scope!==scope||JSON.stringify(g.factorKeys)!==JSON.stringify(keys)||
+     !Number.isInteger(g.raceCount)||g.raceCount<0||!Number.isInteger(g.gradeHoldCount)||
+     g.gradeHoldCount<0||g.raceCount+g.gradeHoldCount!==v.observedRaceCount||
+     g.ratesShown!==(g.raceCount>=10)||!g.models||typeof g.models!=='object')
+    throw Error('共通R数不正');
+   const models=['combined',...keys.map(k=>'single_'+k),...keys.map(k=>'without_'+k)];
+   if(Object.keys(g.models).sort().join(',')!==models.slice().sort().join(','))throw Error('モデル形式不正');
+   for(const model of models)for(const event of ['win','top3']){
+    const m=g.models[model]?.[event];
+    if(g.ratesShown?(!m||![m.agreement,m.tieRate].every(x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1)||
+         m.agreement<m.tieRate/2-1e-8||m.agreement>1-m.tieRate/2+1e-8):m!==null)
+     throw Error('一致度不正');
+   }
+   const part=el('div',undefined,'arc-failure-row');
+   part.append(el('h3',indices.length+'項目｜共通 '+g.raceCount+'/'+v.observedRaceCount+'R'));
+   part.append(el('p','全頭評価不足 '+g.gradeHoldCount+'R。'+(g.ratesShown?'今回の記述比較（同一開催日）。':'比較10R未満のため数値保留。'),'muted'));
+   if(g.ratesShown){
+    const rate=x=>(100*x).toFixed(1)+'%';
+    const change=x=>(x>=0?'+':'')+(100*x).toFixed(1)+'pt';
+    const full=g.models.combined;
+    part.append(el('p','全項目合計の評価順一致：1着 '+rate(full.win.agreement)+'／3着内 '+rate(full.top3.agreement)));
+    part.append(table(['項目','単独 1着・3着内','除外差 1着・3着内'],keys.map((k,i)=>{
+     const one=g.models['single_'+k],minus=g.models['without_'+k];
+     return [FACTOR_OUTCOME_NAMES[indices[i]],rate(one.win.agreement)+'／'+rate(one.top3.agreement),
+      change(full.win.agreement-minus.win.agreement)+'／'+change(full.top3.agreement-minus.top3.agreement)];
+    })));
+    part.append(el('p','除外差＝全項目合計−除外後。正なら今回の比較ではその項目を含む方が高い。配点の根拠・因果関係・的中率ではありません。','muted'));
+   }
+   sections.push(part);
+  }
+  host.append(...sections);
+ }catch(_){host.replaceChildren();host.append(el('p','組合せ比較の形式を確認できません。既存記録は変更しません。','muted'));}
+}
 function saveFactorOutcomeReview(result,requested,day){
  if(!requested.length)return;
  const compact=day.replaceAll('-','');
@@ -2417,6 +2474,7 @@ function saveFactorOutcomeReview(result,requested,day){
   if(localStorage.getItem(FACTOR_OUTCOME_KEY)!==raw)throw Error('保存を確認できません');
  }
  showFactorOutcomeHistory(day,' 今回新規 '+added+'R／初回維持 '+(seen.size-added)+'R／今回保留 '+result.pendingRaceCount+'R。'+pendingNote);
+ renderFactorContribution(result);
 }
 
 // Read-only coordination of separate local research stores. Never promote an
