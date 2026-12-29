@@ -37,8 +37,9 @@ def audit_day_candidate_matches(jv_week, jrdb_programme, jrdb_entries, day):
     """Compare all same-day matching source records, rejecting orphan data.
 
     Missing JV-data RA/SE for a JRDB race means an explicit HOLD. Different
-    horse numbers, counts, and scheduled off-times are HOLDs too. Never
-    declare JRA final status or manufacture missing competitors.
+    horse numbers, counts, and scheduled off-times are HOLDs too. Course
+    candidates are compared separately; old roster-only counts stay stable.
+    Never declare JRA final status or manufacture missing competitors.
     """
     if (type(day) is not str or not _valid_date(day)
             or not isinstance(jv_week, dict)
@@ -147,6 +148,10 @@ def audit_day_candidate_matches(jv_week, jrdb_programme, jrdb_entries, day):
             "status": status,
             "candidateMatched": matched,
             "entryCountCandidateMatch": cross["entryCountCandidateMatch"] if cross is not None else None,
+            "distanceCandidateComparison": cross["distanceCandidateComparison"] if cross is not None else "held",
+            "surfaceCandidateComparison": cross["surfaceCandidateComparison"] if cross is not None else "held",
+            "courseCandidateComparison": cross["courseCandidateComparison"] if cross is not None else "held",
+            "cardAndCourseCandidateMatched": cross["cardAndCourseCandidateMatched"] if cross is not None else False,
             "jrdbEntryRowsMissingCandidate": cross["jrdbEntryRowsMissingCandidate"] if cross is not None else None,
             "possibleWithdrawnInJrdb": cross["possibleWithdrawnInJrdb"] if cross is not None else None,
             "officialJraVerified": False,
@@ -155,11 +160,23 @@ def audit_day_candidate_matches(jv_week, jrdb_programme, jrdb_entries, day):
         })
 
     counts = Counter(r["status"] for r in results)
+    # The denominator is the JRDB programme rows, not an official meeting
+    # count. Missing or post-off JV candidates are held rather than different.
+    comparisons = {}
+    for field in ("distance", "surface", "course"):
+        key = field + "CandidateComparison"
+        tally = Counter(r[key] for r in results)
+        comparisons[field] = {state: tally[state] for state in
+                              ("matched", "different", "held")}
+    card_course = sum(r["cardAndCourseCandidateMatched"] for r in results)
     return {
         "version": VERSION, "date": day,
         "jrdbRaceCount": len(programme),
         "jvdataRaceCount": len(cards),
         "candidateMatchedRaces": counts["candidate_matched_not_final"],
+        "courseCandidateComparisons": comparisons,
+        "cardAndCourseCandidateMatchedRaces": card_course,
+        "allCardAndCourseCandidatesMatched": len(programme) > 0 and card_course == len(programme),
         "missingJvdataRaces": counts["missing_jvdata_candidate"],
         "heldMismatchRaces": counts["hold_source_mismatch"],
         "missingJrdbEntryRaces": sum((r["jrdbEntryRowsMissingCandidate"] or 0) > 0 for r in results),
@@ -179,5 +196,5 @@ def audit_day_candidate_matches(jv_week, jrdb_programme, jrdb_entries, day):
         "actualPurchase": False,
         "researchOnly": True, "privateOwnerOnly": True,
         "newJraVanRead": False, "newJrdbPaidReads": 0,
-        "note": "JRA-VANとJRDBの同日出馬表候補をR単位で比較。最終公式確認・採点・馬券は未実施。",
+        "note": "JRA-VANとJRDBの同日出馬表候補をR単位で比較。馬番等の旧集計と距離・芝ダート候補の一致を別集計。最終公式確認・採点・馬券は未実施。",
     }
