@@ -710,7 +710,19 @@ console.log('Gmail bridge synthetic mail parser, secret gate and cutoff PASS');
  now='2026-11-08T08:00:00Z';
  const resultRequest={action:'mail_result_review',date:'2026-11-08',token};
  assert.equal(post(resultRequest).code,'disabled');assert.equal(resultSearches,0);
+ const readinessRequest={action:'allocation_readiness',token};
+ const propsBefore=JSON.stringify([...db]),searchBefore=resultSearches,booksBefore=books.size;
+ const disabledReady=post(readinessRequest);
+ assert.deepEqual(disabledReady,{ok:true,schema:'arc-allocation-readiness-v1',
+  allocationVersion:'arc-same-budget-allocation-1',resultMailEnabled:false,gmailReads:0,archiveReads:0,writes:0});
+ assert.equal(post({...readinessRequest,token:'wrong'}).ok,false);
+ assert.equal(post({...readinessRequest,date:'2026-11-08'}).ok,false);
+ assert.equal(resultSearches,searchBefore);
+ assert.equal(JSON.stringify([...db]),propsBefore);
+ assert.equal(books.size,booksBefore);
  ctx.enableArcResultMailReview();
+ assert.deepEqual(post(readinessRequest),{...disabledReady,resultMailEnabled:true});
+ assert.equal(resultSearches,searchBefore);
  resultMessages=[{getFrom:()=> 'JRDB <jrdb@jrdb.com>',getSubject:()=>resultSubject,
   getPlainBody:()=>resultBody,getDate:()=>resultDate}];
  const resultProjection=post(resultRequest);

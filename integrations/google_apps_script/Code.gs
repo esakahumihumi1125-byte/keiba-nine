@@ -1047,8 +1047,20 @@ function doPost(e) {
     check = 'token_mismatch';
     if (!keibaSecureCompare_(body.token, token)) throw new Error('Unauthorized');
     check = 'action_invalid';
-    if (!['read', 'preday_calendar', 'preday_mark_reference', 'sokaku_calendar', 'wakusoku_reference', 'stage_forecasts', 'archive_read', 'archive_write', 'mail_result_review'].includes(body.action))
+    if (!['read', 'preday_calendar', 'preday_mark_reference', 'sokaku_calendar', 'wakusoku_reference', 'stage_forecasts', 'archive_read', 'archive_write', 'mail_result_review', 'allocation_readiness'].includes(body.action))
       throw new Error('Unauthorized');
+    if (body.action === 'allocation_readiness') {
+      // Authenticated version/opt-in check only: do not read Gmail, Sheets,
+      // archive rows, trigger state, or modify any property.
+      if(Object.keys(body).sort().join(',')!=='action,token')throw new Error('Bad capability request');
+      check='allocation_readiness';
+      return ContentService.createTextOutput(JSON.stringify({
+        ok:true,schema:'arc-allocation-readiness-v1',
+        allocationVersion:'arc-same-budget-allocation-1',
+        resultMailEnabled:properties.getProperty('ARC_MAIL_RESULT_REVIEW_ENABLED')==='1',
+        gmailReads:0,archiveReads:0,writes:0
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
     if (body.action === 'mail_result_review') {
       if(Object.keys(body).sort().join(',')!=='action,date,token')throw new Error('Bad result mail request');
       check='result_mail_review';
