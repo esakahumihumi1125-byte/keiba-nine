@@ -172,6 +172,50 @@ const different=compareWeeklyJvCandidate(
  dailyReference);
 assert.equal(different.mismatchJvRaces,1);
 assert.equal(different.formalTenFactorReady,false);
+// Valid parser-null fields are held per item, not fatal to the whole day.
+const before=JSON.stringify([weekly,dailyReference]);
+const held=compareWeeklyJvCandidate({...weekly,races:[
+ {...dayCard,distanceMetersCandidate:null},extraCard]},dailyReference);
+assert.equal(held.consistentCandidateRaceCount,1);
+assert.equal(held.heldCandidateRaces,1);
+assert.equal(held.mismatchJvRaces,0);
+assert.equal(held.races[0].distanceCandidateComparison,'held');
+assert.equal(held.races[0].surfaceCandidateComparison,'matched');
+assert.equal(held.races[0].courseCandidateComparison,'held');
+assert.equal(held.races[0].status,'held_candidate_data');
+assert.equal(held.referenceCardAndJvCandidateFieldsAllConsistent,false);
+const diffHeld=compareWeeklyJvCandidate({...weekly,races:[
+ {...dayCard,distanceMetersCandidate:1400,surfaceCandidate:null},extraCard]},dailyReference);
+assert.equal(diffHeld.races[0].distanceCandidateComparison,'different');
+assert.equal(diffHeld.races[0].surfaceCandidateComparison,'held');
+assert.equal(diffHeld.races[0].courseCandidateComparison,'different');
+assert.equal(diffHeld.mismatchJvRaces,1);
+assert.equal(diffHeld.heldCandidateRaces,0);
+assert.equal(JSON.stringify(diffHeld.courseCandidateComparisons),
+ JSON.stringify({distance:{matched:1,different:1,held:0},
+ surface:{matched:1,different:0,held:1},course:{matched:1,different:1,held:0}}));
+assert.equal(postOff.races[0].courseCandidateComparison,'held');
+assert.equal(incomplete.races[1].courseCandidateComparison,'held');
+assert.equal(incomplete.courseCandidateComparisons.course.held,1);
+for(const course of ['芝・ダ1300M','不明','ダ・左1300M/1400M','ダ・左113000M']){
+ const unknownCourse=compareWeeklyJvCandidate(weekly,{...dailyReference,
+   races:[{...dailyReference.races[0],course},dailyReference.races[1]]});
+ assert.equal(unknownCourse.heldCandidateRaces,1);
+ assert.equal(unknownCourse.races[0].courseCandidateComparison,'held');
+}
+for(const value of [undefined,'1300',0,10001,[],true]){
+ assert.throws(()=>compareWeeklyJvCandidate({...weekly,races:[
+  {...dayCard,distanceMetersCandidate:value},extraCard]},dailyReference),/./);
+}
+for(const value of [undefined,'障害',{},false]){
+ assert.throws(()=>compareWeeklyJvCandidate({...weekly,races:[
+  {...dayCard,surfaceCandidate:value},extraCard]},dailyReference),/./);
+}
+for(const rank of [[1,1,2],[1,2,4],[1,2,'3']]){
+ assert.throws(()=>compareWeeklyJvCandidate(weekly,{...dailyReference,
+  races:[{...dailyReference.races[0],rank},dailyReference.races[1]]}),/./);
+}
+assert.equal(JSON.stringify([weekly,dailyReference]),before);
 const unknown=compareWeeklyJvCandidate(
  {...weekly,raceCount:3,races:[...weekly.races,weeklyCard(
  '新潟',1,'10:00',1200,'芝',[1,2,3])]},dailyReference);
