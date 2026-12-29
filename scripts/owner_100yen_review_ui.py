@@ -20,7 +20,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div id="arcReferenceHeroSummary" class="summary"></div><p class="muted" id="arcReferenceHeroCoverage"></p><p class="muted arc-reference-hero-note">正式収支：未確定。参考値は確定・返還未確認。保存済み可変案がなければ同段階の原案を使用。</p><button type="button" id="arcReferenceHeroRefresh">参考照合を更新</button></section>
 <section class="arc-total" id="arcOfficialHero">__ARC_OWNER_HERO_HORSE__<h2>本日の仮想収支</h2>
 <div id="summary" class="summary"></div><p class="muted" id="coverage"></p><button type="button" id="arcOfficialHeroRefresh">保存済み参考予想を照合</button></section>
-<button type="button" id="arcMailResultReview" class="arc-result-mail-button">JRDB成績メールで照合</button><section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="arcResultRacePicker" class="arc-result-race-picker" hidden><label for="arcResultRace">選択R</label><select id="arcResultRace"><option value="">全R</option></select></div><div id="races"></div></section><section class="arc-paddock-effect arc-method-analysis" id="arcMethodAnalysis" aria-labelledby="arcMethodHeading"><h2 id="arcMethodHeading">予想方法の比較</h2><div class="arc-method-controls"><button type="button" id="arcAnalysisDay" aria-pressed="true">選択日</button><button type="button" id="arcAnalysisWeek" aria-pressed="false">直近7日間</button></div><div class="arc-method-filter"><label for="arcAnalysisCohort">比較対象</label><select id="arcAnalysisCohort"><option value="paired">両段階を照合できた同一R</option><option value="strict">両段階に可変案がある同一R</option></select></div><p id="arcAnalysisStatus" role="status" class="muted">結果照合後、同じレースで比較できます。</p><div id="arcAnalysisTable"></div><p id="arcAnalysisNotes" class="muted"></p><h3>敗因の自動集計</h3><div id="arcFailureBreakdown"></div><p class="muted">方式ごとの全保存Rを個別集計（上の同一R比較とは別）。ARCは可変案がないRでは原案を使用。未照合は不的中に含めません。</p><h3>原案→可変案の検証</h3><div id="arcChangeDiagnostics"></div><p class="muted">発走前に可変案が固定された同じRのみ。前情・直前は別集計。</p><h3>前情→直前の成績変動</h3><div id="arcStageTransitions"></div><p class="muted">上の同一R・期間・比較対象と同じ集計。直前の総合情報反映による結果の差であり、個別馬の点数・パドック単独の効果は判定できません。</p><details class="arc-failure-details" id="arcStageTransitionDetails" hidden><summary>直前で変わったレース一覧</summary><div class="arc-method-filter"><label for="arcStageTransitionMethod">方式</label><select id="arcStageTransitionMethod"><option value="arc">ARC（可変案優先）</option><option value="jrdb">JRDB原案</option></select></div><div class="arc-method-filter"><label for="arcStageTransitionFilter">変動</label><select id="arcStageTransitionFilter"><option value="gained">外れ→的中</option><option value="lost">的中→外れ</option><option value="both_hit">両段階的中</option><option value="both_miss">両段階不的中</option><option value="coverage_resolved">候補馬漏れ解消</option><option value="coverage_lost">新たな候補馬漏れ</option><option value="all">全同一R</option></select></div><p class="muted" id="arcStageTransitionStatus" role="status"></p><div id="arcStageTransitionRows"></div></details><details class="arc-failure-details" id="arcFailureDetails"><summary>分類別・レース一覧</summary><div class="arc-method-filter"><label for="arcFailureStage">段階</label><select id="arcFailureStage"><option value="final">直前</option><option value="preday">前情</option></select></div><div class="arc-method-filter"><label for="arcFailureFilter">分類</label><select id="arcFailureFilter"><option value="candidate_missing">ARC候補馬漏れ</option><option value="winner_missing">ARC 1着候補漏れ</option><option value="order_missing">ARC 2・3着候補漏れ</option><option value="original_only">JRDBのみ的中</option><option value="adaptive_only">ARCのみ的中</option><option value="unclassified">未分類</option><option value="all">全照合R</option></select></div><p id="arcFailureDetailStatus" class="muted" role="status"></p><div id="arcFailureDetailRows"></div></details><p class="muted">分類は候補構成と結果の差です。現在のメール固定記録は全馬10項目採点を含まないため、個別項目の良否や凡走原因は判定していません。</p><p class="muted">参考仮想収支・1点100円。予想方式は変更せず、同じRだけを比較。少数の成績から長期の優劣は判断しません。</p></section><section class="arc-paddock-effect" id="arcMailReferencePanel" data-auto-mail-reference="0" aria-labelledby="arcPaddockHeading"><h2 id="arcPaddockHeading">前情・直前の参考比較</h2><div class="arc-paddock-row"><span>前情の的中率（同一R）</span><strong id="arcMailPreHit">未集計</strong><div id="arcMailPreBar" class="arc-paddock-track" aria-hidden="true"></div></div><div class="arc-paddock-row"><span>直前の的中率（同一R）</span><strong id="arcMailFinalHit">未集計</strong><div id="arcMailFinalBar" class="arc-paddock-track" aria-hidden="true"></div></div><p id="arcMailPair" class="muted">両段階の発走前固定記録と結果が必要です。未集計は0%ではありません。</p><details id="arcMailArchiveCoverage" class="arc-failure-details" open><summary>前情・直前の保存漏れ確認</summary><p class="muted" id="arcMailArchiveCoverageStatus" role="status">固定記録の取得後に表示します。</p><div id="arcMailArchiveCoverageRows"></div></details><div id="arcMailSummary"></div><p id="arcMailStatus" class="muted" role="status">前情・直前の自動保存後に確認できます。</p><button type="button" id="arcMailReview">JRA結果ページで参考照合</button><details id="arcMailDetails" hidden><summary>レース別の参考照合</summary><div id="arcMailRows"></div></details><p class="muted">JRA結果ページまたは本人用JRDB成績メールを用いた1点100円の仮想比較です。確定・返還確認前の参考値で、正式収支とは混ぜません。直前には総合印の変更も含まれ、パドック単独の効果ではありません。</p></section>
+<button type="button" id="arcMailResultReview" class="arc-result-mail-button">JRDB成績メールで照合</button><section class="arc-race-results" aria-label="各レース"><div id="arcResultTracks" class="arc-result-tracks" role="group" aria-label="結果の競馬場を選ぶ"></div><div id="arcResultRacePicker" class="arc-result-race-picker" hidden><label for="arcResultRace">選択R</label><select id="arcResultRace"><option value="">全R</option></select></div><div id="races"></div></section><section class="arc-paddock-effect arc-method-analysis" id="arcMethodAnalysis" aria-labelledby="arcMethodHeading"><h2 id="arcMethodHeading">予想方法の比較</h2><div class="arc-method-controls"><button type="button" id="arcAnalysisDay" aria-pressed="true">選択日</button><button type="button" id="arcAnalysisWeek" aria-pressed="false">直近7日間</button></div><div class="arc-method-filter"><label for="arcAnalysisCohort">比較対象</label><select id="arcAnalysisCohort"><option value="paired">両段階を照合できた同一R</option><option value="strict">両段階に可変案がある同一R</option></select></div><p id="arcAnalysisStatus" role="status" class="muted">結果照合後、同じレースで比較できます。</p><div id="arcAnalysisTable"></div><p id="arcAnalysisNotes" class="muted"></p><details class="arc-failure-details" id="arcAllocationStudy"><summary>三連単・同額配分の比較（研究）</summary><div id="arcAllocationRows"></div><p class="muted">発走前の保存済み評価順（1着→2着→3着）だけで、固定組合せの上位から200円・300円を配分。元の点数×100円と各案の投資額は同じ。残額がある場合は100円または200円。配分境界の同点・指数なし・複数結果候補は保留。購入・配点・記録は変更しません。</p><p class="muted">同じ組合せを各100円でバラ買いしても結果は同一です。集中案は元の組合せの一部なので、的中率は元案を上回りません。回収率の優劣は実データで未検証です。</p></details><h3>敗因の自動集計</h3><div id="arcFailureBreakdown"></div><p class="muted">方式ごとの全保存Rを個別集計（上の同一R比較とは別）。ARCは可変案がないRでは原案を使用。未照合は不的中に含めません。</p><h3>原案→可変案の検証</h3><div id="arcChangeDiagnostics"></div><p class="muted">発走前に可変案が固定された同じRのみ。前情・直前は別集計。</p><h3>前情→直前の成績変動</h3><div id="arcStageTransitions"></div><p class="muted">上の同一R・期間・比較対象と同じ集計。直前の総合情報反映による結果の差であり、個別馬の点数・パドック単独の効果は判定できません。</p><details class="arc-failure-details" id="arcStageTransitionDetails" hidden><summary>直前で変わったレース一覧</summary><div class="arc-method-filter"><label for="arcStageTransitionMethod">方式</label><select id="arcStageTransitionMethod"><option value="arc">ARC（可変案優先）</option><option value="jrdb">JRDB原案</option></select></div><div class="arc-method-filter"><label for="arcStageTransitionFilter">変動</label><select id="arcStageTransitionFilter"><option value="gained">外れ→的中</option><option value="lost">的中→外れ</option><option value="both_hit">両段階的中</option><option value="both_miss">両段階不的中</option><option value="coverage_resolved">候補馬漏れ解消</option><option value="coverage_lost">新たな候補馬漏れ</option><option value="all">全同一R</option></select></div><p class="muted" id="arcStageTransitionStatus" role="status"></p><div id="arcStageTransitionRows"></div></details><details class="arc-failure-details" id="arcFailureDetails"><summary>分類別・レース一覧</summary><div class="arc-method-filter"><label for="arcFailureStage">段階</label><select id="arcFailureStage"><option value="final">直前</option><option value="preday">前情</option></select></div><div class="arc-method-filter"><label for="arcFailureFilter">分類</label><select id="arcFailureFilter"><option value="candidate_missing">ARC候補馬漏れ</option><option value="winner_missing">ARC 1着候補漏れ</option><option value="order_missing">ARC 2・3着候補漏れ</option><option value="original_only">JRDBのみ的中</option><option value="adaptive_only">ARCのみ的中</option><option value="unclassified">未分類</option><option value="all">全照合R</option></select></div><p id="arcFailureDetailStatus" class="muted" role="status"></p><div id="arcFailureDetailRows"></div></details><p class="muted">分類は候補構成と結果の差です。現在のメール固定記録は全馬10項目採点を含まないため、個別項目の良否や凡走原因は判定していません。</p><p class="muted">参考仮想収支・1点100円。予想方式は変更せず、同じRだけを比較。少数の成績から長期の優劣は判断しません。</p></section><section class="arc-paddock-effect" id="arcMailReferencePanel" data-auto-mail-reference="0" aria-labelledby="arcPaddockHeading"><h2 id="arcPaddockHeading">前情・直前の参考比較</h2><div class="arc-paddock-row"><span>前情の的中率（同一R）</span><strong id="arcMailPreHit">未集計</strong><div id="arcMailPreBar" class="arc-paddock-track" aria-hidden="true"></div></div><div class="arc-paddock-row"><span>直前の的中率（同一R）</span><strong id="arcMailFinalHit">未集計</strong><div id="arcMailFinalBar" class="arc-paddock-track" aria-hidden="true"></div></div><p id="arcMailPair" class="muted">両段階の発走前固定記録と結果が必要です。未集計は0%ではありません。</p><details id="arcMailArchiveCoverage" class="arc-failure-details" open><summary>前情・直前の保存漏れ確認</summary><p class="muted" id="arcMailArchiveCoverageStatus" role="status">固定記録の取得後に表示します。</p><div id="arcMailArchiveCoverageRows"></div></details><div id="arcMailSummary"></div><p id="arcMailStatus" class="muted" role="status">前情・直前の自動保存後に確認できます。</p><button type="button" id="arcMailReview">JRA結果ページで参考照合</button><details id="arcMailDetails" hidden><summary>レース別の参考照合</summary><div id="arcMailRows"></div></details><p class="muted">JRA結果ページまたは本人用JRDB成績メールを用いた1点100円の仮想比較です。確定・返還確認前の参考値で、正式収支とは混ぜません。直前には総合印の変更も含まれ、パドック単独の効果ではありません。</p></section>
 <section id="integratedStudyPanel" class="arc-paddock-effect"><h2>10項目の研究・正式採点への進捗</h2>
 <p id="integratedStudyStatus" role="status">端末の研究記録を確認します。</p>
 <div id="integratedStudyRows"></div>
@@ -4453,6 +4453,30 @@ function validMailPool(p,stage){
      outside.some(n=>!Number.isInteger(n)||n<1||n>18)))return false;
  return true;
 }
+function validAllocationStudy(p){
+ if(p.allocationStudy===undefined)return true;
+ const a=p.allocationStudy,keys=['cap200','cap300'];
+ if(!a||Object.keys(a).sort().join(',')!=='cap200,cap300,status,version'||
+    a.version!=='arc-same-budget-allocation-1'||p.status!=='candidate_compared'||
+    !['compared','missing_index','rank_tie','multiple_results'].includes(a.status))return false;
+ if(a.status!=='compared')return keys.every(k=>a[k]===null);
+ for(const [i,key] of keys.entries()){
+  const cap=i+2,v=a[key];
+  if(!v||Object.keys(v).sort().join(',')!=='candidateHit,candidateReturnedYen,points'||
+     v.points!==Math.ceil(p.points/cap)||typeof v.candidateHit!=='boolean'||
+     !Number.isSafeInteger(v.candidateReturnedYen)||v.candidateReturnedYen<0||
+     v.candidateHit!==(v.candidateReturnedYen>0))return false;
+  if(v.candidateHit&&(!p.candidateHit||p.candidateReturnedYen<=0||
+     v.candidateReturnedYen%p.candidateReturnedYen!==0||
+     v.candidateReturnedYen/p.candidateReturnedYen>cap))return false;
+ }
+ if(p.candidateHit){
+  const pair=keys.map(k=>a[k].candidateReturnedYen/p.candidateReturnedYen);
+  if(!Array.from({length:p.points},(_,i)=>i).some(i=>
+      pair.every((v,j)=>v===Math.min(j+2,Math.max(0,p.points-i*(j+2))))))return false;
+ }
+ return true;
+}
 function checkedMailRow(r){
  const states=['race_not_started','result_pending','source_access_pending','refund_pending','timing_pending','candidate_compared'];
  const valid=p=>p&&Number.isInteger(p.points)&&p.points>=1&&p.points<=48&&
@@ -4464,8 +4488,8 @@ function checkedMailRow(r){
     (p.candidateHit?p.candidateReturnedYen>=100:p.candidateReturnedYen===0):
    p.candidateHit===null&&p.candidateReturnedYen===null);
  return r&&JRA_TRACKS.has(r.track)&&Number.isInteger(r.race)&&r.race>=1&&r.race<=12&&
-  mailStages.every(s=>{const p=r[s];return p===null||(valid(p)&&validMailPool(p,s)&&
-    (p.adaptive===undefined||(valid(p.adaptive)&&p.adaptive.adaptive===undefined)));})&&
+  mailStages.every(s=>{const p=r[s];return p===null||(valid(p)&&validMailPool(p,s)&&validAllocationStudy(p)&&
+    (p.adaptive===undefined||(valid(p.adaptive)&&validAllocationStudy(p.adaptive)&&p.adaptive.adaptive===undefined)));})&&
     (r.preday!==null||r.final!==null);
 }
 function mailValue(n){return n===null?'—':n.toLocaleString('ja-JP')+'円';}
@@ -4910,12 +4934,51 @@ function onStageTransitionFilter(){
 $('arcStageTransitionMethod').onchange=onStageTransitionFilter;
 $('arcStageTransitionFilter').onchange=onStageTransitionFilter;
 
+function allocationStudyMetrics(rows,stage){
+ const plans=rows.map(r=>r[stage]?.adaptive||r[stage]).filter(Boolean);
+ const count={pending:0,legacy:0,missing_index:0,rank_tie:0,multiple_results:0,invalid:0};
+ const compared=[];
+ for(const p of plans){
+  if(p.status!=='candidate_compared'){count.pending++;continue;}
+  if(!validAllocationStudy(p)){count.invalid++;continue;}
+  const a=p.allocationStudy;
+  if(!a){count.legacy++;continue;}
+  if(a.status!=='compared'){count[a.status]++;continue;}
+  compared.push(p);
+ }
+ const stake=compared.reduce((n,p)=>n+p.points*100,0);
+ const stats=[['100円均等（フォーメーション／バラ）',null],['200円上限集中','cap200'],['300円上限集中','cap300']].map(([label,key])=>{
+  const values=compared.map(p=>key?p.allocationStudy[key]:p);
+  return {label,stake,points:values.reduce((n,p)=>n+p.points,0),
+    hits:values.filter(p=>p.candidateHit).length,returned:values.reduce((n,p)=>n+p.candidateReturnedYen,0)};
+ });
+ return {saved:plans.length,n:compared.length,count,stats};
+}
+function renderAllocationStudy(report){
+ const host=$('arcAllocationRows');if(!host)return;
+ host.replaceChildren();
+ if(!report){host.append(el('p','結果照合後に比較できます。','muted'));return;}
+ const labels={pending:'結果保留',legacy:'旧形式',missing_index:'指数なし',rank_tie:'境界同点',multiple_results:'複数結果候補',invalid:'不正形式'};
+ host.append(el('p','ARC可変案優先・同じR／前情と直前は別集計。'+(report.source==='jrdb_result_mail'?'JRDB成績メールによる参考値。':'JRA結果ページの参考値。'),'muted'));
+ for(const stage of mailStages){
+  const m=allocationStudyMetrics(report.rows,stage),part=el('div',undefined,'arc-failure-row');
+  part.append(el('h3',(stage==='preday'?'前情':'直前')+'｜同額比較 '+m.n+'/'+m.saved+'R'));
+  part.append(el('p',Object.entries(m.count).map(([k,v])=>labels[k]+' '+v+'R').join('／'),'muted'));
+  if(!m.n){part.append(el('p','比較可能な記録なし。旧GAS版では配分集計が返らない場合があります。','muted'));host.append(part);continue;}
+  part.append(el('p','各案の仮想投資 '+mailValue(m.stats[0].stake)+'（同額）'));
+  part.append(table(['配分','的中候補','平均点','参考回収率','参考収支'],m.stats.map(v=>[
+   v.label,v.hits+'/'+m.n+'R',(v.points/m.n).toFixed(1),
+   (100*v.returned/v.stake).toFixed(1)+'%',mailValue(v.returned-v.stake)])));
+  host.append(part);
+ }
+}
 function renderMethodAnalysis(){
  const isWeek=methodScope==='week',report=isWeek?methodWeek:methodDay,host=$('arcAnalysisTable');
  $('arcAnalysisDay').setAttribute('aria-pressed',String(!isWeek));
  $('arcAnalysisWeek').setAttribute('aria-pressed',String(isWeek));
  host.replaceChildren();$('arcAnalysisNotes').textContent='';
  const day=$('day').value;
+ renderAllocationStudy(report?.day===day?report:null);
  renderMethodFailures(report?.day===day?report:null);
  renderMethodDiagnostics(report?.day===day?report:null);
  if(!report||report.day!==day){
