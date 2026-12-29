@@ -28,7 +28,7 @@ JRDB前日情報由来の参考予想と、本人PCで取得したJRA-VANの研�
 <section><h2>2．JRA-VANの研究用ファイル</h2>
 <p>PCの <code>ARC-RACE-private</code> に保存された
 <code>jvdata-candidate-YYYYMMDD.json</code>（RACEだけを1回読む）、<code>jvdata-one-race-YYYYMMDD-xx-xx.json</code>、または <code>jvdata-all-flat-races-YYYYMMDD.json</code>（RACE＋RCVNの全R研究）を選択してください。
-候補一括ファイルと全R過去走ファイルは、どちらも同じ開催日の複数レースを一度に照合できます。比較するのは予定時刻・距離・芝ダ・頭数・参考馬番の矛盾のみで、JRDBとの正式な馬別同一性や成績予測は確定しません。JRA-VANの取得自体はこの画面から実行しません。</p>
+候補一括ファイルと全R過去走ファイルは、どちらも同じ開催日の複数レースを一度に照合できます。一括候補では、距離・芝ダの未確認は不一致と区別し、項目別に保留します。比較するのは予定時刻・距離・芝ダ・頭数・参考馬番の矛盾のみで、JRDBとの正式な馬別同一性や成績予測は確定しません。JRA-VANの取得自体はこの画面から実行しません。</p>
 <label for="vanFile">端末内のJRA-VANファイル</label>
 <input type="file" id="vanFile" accept=".json,application/json">
 <button id="vanCheck" type="button" disabled>2資料を照合（全R対応）</button>
@@ -266,6 +266,25 @@ function compareLocalAllFlatHistory(fileData,reference){
   note:'JRA-VANのPC内全R過去走ファイルは照合にのみ使用。JRA公式最終出走・取消・馬場・発走時刻、全頭馬別ID、正式10項目は未確認。過去走は研究用部分観測。',
  };
 }
+// Conservative parsing of the authored reference, not a provider record.
+function editorialCourseCandidates(course){
+ const match=typeof course==='string'&&course.trim().match(/^(芝|ダート|ダ)(?:[・･](?:右|左|直線|直)(?:内|外)?(?:[・･](?:内|外))?)?\s*(\d{3,5})[mM]$/);
+ if(!match)return {distance:null,surface:null};
+ const distance=Number(match[2]);
+ return {distance:distance>=400&&distance<=10000?distance:null,
+   surface:match[1]==='芝'?'芝':'ダート'};
+}
+function fieldComparison(a,b){
+ return a===null||b===null?'held':a===b?'matched':'different';
+}
+function combineComparisons(states){
+ return states.includes('different')?'different':
+   states.every(state=>state==='matched')?'matched':'held';
+}
+function weeklyCourseStates(distance='held',surface='held'){
+ return {distanceCandidateComparison:distance,surfaceCandidateComparison:surface,
+   courseCandidateComparison:combineComparisons([distance,surface])};
+}
 function compareWeeklyJvCandidate(fileData,reference){
  if(!reference||reference.schema!=='keiba-nine-private-preday-review-v1'||
     reference.sourceKind!=='owner-private-authored-preday'||
@@ -315,9 +334,10 @@ function compareWeeklyJvCandidate(fileData,reference){
      card.bettingReady!==false||
      typeof card.postTimeCandidate!=='string'||
      !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(card.postTimeCandidate)||
-     !Number.isInteger(card.distanceMetersCandidate)||
-     card.distanceMetersCandidate<400||card.distanceMetersCandidate>10000||
-     !['芝','ダート'].includes(card.surfaceCandidate)||
+     (card.distanceMetersCandidate!==null&&
+      (!Number.isInteger(card.distanceMetersCandidate)||
+       card.distanceMetersCandidate<400||card.distanceMetersCandidate>10000))||
+     (card.surfaceCandidate!==null&&!['芝','ダート'].includes(card.surfaceCandidate))||
      !Number.isInteger(card.registeredRunnerCount)||
      card.registeredRunnerCount<3||card.registeredRunnerCount>18||
      !Array.isArray(card.horseNumbersCandidate)||
@@ -340,43 +360,55 @@ function compareWeeklyJvCandidate(fileData,reference){
      row.race<1||row.race>12||refSeen.has(row.track+'|'+row.race)||
      !Number.isInteger(row.field)||row.field<3||row.field>18||
      !Array.isArray(row.rank)||row.rank.length<3||
-     row.rank.length>7||!['買い候補','見送り'].includes(row.status))
+     row.rank.length>Math.min(7,row.field)||
+     row.rank.some(n=>!Number.isInteger(n)||n<1||n>row.field)||
+     new Set(row.rank).size!==row.rank.length||
+     !['買い候補','見送り'].includes(row.status))
    throw Error('JRDBの参考レース情報を検査できません。');
   const key=row.track+'|'+row.race;refSeen.add(key);
   const source=seen.get(key);
   if(!source){
    examined.push({track:row.track,race:row.race,
-     status:'jvlink_not_observed',candidateFieldsConsistent:false});
+     status:'jvlink_not_observed',candidateFieldsConsistent:false,...weeklyCourseStates()});
    continue;
   }
   if(!source.beforeScheduledOffAtLocalCapture){
    examined.push({track:row.track,race:row.race,
-    status:'post_off_local_capture',candidateFieldsConsistent:false});
+    status:'post_off_local_capture',candidateFieldsConsistent:false,...weeklyCourseStates()});
    continue;
   }
   const numbers=new Set(source.horseNumbersCandidate);
-  const course=row.course;
-  const distanceMatch=typeof course==='string' &&
-   Number((course.match(/(\d{3,4})M/)||[])[1])===source.distanceMetersCandidate;
-  const surfaceMatch=typeof course==='string' &&
-    ((course.includes('芝')&&source.surfaceCandidate==='芝')||
-     (course.includes('ダ')&&source.surfaceCandidate==='ダート'));
+  const course=editorialCourseCandidates(row.course);
+  const distance=fieldComparison(course.distance,source.distanceMetersCandidate);
+  const surface=fieldComparison(course.surface,source.surfaceCandidate);
+  const courseStates=weeklyCourseStates(distance,surface);
   const fieldMatch=row.field===numbers.size;
-  const timeMatch=row.time===source.postTimeCandidate;
+  const time=fieldComparison(typeof row.time==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.time)?row.time:null,source.postTimeCandidate);
   const chosenNumbersPresent=row.rank.every(n=>numbers.has(n));
-  const candidateFieldsConsistent=Boolean(
-    distanceMatch&&surfaceMatch&&fieldMatch&&timeMatch&&chosenNumbersPresent);
+  const combined=combineComparisons([courseStates.courseCandidateComparison,time,
+    fieldMatch?'matched':'different',chosenNumbersPresent?'matched':'different']);
+  const candidateFieldsConsistent=combined==='matched';
   examined.push({track:row.track,race:row.race,
-    status:candidateFieldsConsistent?'candidate_fields_consistent':'hold_source_mismatch',
-    candidateFieldsConsistent,timeMatch,distanceMatch,surfaceMatch,
-    fieldMatch,chosenNumbersPresent});
+    status:candidateFieldsConsistent?'candidate_fields_consistent':
+      combined==='different'?'hold_source_mismatch':'held_candidate_data',
+    candidateFieldsConsistent,timeMatch:time==='matched',
+    distanceMatch:distance==='matched',surfaceMatch:surface==='matched',
+    timeCandidateComparison:time,...courseStates,fieldMatch,chosenNumbersPresent});
  }
  const observed=new Set(seen.keys());
  const unexpected=[...observed].filter(x=>!refSeen.has(x));
  const consistent=examined.filter(x=>x.candidateFieldsConsistent).length;
+ const courseCandidateComparisons={};
+ for(const field of ['distance','surface','course']){
+  const tally={matched:0,different:0,held:0};
+  for(const row of examined)tally[row[field+'CandidateComparison']]++;
+  courseCandidateComparisons[field]=tally;
+ }
  return {
   date:reference.date,editorialRaceCount:reference.races.length,
   observedJvRaceCount:fileData.races.length,
+  courseCandidateComparisons,
+  heldCandidateRaces:examined.filter(x=>x.status==='held_candidate_data').length,
   consistentCandidateRaceCount:consistent,
   missingJvRaces:examined.filter(x=>x.status==='jvlink_not_observed').length,
   mismatchJvRaces:examined.filter(x=>x.status==='hold_source_mismatch').length,
@@ -485,10 +517,18 @@ $('vanCheck').addEventListener('click',async()=>{
    status.textContent=weekly.date+'｜JRA-VAN観測'+weekly.observedJvRaceCount+
     'R／JRDB参考'+weekly.editorialRaceCount+'R。研究用候補の矛盾なし'+
     weekly.consistentCandidateRaceCount+'R、未観測'+weekly.missingJvRaces+
-    'R、候補不一致'+weekly.mismatchJvRaces+'R、予想外の候補'+
+    'R、候補不一致'+weekly.mismatchJvRaces+'R、項目未確認'+weekly.heldCandidateRaces+'R、予想外の候補'+
     weekly.unexpectedJvRaceCount+'R、発走予定後の取得'+weekly.postOffJvRaces+'R。正式予想ではありません。';
    const desc=document.createElement('p');desc.className='small';
    desc.textContent=weekly.note;$('vanDetails').append(desc);
+   const labels={matched:'一致',different:'差異',held:'保留'};
+   const summary=document.createElement('p');summary.className='small';
+   summary.textContent='参考予想'+weekly.editorialRaceCount+'Rを分母に集計：'+
+    [['distance','距離'],['surface','芝ダ'],['course','両項目']].map(([key,label])=>{
+      const counts=weekly.courseCandidateComparisons[key];
+      return label+' 一致'+counts.matched+'／差異'+counts.different+'／保留'+counts.held;
+    }).join('。');
+   $('vanDetails').append(summary);
    for(const item of weekly.races){
     const p=document.createElement('p');
     p.className=item.candidateFieldsConsistent?'good':'warn';
@@ -496,7 +536,10 @@ $('vanCheck').addEventListener('click',async()=>{
      item.status==='candidate_fields_consistent'?'候補の項目に矛盾なし':
      item.status==='jvlink_not_observed'?'JRA-VAN候補未観測':
      item.status==='post_off_local_capture'?'発走予定後の取得（予想照合対象外）':
-     'JRDB参考との不一致（保留）');
+     item.status==='held_candidate_data'?'候補項目が未確認（保留）':
+     'JRDB参考との不一致（保留）')+
+     '。距離：'+labels[item.distanceCandidateComparison]+
+     '／芝ダ：'+labels[item.surfaceCandidateComparison];
     $('vanDetails').append(p);
    }
   }else if(/^jvdata-all-flat-races-20\d{6}\.json$/.test(file.name)){
