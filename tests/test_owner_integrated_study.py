@@ -2,6 +2,8 @@
 import json
 import shutil
 import subprocess
+import tempfile
+from pathlib import Path
 import unittest
 from owner_100yen_review_ui import JS, HTML
 from test_owner_factor_outcomes import originals, results, AFTER, DAY, SECRET
@@ -65,7 +67,11 @@ all.body.locks.get(id).snapshot.runners[3][0]=5;
 both=integratedStudySummary(all,'');assert.equal(both.mismatch,1);assert.equal(both.fullR,0);
 assert.equal(both.comparedR,0);
 """
-        run = subprocess.run(["node", "-e", harness], input=payload, text=True, capture_output=True)
+        # Run the unchanged assertions from a file; Linux limits a single argv entry.
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "integrated-study.cjs"
+            script.write_text(harness, encoding="utf-8")
+            run = subprocess.run(["node", str(script)], input=payload, text=True, capture_output=True)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn('id="integratedStudyPanel"', HTML)
         self.assertIn("正式100点：未評価", JS)

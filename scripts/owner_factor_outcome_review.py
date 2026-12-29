@@ -142,7 +142,7 @@ def _contribution_accumulator():
     return out
 
 
-def _accumulate_contribution(acc, original, finish):
+def _accumulate_contribution(acc, original, finish, context_acc=None, categories=None):
     # Called only after signed prestart verification and exact, complete
     # provisional roster / finish validation. All scope models use the SAME R.
     horses = original["horses"]
@@ -153,6 +153,12 @@ def _accumulate_contribution(acc, original, finish):
             target["gradeHoldCount"] += 1
             continue
         target["raceCount"] += 1
+        buckets = []
+        if scope == "major5" and context_acc is not None:
+            for dim, key in (categories or {}).items():
+                bucket = context_acc[dim].setdefault(key, _context_group())
+                bucket["raceCount"] += 1
+                buckets.append(bucket)
         for model, factors in target["definitions"].items():
             scores = {h["number"]: sum(h["slots"][indices[k]][1] for k in factors)
                       for h in horses}
@@ -161,6 +167,9 @@ def _accumulate_contribution(acc, original, finish):
                 cell = target["models"][model][event]
                 cell[0] += agreement
                 cell[1] += tied
+                for bucket in buckets:
+                    bucket['models'][model][event][0] += agreement
+                    bucket['models'][model][event][1] += tied
 
 
 def _contribution_report(acc, observed_count):
@@ -187,7 +196,144 @@ def _contribution_report(acc, observed_count):
 
 # Day-only anonymous aggregate, kept separate from the immutable marginal
 # outcome receipts. A new HMAC domain prevents cross-purpose receipt reuse.
-CONTRIBUTION_DAY_VERSION = "owner-factor-contribution-day-1"
+CONTRIBUTION_DAY_LEGACY = "owner-factor-contribution-day-1"
+CONTRIBUTION_DAY_VERSION = "owner-factor-contribution-day-2"
+CONTEXT_BANDS = ((800, 1400), (1401, 1800), (1801, 2200), (2201, 3600))
+CONTEXT_DIMENSIONS = {
+    "venue": tuple(TRACKS.values()),
+    "surface": ("芝", "ダート"),
+    "distanceBand": tuple(f"{a}-{b}" for a, b in CONTEXT_BANDS),
+}
+
+
+def _context_group():
+    return {"raceCount": 0, "dayCount": 0, "models": {
+        k: {"win": [0, 0], "top3": [0, 0]}
+        for k in _contribution_model_keys(CONTRIBUTION_SCOPES["major5"])}}
+
+
+def _context_accumulator():
+    return {d: {} for d in CONTEXT_DIMENSIONS}
+
+
+def _context_index(receipts):
+    # Bad or duplicate context never prevents the existing baseline study.
+    if type(receipts) is not list or len(receipts) > 36:
+        return {}
+    index, duplicates = {}, set()
+    for r in receipts:
+        snap = r.get("snapshot") if type(r) is dict else None
+        if type(snap) is not dict:
+            continue
+        venue, race = snap.get("track"), snap.get("race")
+        if type(venue) is not str or venue not in TRACKS.values() or type(race) is not int:
+            continue
+        coord = venue, race
+        if coord in index:
+            duplicates.add(coord)
+        index[coord] = r
+    return {k: v for k, v in index.items() if k not in duplicates}
+
+
+def _context_categories(original, index, secret):
+    categories = {"venue": original["track"]}
+    lock = index.get((original["track"], original["race"]))
+    if lock is None:
+        return categories
+    try:
+        from owner_jra_factor_reference import _same_capture_course_context
+        context = _same_capture_course_context(lock, original, secret)
+        if context["surface"] not in CONTEXT_DIMENSIONS["surface"]:
+            return categories
+        distance = context["distanceM"]
+        band = next((f"{a}-{b}" for a, b in CONTEXT_BANDS if a <= distance <= b), None)
+        if band is not None:
+            categories.update(surface=context["surface"], distanceBand=band)
+    except (ValueError, TypeError, KeyError, ArithmeticError, AttributeError, IndexError):
+        pass
+    return categories
+
+
+def _model_units(models):
+    return {model: {event: [round(x * CONTRIBUTION_SCALE) for x in units]
+                    for event, units in events.items()}
+            for model, events in models.items()}
+
+
+def _validate_model_units(models, keys, n):
+    if type(models) is not dict or set(models) != _contribution_model_keys(keys):
+        raise FactorCaptureError("Invalid contribution models")
+    limit = n * CONTRIBUTION_SCALE
+    for model in models.values():
+        if type(model) is not dict or set(model) != {"win", "top3"}:
+            raise FactorCaptureError("Invalid contribution model")
+        for pair in model.values():
+            if (type(pair) is not list or len(pair) != 2
+                    or any(type(x) is not int or not 0 <= x <= limit for x in pair)
+                    or 2 * pair[0] < pair[1] - 2
+                    or 2 * pair[0] > 2 * limit - pair[1] + 2):
+                raise FactorCaptureError("Invalid aggregate units")
+
+
+def _validate_context_dimensions(dimensions, n):
+    if type(dimensions) is not list or len(dimensions) != len(CONTEXT_DIMENSIONS):
+        raise FactorCaptureError("Invalid contextual dimensions")
+    holds = []
+    for d, (dimension, allowed) in zip(dimensions, CONTEXT_DIMENSIONS.items()):
+        if (type(d) is not dict or set(d) != {"dimension", "holdCount", "groups"}
+                or d["dimension"] != dimension or type(d["holdCount"]) is not int
+                or not 0 <= d["holdCount"] <= n or type(d["groups"]) is not list
+                or len(d["groups"]) > len(allowed)):
+            raise FactorCaptureError("Invalid contextual dimension")
+        seen, count = set(), 0
+        for g in d["groups"]:
+            if (type(g) is not dict or set(g) != {"key", "raceCount", "models"}
+                    or type(g["key"]) is not str or g["key"] not in allowed
+                    or g["key"] in seen or type(g["raceCount"]) is not int
+                    or not 1 <= g["raceCount"] <= n):
+                raise FactorCaptureError("Invalid contextual group")
+            seen.add(g["key"])
+            count += g["raceCount"]
+            _validate_model_units(g["models"], CONTRIBUTION_SCOPES["major5"], g["raceCount"])
+        if count + d["holdCount"] != n:
+            raise FactorCaptureError("Context sample mismatch")
+        holds.append(d["holdCount"])
+    if holds[0] != 0 or holds[1] != holds[2]:
+        raise FactorCaptureError("Context hold mismatch")
+
+
+def _context_day_dimensions(acc, n):
+    return [{"dimension": dim,
+             "holdCount": n-sum(g["raceCount"] for g in acc[dim].values()),
+             "groups": [{"key": key, "raceCount": acc[dim][key]["raceCount"],
+                         "models": _model_units(acc[dim][key]["models"])}
+                        for key in allowed if key in acc[dim]]}
+            for dim, allowed in CONTEXT_DIMENSIONS.items()]
+
+
+def _context_report(acc, eligible, legacy, days):
+    dimensions = []
+    for dim, allowed in CONTEXT_DIMENSIONS.items():
+        groups = []
+        for key in allowed:
+            if key not in acc[dim]:
+                continue
+            g = acc[dim][key]
+            n, day_count = g["raceCount"], g["dayCount"]
+            show = n >= CONTRIBUTION_MIN_RACES and day_count >= CONTRIBUTION_MIN_DAYS
+            groups.append({"key": key, "raceCount": n, "dayCount": day_count,
+                           "ratesShown": show, "models": {
+                model: {event: ({"agreement": round(v[0]/(n*CONTRIBUTION_SCALE), 8),
+                                 "tieRate": round(v[1]/(n*CONTRIBUTION_SCALE), 8)}
+                                if show else None) for event, v in events.items()}
+                for model, events in g["models"].items()}})
+        known = sum(g["raceCount"] for g in groups)
+        dimensions.append({"dimension": dim, "knownRaceCount": known,
+                           "contextHoldCount": eligible-legacy-known, "groups": groups})
+    return {"scope": "major5", "eligibleRaceCount": eligible, "legacyRaceCount": legacy,
+            "contextDayCount": days, "sameRaceSample": True,
+            "independentMarginalGroups": True, "dimensions": dimensions}
+
 CONTRIBUTION_DAY_DOMAIN = b"ARC-RACE/owner-factor-contribution-day/v1"
 CONTRIBUTION_SCALE = 100000000
 CONTRIBUTION_MAX_DAYS = 180
@@ -213,8 +359,8 @@ def _validate_contribution_day(s):
             "version", "policyVersion", "date", "requestedRaceCount",
             "observedRaceCount", "pendingRaceCount", "scopeResults", "unitScale",
             "researchOnly", "officialJraVerified", "formalScoreReady",
-            "sourceKind", "additionalProviderReads"}
-            or s["version"] != CONTRIBUTION_DAY_VERSION
+            "sourceKind", "additionalProviderReads"} | ({"contextDimensions"} if s.get("version") == CONTRIBUTION_DAY_VERSION else set())
+            or s["version"] not in (CONTRIBUTION_DAY_LEGACY, CONTRIBUTION_DAY_VERSION)
             or s["policyVersion"] != OWNER_FORMAL_POLICY_VERSION
             or s["unitScale"] != CONTRIBUTION_SCALE
             or s["sourceKind"] != SOURCE
@@ -243,22 +389,15 @@ def _validate_contribution_day(s):
             raise FactorCaptureError("Invalid contribution scope")
         n = g["raceCount"]
         any_scored |= n > 0
-        limit = n * CONTRIBUTION_SCALE
-        for model in g["models"].values():
-            if type(model) is not dict or set(model) != {"win", "top3"}:
-                raise FactorCaptureError("Invalid contribution model")
-            for pair in model.values():
-                if (type(pair) is not list or len(pair) != 2
-                        or any(type(x) is not int or not 0 <= x <= limit for x in pair)
-                        or 2 * pair[0] < pair[1] - 2
-                        or 2 * pair[0] > 2 * limit - pair[1] + 2):
-                    raise FactorCaptureError("Invalid aggregate units")
+        _validate_model_units(g["models"], keys, n)
+    if s["version"] == CONTRIBUTION_DAY_VERSION:
+        _validate_context_dimensions(s["contextDimensions"], s["scopeResults"][1]["raceCount"])
     if not any_scored:
         raise FactorCaptureError("No comparable races")
     return s["date"]
 
 
-def _issue_contribution_day(acc, day, requested, observed, pending, secret):
+def _issue_contribution_day(acc, day, requested, observed, pending, secret, context_acc):
     # Until every requested prestart race has reached its scheduled off,
     # do not freeze a partial early-day sample. Unresolved post-off results
     # are separately counted. This is NOT the complete official JRA card.
@@ -277,6 +416,7 @@ def _issue_contribution_day(acc, day, requested, observed, pending, secret):
         } for scope, g in acc.items()],
         "sourceKind": SOURCE, "researchOnly": True, "officialJraVerified": False,
         "formalScoreReady": False, "additionalProviderReads": 0,
+        "contextDimensions": _context_day_dimensions(context_acc, acc["major5"]["raceCount"]),
     }
     _validate_contribution_day(snap)
     return {"snapshot": snap, "signature": _contribution_day_sign(snap, secret)}
@@ -295,6 +435,8 @@ def verify_contribution_days(records, secret):
     totals = _contribution_accumulator()
     days_by_scope = dict.fromkeys(CONTRIBUTION_SCOPES, 0)
     observed = requested = 0
+    context_totals = _context_accumulator()
+    legacy = context_days = 0
     for row in records:
         if type(row) is not dict or set(row) != {"snapshot", "signature"}:
             raise FactorCaptureError("Invalid contribution receipt")
@@ -306,6 +448,19 @@ def verify_contribution_days(records, secret):
         seen.add(day)
         observed += snap["observedRaceCount"]
         requested += snap["requestedRaceCount"]
+        if snap["version"] == CONTRIBUTION_DAY_LEGACY:
+            legacy += snap["scopeResults"][1]["raceCount"]
+        else:
+            context_days += 1
+            for d in snap["contextDimensions"]:
+                for group in d["groups"]:
+                    target = context_totals[d["dimension"]].setdefault(group["key"], _context_group())
+                    target["raceCount"] += group["raceCount"]
+                    target["dayCount"] += 1
+                    for model, events in group["models"].items():
+                        for event, units in events.items():
+                            for i, value in enumerate(units):
+                                target["models"][model][event][i] += value
         for scope in snap["scopeResults"]:
             key = scope["scope"]
             target = totals[key]
@@ -335,13 +490,14 @@ def verify_contribution_days(records, secret):
             "verifiedDayCount": len(seen), "periodStart": min(seen), "periodEnd": max(seen),
             "requestedRaceCount": requested, "observedRaceCount": observed,
             "pendingRaceCount": requested-observed, "scopeResults": scopes,
+            "contextStudy": _context_report(context_totals, totals["major5"]["raceCount"], legacy, context_days),
             "minRaces": CONTRIBUTION_MIN_RACES, "minDays": CONTRIBUTION_MIN_DAYS,
             "sameRaceSample": True, "equalRaceWeight": True, "tiesHalfCredit": True,
             "researchOnly": True, "officialJraVerified": False, "formalScoreReady": False,
             "providerCalls": 0, "changesExistingReceipts": False, "calibrated": False}
 
 
-def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count):
+def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count, course_context_receipts=None):
     current = _stamp(now)
     if (type(source_read_count) is not int or source_read_count not in (0,1)
             or (source_read_count == 0 and rows)):
@@ -350,6 +506,8 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
     groups = _provider_groups(rows, day)
     observations = []
     contribution = _contribution_accumulator()
+    context_acc = _context_accumulator()
+    context_index = _context_index(course_context_receipts)
     pending = dict.fromkeys(PENDING_REASONS, 0)
     for original, receipt in zip(originals, receipts):
         group = groups.get((original["track"], original["race"]))
@@ -375,7 +533,8 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
             pending["finishIncomplete"] += 1
             continue
         finish = {horse: place for place,horse in group["places"].items()}
-        _accumulate_contribution(contribution, original, finish)
+        _accumulate_contribution(contribution, original, finish, context_acc,
+                                 _context_categories(original, context_index, secret))
         counts = [[[0,0,0,0] for band in BANDS] for _ in FACTORS]
         for h in original["horses"]:
             place = finish[h["number"]]
@@ -399,7 +558,7 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
         "pendingReasonCounts":pending,
         "factorContributionStudy":_contribution_report(contribution, len(observations)),
         "factorContributionDayReceipt":_issue_contribution_day(
-            contribution, day, len(originals), len(observations), pending, secret),
+            contribution, day, len(originals), len(observations), pending, secret, context_acc),
         "receipts": observations, "researchOnly":True, "officialJraVerified":False,
         "formalScoreReady":False, "actualPurchase":False,
         "additionalProviderReads":0, "sourceReadCount":source_read_count}

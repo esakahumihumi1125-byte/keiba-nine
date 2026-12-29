@@ -4694,7 +4694,7 @@ def create_app(settings=None):
                         report['factorOutcomeReview'] = issue_factor_outcomes(
                             args['factorReceipts'], rows, factor_key,
                             selected.replace('-', ''), now=stamp,
-                            source_read_count=read_count)
+                            source_read_count=read_count, course_context_receipts=args.get('drawReceipts'))
                     except (ValueError, TypeError, KeyError, ArithmeticError, ArchiveUnavailable):
                         report['factorOutcomeReview'] = {
                             'version':FACTOR_OUTCOME_REPORT, 'status':'unavailable',
