@@ -31,6 +31,17 @@ JRDBの同日/場/Rの番組と馬番集合・頭数・予定時刻を比較す�
 
 技術資料： [JRA-VAN現行SDK](https://developer.jra-van.jp/t/topic/45)、[JV-Data仕様書](https://jra-van.jp/dlb/sdv/sdk/JV-Data4901.pdf)、[RAフィールドの読み方](https://ht-0328.github.io/jvdata-store/reference/RA/)、[SEフィールドの読み方](https://ht-0328.github.io/jvdata-store/reference/SE/)。
 
+## JRDBとの距離・芝ダート候補の照合（2026-12-29）
+
+既存の `audit_day_candidate_matches` で、ローカルのJV-Link RA/SE候補と、別途正当に取得して正規化済みの同日JRDB番組・馬番候補を照合する際、距離と芝・ダートの比較も返します。追加取得・外部転送・元資料の保存はありません。
+
+- `distanceCandidateComparison`、`surfaceCandidateComparison`：それぞれ `matched`（一致）、`different`（差異）、`held`（未確認）。
+- `courseCandidateComparison`：両項目が一致した場合だけ一致。既知の差異が1項目でもあれば差異、それ以外の欠損・未対応は保留。
+- `cardAndCourseCandidateMatched`：馬番集合・頭数・予定発走時刻の一致と、距離・芝ダートの両方の一致が必要。
+- 日別の `courseCandidateComparisons` は、JRDB受信番組の件数を分母に各状態を集計。JV候補なし・発走後取得・資料不足は保留。旧 `candidateMatchedRaces` は従来通り馬番・頭数・予定発走時刻の一致数で、新しい全項目一致数とは区別します。
+
+出力に距離原値・馬番・馬名・生レコードを追加しません。既存候補ファイルを変更せず、正式JRA照合・正式採点・利用権限確認には昇格させません。この照合処理はオフラインの開発用関数です。Windows実データでの照合、本番の自動同期と表示は未確認です。
+
 ## 「今週データ」を本人PCで1回だけ取得する実行ファイル（2026-11-18）
 
 - **まだ実機未検証。** 開発ブランチの `scripts/windows_jvlink_weekly_read.cmd` をダブルクリック。**Enterだけなら土日は当日（日本時間）、平日は次の土曜日**を対象にする。日曜にも日付を入力し直す必要はない。祝日や例外開催日は開催日 `YYYYMMDD` を明示入力する。PCのWindowsにJV-Link 64bitと、64bit Python（pywin32ライブラリ）がインストールされている必要がある。Pythonを自動インストールせず、権限のないAPIを自動連打しない。
