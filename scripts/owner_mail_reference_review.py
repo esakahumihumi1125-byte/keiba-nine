@@ -467,6 +467,50 @@ def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=N
         "actualPurchase":False,"changesExistingReceipts":False,"newJrdbRequests":0}
 
 
+ALLOCATION_READINESS_SCHEMA = "arc-allocation-readiness-v1"
+
+
+def read_allocation_readiness(settings, *, opener=urlopen):
+    """Check the existing owner deployment and opt-in via a single private POST.
+
+    No mail/Sheets/provider read or write, and never disclose credentials,
+    deployment URL, response text, or individual records.
+    """
+    def report(status, requests, confirmed=False):
+        return {"version": ALLOCATION_READINESS_SCHEMA, "status": status,
+                "allocationVersion": ALLOCATION_VERSION if confirmed else None,
+                "resultMailEnabled": (status == "ready") if confirmed else None,
+                "bridgeRequests": requests, "gmailReads": 0 if confirmed or not requests else None,
+                "archiveReads": 0 if confirmed or not requests else None,
+                "writes": 0 if confirmed or not requests else None,
+                "newJrdbRequests": 0, "researchOnly": True, "actualPurchase": False}
+    if not configured(settings):
+        return report("not_configured", 0)
+    payload = {"action": "allocation_readiness", "token": settings[BRIDGE_TOKEN]}
+    request = Request(settings[BRIDGE_URL], data=json.dumps(payload).encode("utf-8"),
+                      headers={"Content-Type": "text/plain; charset=utf-8",
+                               "Accept": "application/json"}, method="POST")
+    try:
+        with opener(request, timeout=8) as response:
+            raw = response.read(4001)
+        if len(raw) > 4000:
+            raise ValueError()
+        value = json.loads(raw.decode("utf-8"))
+        if (type(value) is not dict or set(value) != {"ok", "schema", "allocationVersion",
+                "resultMailEnabled", "gmailReads", "archiveReads", "writes"}
+                or value["ok"] is not True or value["schema"] != ALLOCATION_READINESS_SCHEMA
+                or value["allocationVersion"] != ALLOCATION_VERSION
+                or type(value["resultMailEnabled"]) is not bool
+                or any(type(value[k]) is not int or value[k] != 0 for k in
+                       ("gmailReads", "archiveReads", "writes"))):
+            raise ValueError()
+    except (HTTPError, URLError, OSError, UnicodeError, ValueError, TypeError, RecursionError):
+        # A legacy revision, disabled connection, malformed answer or network
+        # failure cannot be distinguished safely. Never claim confirmation.
+        return report("unconfirmed", 1)
+    return report("ready" if value["resultMailEnabled"] else "review_disabled", 1, True)
+
+
 RESULT_MAIL_SCHEMA = "arc-mail-result-comparison-v1"
 
 def read_mail_result_comparison(settings, day, *, now=None, opener=urlopen):
