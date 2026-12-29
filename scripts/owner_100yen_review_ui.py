@@ -2312,6 +2312,23 @@ function showFactorOutcomeHistory(day,note=''){
   node.textContent='研究採点または照合記録を読み取れません。既存記録を削除せず確認してください。';
  }
 }
+function factorPendingReasonNote(result){
+ const reasons=[['beforeOff','発走前'],['sourceNotRead','成績未取得'],
+  ['resultMissing','対象Rの成績なし'],['raceIdentityConflict','レース識別不一致'],
+  ['runnerMismatch','出走馬番の不一致・不足'],['finishIncomplete','着順不完全・同着等']];
+ // Older response shapes remain compatible; missing diagnostics are not zero.
+ if(!Object.hasOwn(result,'pendingReasonCounts'))return result.pendingRaceCount?' 保留理由の内訳なし（旧形式）。':'';
+ const counts=result.pendingReasonCounts,keys=reasons.map(r=>r[0]);
+ if(!counts||typeof counts!=='object'||Array.isArray(counts)||
+    Object.keys(counts).sort().join(',')!==keys.slice().sort().join(',')||
+    keys.some(k=>!Number.isInteger(counts[k])||counts[k]<0||counts[k]>36)||
+    keys.reduce((sum,k)=>sum+counts[k],0)!==result.pendingRaceCount||
+    (result.sourceReadCount===0&&keys.slice(2).some(k=>counts[k]!==0))||
+    (result.sourceReadCount===1&&counts.sourceNotRead!==0))
+  throw Error('研究成績の保留内訳不正');
+ const parts=reasons.filter(([k])=>counts[k]>0).map(([k,label])=>label+' '+counts[k]+'R');
+ return parts.length?' 保留内訳：'+parts.join('／')+'。':'';
+}
 function saveFactorOutcomeReview(result,requested,day){
  if(!requested.length)return;
  const compact=day.replaceAll('-','');
@@ -2324,6 +2341,7 @@ function saveFactorOutcomeReview(result,requested,day){
     result.pendingRaceCount!==requested.length-result.receipts.length||
     result.receipts.length>requested.length||(result.sourceReadCount===0&&result.receipts.length))
   throw Error('研究採点の照合形式不正');
+ const pendingNote=factorPendingReasonNote(result);
  const prestart=factorPrestartIndex(),{rows,ids}=factorOutcomeHistory(prestart),next=rows.slice();
  const allowed=new Map(requested.map(x=>[factorIdentity(x.snapshot),x.signature]));
  const seen=new Set();
@@ -2341,7 +2359,7 @@ function saveFactorOutcomeReview(result,requested,day){
   localStorage.setItem(FACTOR_OUTCOME_KEY,raw);
   if(localStorage.getItem(FACTOR_OUTCOME_KEY)!==raw)throw Error('保存を確認できません');
  }
- showFactorOutcomeHistory(day,' 今回新規 '+added+'R／初回維持 '+(seen.size-added)+'R／今回保留 '+result.pendingRaceCount+'R。');
+ showFactorOutcomeHistory(day,' 今回新規 '+added+'R／初回維持 '+(seen.size-added)+'R／今回保留 '+result.pendingRaceCount+'R。'+pendingNote);
 }
 
 // Read-only coordination of separate local research stores. Never promote an

@@ -19,6 +19,12 @@ REPORT = "owner-factor-outcome-review-1"
 DOMAIN = b"ARC-RACE/owner-factor-outcome/v1"
 BANDS = ("S", "A", "B", "C", "未評価")
 SOURCE = "jrdb-tse-provisional-full-roster"
+# First matching reason wins; only counts leave this module. Never reclassify
+# a held race as a result or change existing signed observations.
+PENDING_REASONS = (
+    "beforeOff", "sourceNotRead", "resultMissing", "raceIdentityConflict",
+    "runnerMismatch", "finishIncomplete",
+)
 FIELDS = frozenset(("version", "policyVersion", "date", "track", "race",
     "prestartSignature", "runnerCount", "observedAt", "factorKeys",
     "bands", "counts", "sourceKind", "researchOnly", "officialJraVerified",
@@ -108,13 +114,29 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
     originals = verify_factor_captures(receipts, secret, day)
     groups = _provider_groups(rows, day)
     observations = []
+    pending = dict.fromkeys(PENDING_REASONS, 0)
     for original, receipt in zip(originals, receipts):
         group = groups.get((original["track"], original["race"]))
         n = original["runnerCount"]
-        if not (current >= _stamp(original["scheduledOffAt"])
-                and group is not None and group["complete"] and len(group["keys"]) == 1
-                and group["numbers"] == {h["number"] for h in original["horses"]}
-                and set(group["places"]) == set(range(1,n+1))):
+        # Preserve the existing admission predicates. Give every excluded
+        # race exactly one reason, in a documented and deterministic order.
+        if current < _stamp(original["scheduledOffAt"]):
+            pending["beforeOff"] += 1
+            continue
+        if source_read_count == 0:
+            pending["sourceNotRead"] += 1
+            continue
+        if group is None:
+            pending["resultMissing"] += 1
+            continue
+        if len(group["keys"]) != 1:
+            pending["raceIdentityConflict"] += 1
+            continue
+        if group["numbers"] != {h["number"] for h in original["horses"]}:
+            pending["runnerMismatch"] += 1
+            continue
+        if not group["complete"] or set(group["places"]) != set(range(1,n+1)):
+            pending["finishIncomplete"] += 1
             continue
         finish = {horse: place for place,horse in group["places"].items()}
         counts = [[[0,0,0,0] for band in BANDS] for _ in FACTORS]
@@ -137,6 +159,7 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
     return {"version":REPORT, "date":day, "status":"reviewed",
         "raceCount":len(originals), "observedRaceCount":len(observations),
         "pendingRaceCount":len(originals)-len(observations),
+        "pendingReasonCounts":pending,
         "receipts": observations, "researchOnly":True, "officialJraVerified":False,
         "formalScoreReady":False, "actualPurchase":False,
         "additionalProviderReads":0, "sourceReadCount":source_read_count}
