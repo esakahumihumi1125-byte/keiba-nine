@@ -439,6 +439,10 @@ JRDBはJRA公式から独立した結果確認ではないので、表示は暫�
 <p id="autoFormalShadowStatus" class="muted" role="status">正式10項目エンジンと当日資料の接続は未確認。発走前の実資料が揃うまで正式得点・買い目は出しません。</p>
 <p id="autoFactorCaptureStatus" class="muted" role="status">発走前の研究採点記録は未確認です。</p>
 <button id="autoFactorCaptureVerify" type="button" class="button" disabled>研究採点の署名を確認</button>
+<details id="autoFactorCaptureCoverage"><summary>開催日別・発走前採点の保存状況</summary>
+<p id="autoFactorCaptureRaceCoverage" class="muted">取得資料との比較は未確認です。</p>
+<p id="autoFactorCaptureCoverageRows" class="muted" style="white-space:pre-line">保存済みの研究採点は未確認です。</p>
+<p class="muted">全頭評価が揃ったRを優先して精度を検証します。未評価は0点に換算しません。ここでは端末内の初回記録の形式のみ確認し、署名の再確認は上のボタンで行います。正式採点・JRA公式照合・配点変更ではありません。</p></details>
 <p id="autoDrawLockStatus" class="muted" role="status">枠・斤量の発走前研究は未保存。</p>
 <p id="autoRotationStudyStatus" class="muted" role="status">ローテーション研究は未保存。</p>
 <p class="muted">前走間隔を13日以内・14〜55日・56日以上・不明に区分（実日付・馬IDは保存しません）。場・芝ダート・距離帯・回り・馬場が同じ、前日以前かつ今回の固定時点より前に照合済みの成績のみ参考比較。10R・30走以上で率を表示。不明は新馬や休養と断定せず、馬質・クラス・同じ馬の反復は未調整。正式1点の判定なし。</p><div id="autoRotationStudyRows"></div>
@@ -6042,22 +6046,63 @@ function savedFactorObservations(day){
  if(selected.length>36)throw Error('研究採点日別上限');
  return {all,selected,ids};
 }
-function showSavedFactorObservations(day){
+function factorCaptureCoverage(selected){
+ const names=['調教','近走','コース・距離','展開・脚質','馬場','血統','枠・斤量','騎手・厩舎','ローテーション','馬体重'];
+ const heads=selected.reduce((n,r)=>n+r.snapshot.runnerCount,0);
+ return {heads,races:selected.length,factors:names.map((name,j)=>{
+  let assessed=0,complete=0,partial=0,missing=0;
+  for(const {snapshot:p} of selected){
+   const n=p.horses.filter(h=>h.slots[j][0]!=='未評価').length;
+   assessed+=n;
+   if(n===p.runnerCount)complete++;
+   else if(n)partial++;
+   else missing++;
+  }
+  return {name,assessed,complete,partial,missing};
+ })};
+}
+function showSavedFactorObservations(day,data=null){
  const btn=$('autoFactorCaptureVerify'),status=$('autoFactorCaptureStatus');
+ const coverageNode=$('autoFactorCaptureCoverageRows'),raceNode=$('autoFactorCaptureRaceCoverage');
  try{
   const {selected}=savedFactorObservations(day);
-  const horses=selected.reduce((sum,r)=>sum+r.snapshot.runnerCount,0);
-  const slots=selected.reduce((sum,r)=>sum+r.snapshot.horses.reduce(
-   (n,h)=>n+h.slots.filter(s=>s[1]!==null).length,0),0);
+  const coverage=factorCaptureCoverage(selected),horses=coverage.heads;
+  const slots=coverage.factors.reduce((sum,f)=>sum+f.assessed,0);
   btn.disabled=!selected.length;
   status.textContent=selected.length?
    'この端末の初回固定：'+selected.length+'R／'+horses+'頭／評価済み '+slots+
    '項目。研究用 research-6（正式100点は未評価）。':
    'この日の発走前研究採点は未保存。全日研究資料の取得時に記録します。';
- }catch(_){btn.disabled=true;status.textContent='研究採点を読み取れません。保存済み記録を消さずに確認してください。';}
+  coverageNode.textContent=selected.length?coverage.factors.map(f=>
+   f.name+'：評価済 '+f.assessed+'/'+horses+'頭｜全頭 '+f.complete+'R・一部 '+f.partial+'R・未評価 '+f.missing+'R').join('\n'):
+   '保存済みの研究採点がありません。各項目の精度は未集計です。';
+  raceNode.textContent='今回の取得資料との比較は未確認です（保存済み '+selected.length+'R）。';
+  if(data?.date===day&&Array.isArray(data.races)&&data.races.length<=36&&data.raceCount===data.races.length){
+   const ids=new Set(data.races.map(r=>r.track+'|'+r.race));
+   const saved=new Map(selected.map(r=>[r.snapshot.track+'|'+r.snapshot.race,r.snapshot]));
+   if(ids.size===data.races.length){
+    let same=0,different=0,unknown=0,missing=0;
+    for(const r of data.races){
+     const p=saved.get(r.track+'|'+r.race);
+     if(!p){missing++;continue;}
+     if(!Array.isArray(r.runners)||!r.runners.length||
+        r.runners.some(h=>!Number.isInteger(h?.number)||h.number<1||h.number>18)||
+        new Set(r.runners.map(h=>h.number)).size!==r.runners.length){unknown++;continue;}
+     const current=r.runners.map(h=>h.number).sort((a,b)=>a-b);
+     if(JSON.stringify(current)===JSON.stringify(p.horses.map(h=>h.number)))same++;
+     else different++;
+    }
+    raceNode.textContent='今回取得 '+ids.size+'R｜初回記録・馬番一致 '+same+'R｜馬番差異 '+different+'R｜比較保留 '+unknown+'R｜未保存 '+missing+'R（JRA公式開催数ではありません）。';
+   }
+  }
+ }catch(_){
+  btn.disabled=true;status.textContent='研究採点を読み取れません。保存済み記録を消さずに確認してください。';
+  coverageNode.textContent='研究採点の保存状況を確認できません。';
+  raceNode.textContent='取得資料との比較は保留です。';
+ }
 }
 function saveFactorObservations(data,day){
- if(!Object.hasOwn(data,'factorObservationReceipts')){showSavedFactorObservations(day);return;}
+ if(!Object.hasOwn(data,'factorObservationReceipts')){showSavedFactorObservations(day,data);return;}
  const batch=data.factorObservationReceipts;
  if(!Array.isArray(batch)||batch.length>36||data.factorObservationReceiptCount!==batch.length)
   throw Error('研究採点件数不正');
@@ -6095,7 +6140,7 @@ function saveFactorObservations(data,day){
   localStorage.setItem(FACTOR_OBS_STORAGE,raw);
   if(localStorage.getItem(FACTOR_OBS_STORAGE)!==raw)throw Error('研究採点保存失敗');
  }
- showSavedFactorObservations(day);
+ showSavedFactorObservations(day,data);
  $('autoFactorCaptureStatus').textContent+=' 今回新規 '+added+'R／初回維持 '+(batch.length-added)+'R。';
 }
 $('autoFactorCaptureVerify').onclick=async()=>{
@@ -10082,6 +10127,8 @@ $('autoRun').onclick=async()=>{
   try{saveFactorObservations(body,day);}
   catch(_){
    $('autoFactorCaptureStatus').textContent='研究採点の初回固定に失敗。既存予想記録は変更していません。';
+   $('autoFactorCaptureCoverageRows').textContent='今回の保存状況は確認できません。';
+   $('autoFactorCaptureRaceCoverage').textContent='今回の取得資料との比較は保留です。';
    $('autoFactorCaptureVerify').disabled=true;
   }
   try{saveDrawLocks(body,day);}
