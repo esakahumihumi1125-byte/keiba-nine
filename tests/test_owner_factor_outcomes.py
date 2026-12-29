@@ -72,6 +72,33 @@ class FactorOutcomeTests(unittest.TestCase):
         with self.assertRaises(FactorCaptureError):
             self.issue(source_read_count=0)
 
+    def test_pending_reasons_are_exhaustive_and_exclusive(self):
+        cases = [
+            ("beforeOff", results(), BEFORE, 1),
+            ("sourceNotRead", [], AFTER, 0),
+            ("resultMissing", [], AFTER, 1),
+            ("raceIdentityConflict", results()[:3]+[{**results()[3],"racekey":"0599bb01"}], AFTER, 1),
+            ("runnerMismatch", results()[:3], AFTER, 1),
+            ("runnerMismatch", results()[:3]+[{**results()[3],"horse_number":"05"}], AFTER, 1),
+            ("finishIncomplete", results()+[results()[0]], AFTER, 1),
+            ("finishIncomplete", results()[:3]+[{**results()[3],"order_of_finish":"3"}], AFTER, 1),
+            ("finishIncomplete", results()[:3]+[{**results()[3],"trouble_classification":"1"}], AFTER, 1),
+        ]
+        expected = {"beforeOff","sourceNotRead","resultMissing","raceIdentityConflict",
+                    "runnerMismatch","finishIncomplete"}
+        for reason, rows, now, read in cases:
+            with self.subTest(reason=reason):
+                report = self.issue(rows, now=now, source_read_count=read)
+                self.assertEqual(report["observedRaceCount"], 0)
+                self.assertEqual(report["pendingRaceCount"], 1)
+                self.assertEqual(report["pendingReasonCounts"],
+                                 {key:int(key==reason) for key in expected})
+        report = self.issue()
+        self.assertEqual(report["pendingReasonCounts"], dict.fromkeys(expected, 0))
+        # A race before off is held for that reason, even with no source read.
+        self.assertEqual(self.issue([], now=BEFORE, source_read_count=0)
+                         ["pendingReasonCounts"]["beforeOff"], 1)
+
     def test_tampering_and_wrong_day_cannot_verify(self):
         orig = originals()
         row = self.issue()["receipts"][0]
@@ -149,6 +176,18 @@ const $=key=>{if(!nodes.has(key))nodes.set(key,el('div',''));return nodes.get(ke
 localStorage.setItem(FACTOR_PRESTART_KEY,JSON.stringify(data.prestart));
 localStorage.setItem('keiba-nine-owner-server-receipts-v1','unchanged-original');
 const initial=storage.get(FACTOR_PRESTART_KEY);
+const reasonCounts={beforeOff:0,sourceNotRead:0,resultMissing:1,raceIdentityConflict:0,runnerMismatch:0,finishIncomplete:0};
+const pending={...data.first,observedRaceCount:0,pendingRaceCount:1,receipts:[],pendingReasonCounts:reasonCounts};
+assert.match(factorPendingReasonNote(pending),/対象Rの成績なし 1R/);
+saveFactorOutcomeReview(pending,data.prestart,'2099-01-01');
+assert.match($('factorOutcomeStatus').textContent,/対象Rの成績なし 1R/);
+assert.equal(storage.get(FACTOR_OUTCOME_KEY),undefined);
+const invalid=structuredClone(data.first);invalid.pendingReasonCounts.resultMissing=1;
+assert.throws(()=>saveFactorOutcomeReview(invalid,data.prestart,'2099-01-01'));
+assert.equal(storage.get(FACTOR_OUTCOME_KEY),undefined);
+const old={...pending};delete old.pendingReasonCounts;
+assert.match(factorPendingReasonNote(old),/旧形式/);
+assert.throws(()=>factorPendingReasonNote({...pending,sourceReadCount:0}));
 showFactorOutcomeHistory('2099-01-01');
 assert.equal(localStorage.getItem(FACTOR_OUTCOME_KEY),null);
 assert.match($('factorWeightStatus').textContent,/発走前保存 1R・4頭／照合 0R/);
