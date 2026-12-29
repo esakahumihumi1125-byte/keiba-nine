@@ -55,6 +55,101 @@ class FactorOutcomeTests(unittest.TestCase):
         for field in ("racekey", "horse_number", "order_of_finish", "horses"):
             self.assertNotIn(field, repr(report))
 
+    def test_same_race_joint_contribution_is_additive_tie_aware_and_held(self):
+        # Synthetic signed prestart grades only: training agrees with finish,
+        # recent is reversed, other evaluated factors are constant.
+        from owner_factor_observation_receipts import FACTORS, _sign
+        from owner_factor_outcome_review import CONTRIBUTION_SCOPES
+        original = originals()[0]["snapshot"]
+        supported = set(CONTRIBUTION_SCOPES["research7"])
+        captures, rows = [], []
+        for race in range(1, 11):
+            p = deepcopy(original)
+            p["race"] = race
+            for h in p["horses"]:
+                number = h["number"]
+                h["slots"] = []
+                for factor in FACTORS:
+                    if factor not in supported:
+                        h["slots"].append(["未評価", None])
+                        continue
+                    grade = ("SABC"[number-1] if factor == "training" else
+                             "CBAS"[number-1] if factor == "recent" else "C")
+                    units = ("CBAS".index(grade)*OWNER_FORMAL_FACTORS[factor]//3)*10000
+                    h["slots"].append([grade, units])
+            captures.append({"snapshot":p, "signature":_sign(p, SECRET)})
+            rows.extend({"racekey":f"0599ab{race:02d}", "racedate":DAY,
+                         "horse_number":f"{n:02d}", "order_of_finish":str(n)}
+                        for n in range(1,5))
+        saved = deepcopy(captures)
+        report = issue_factor_outcomes(captures, rows, SECRET, DAY,
+                                      now=AFTER, source_read_count=1)
+        self.assertEqual(captures, saved)
+        comparison = report["factorContributionStudy"]
+        self.assertEqual(comparison["observedRaceCount"], 10)
+        self.assertEqual(comparison["additionalProviderReads"], 0)
+        self.assertFalse(comparison["outcomeStorageChanged"])
+        self.assertFalse(comparison["calibrated"])
+        self.assertEqual(len(verify_factor_outcomes(report["receipts"], captures, SECRET, DAY)), 10)
+        for scope in comparison["scopeResults"]:
+            with self.subTest(scope=scope["scope"]):
+                self.assertEqual(scope["raceCount"], 10)
+                self.assertEqual(scope["gradeHoldCount"], 0)
+                self.assertTrue(scope["ratesShown"])
+                for event in ("win","top3"):
+                    self.assertEqual(scope["models"]["combined"][event],
+                                     {"agreement":1., "tieRate":0.})
+                    self.assertEqual(scope["models"]["single_training"][event]["agreement"], 1.)
+                    self.assertEqual(scope["models"]["without_training"][event]["agreement"], 0.)
+                    self.assertEqual(scope["models"]["single_recent"][event]["agreement"], 0.)
+                    if "single_ground" in scope["models"]:
+                        self.assertEqual(scope["models"]["single_ground"][event],
+                                         {"agreement":.5, "tieRate":1.})
+        # One unknown slot excludes the R from BOTH 5/7-scope comparison
+        # models; core2 still uses it. No missing item gets a zero score.
+        partial = deepcopy(captures)
+        partial[0]["snapshot"]["horses"][0]["slots"][FACTORS.index("ground")] = ["未評価", None]
+        partial[0]["signature"] = _sign(partial[0]["snapshot"], SECRET)
+        held = issue_factor_outcomes(partial, rows, SECRET, DAY,
+                                    now=AFTER, source_read_count=1)["factorContributionStudy"]
+        self.assertTrue(held["scopeResults"][0]["ratesShown"])
+        self.assertEqual([g["raceCount"] for g in held["scopeResults"]], [10,9,9])
+        for g in held["scopeResults"][1:]:
+            self.assertEqual(g["gradeHoldCount"], 1)
+            self.assertFalse(g["ratesShown"])
+            self.assertTrue(all(v == {"win":None,"top3":None} for v in g["models"].values()))
+        # A race with ambiguous results is excluded even for core2.
+        missing = issue_factor_outcomes(captures, rows[1:], SECRET, DAY,
+                                       now=AFTER, source_read_count=1)["factorContributionStudy"]
+        self.assertEqual(missing["observedRaceCount"], 9)
+        self.assertTrue(all(g["raceCount"] == 9 and not g["ratesShown"]
+                            for g in missing["scopeResults"]))
+
+    @unittest.skipUnless(shutil.which("node"), "Node needed for browser contribution view")
+    def test_optional_contribution_display_rejects_bad_counts_without_writes(self):
+        from owner_100yen_review_ui import JS
+        report = self.issue()
+        names = JS[JS.index("const FACTOR_OUTCOME_FACTORS="):JS.index("function factorIdentity(")]
+        helper = JS[JS.index("function renderFactorContribution("):JS.index("function saveFactorOutcomeReview(")]
+        script = """
+const assert=require('node:assert/strict'), report=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const el=(tag,text)=>({tag,text,children:[],append(...v){this.children.push(...v);},replaceChildren(){this.children=[];}});
+const host=el('div',''),$=()=>host,table=(headers,rows)=>el('table',JSON.stringify([headers,rows]));
+""" + names + helper + """
+renderFactorContribution(report);
+assert.equal(host.children.length,3);
+assert.match(JSON.stringify(host),/10R未満/);
+const no=structuredClone(report);delete no.factorContributionStudy;
+renderFactorContribution(no);assert.match(host.children[0].text,/旧形式/);
+const corrupt=structuredClone(report);
+corrupt.factorContributionStudy.scopeResults[0].raceCount=100;
+renderFactorContribution(corrupt);
+assert.equal(host.children.length,1);
+assert.match(host.children[0].text,/形式を確認できません/);
+"""
+        subprocess.run(["node","-e",script],input=json.dumps(report),
+                       text=True,capture_output=True,check=True)
+
     def test_partial_duplicate_roster_withdrawal_and_preoff_hold(self):
         for rows in (results()[:3],
                      results()+[results()[0]],
