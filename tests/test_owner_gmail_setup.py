@@ -90,6 +90,29 @@ class SetupTests(unittest.TestCase):
         for sensitive in (url, secret, "a" * 40, "b" * 40):
             self.assertNotIn(sensitive, reply["body"].decode())
 
+    def test_allocation_readiness_is_private_explicit_and_no_auto_request(self):
+        config={**SETTINGS,"KEIBA_RENDER_PRIVATE_ONLY":"1","KEIBA_RENDER_PREVIEW_ONLY":"0"}
+        app=create_app(config)
+        path="/api/owner-allocation-readiness"
+        with patch("private_service.read_allocation_readiness") as check:
+            check.return_value={"version":"arc-allocation-readiness-v1","status":"not_configured"}
+            self.assertEqual(call(app,path,auth="")["status"],"401 Unauthorized")
+            self.assertEqual(call(app,path,HTTP_X_KEIBA_REQUEST="")["status"],"403 Forbidden")
+            self.assertEqual(call(app,path,QUERY_STRING="extra=1")["status"],"400 Bad Request")
+            self.assertEqual(call(app,path,method="POST")["status"],"404 Not Found")
+            self.assertEqual(call(create_app({**config,"KEIBA_RENDER_PREVIEW_ONLY":"1"}),path)["status"],"404 Not Found")
+            self.assertEqual(call(create_app({**config,"GITHUB_ACTIONS":"true"}),path)["status"],"404 Not Found")
+            check.assert_not_called()
+            self.assertEqual(call(app,path)["status"],"200 OK")
+            check.assert_called_once()
+        page=call(app,"/owner-gmail-setup")["body"].decode()
+        self.assertIn('id="allocationSetupCheck"',page)
+        self.assertIn('id="allocationSetupStatus"',page)
+        js=call(app,"/owner-gmail-setup.js")["body"].decode()
+        self.assertIn("allocationSetupCheck').onclick=checkAllocation",js)
+        self.assertNotIn("checkAllocation();",js)
+        self.assertIn("owner-gmail-setup#allocationSetup",call(app,"/owner-100yen-review")["body"].decode())
+
     def test_script_copy_is_private_read_only(self):
         app = create_app(SETTINGS)
         path = "/api/owner-gmail-script-code"
