@@ -12,6 +12,7 @@ class FactorCaptureCoverageTests(unittest.TestCase):
                "owner_auto_forecast_ui.py").read_text(encoding="utf-8")
         self.assertIn('id="autoFactorCaptureCoverageRows"', src)
         self.assertIn('id="autoFactorCaptureRaceCoverage"', src)
+        self.assertIn('id="autoFactorRaceCompletenessRows"', src)
         js = src[src.index("const FACTOR_OBS_STORAGE="):
                  src.index("function savedWorkoutLocksDay(day){")]
         harness = r"""
@@ -40,6 +41,28 @@ const raw=JSON.stringify(rows);
 localStorage.setItem(FACTOR_OBS_STORAGE,raw);
 const selected=savedFactorObservations(day).selected;
 const c=factorCaptureCoverage(selected);
+assert.deepEqual(FACTOR_OBS_MODELED,[0,1,2,3,4,7,8]);
+const completeness=factorRaceCompleteness(selected);
+assert.equal(completeness.possible,56);assert.equal(completeness.assessed,13);
+assert.equal(completeness.fullHeads,0);assert.equal(completeness.fullRaces,0);
+assert.deepEqual(completeness.rows[0].gaps[0],{name:'近走',missing:3});
+assert.equal(completeness.rows[0].assessed,5);assert.equal(completeness.rows[1].assessed,8);
+assert.ok(completeness.rows.every(r=>r.gaps.every(g=>!['血統','枠・斤量','馬体重'].includes(g.name))));
+const full=entry(day,4,false);
+for(const h of full.snapshot.horses)for(const j of FACTOR_OBS_MODELED)h.slots[j]=['C',0];
+validateFactorObservation(full);
+const partial=entry(day,3,false);
+for(const j of FACTOR_OBS_MODELED)partial.snapshot.horses[0].slots[j]=['C',0];
+validateFactorObservation(partial);
+const before=JSON.stringify([full,partial]);
+const sample=factorRaceCompleteness([full,partial]);
+assert.equal(sample.assessed,41);assert.equal(sample.possible,56);
+assert.equal(sample.fullHeads,5);assert.equal(sample.fullRaces,1);
+assert.deepEqual(sample.rows.map(r=>r.race),[3,4]);assert.deepEqual(sample.rows[1].gaps,[]);
+assert.equal(JSON.stringify([full,partial]),before);
+renderFactorRaceCompleteness([full,partial]);
+assert.match($('autoFactorRaceCompletenessStatus').textContent,/評価済 41\/56枠/);
+assert.match($('autoFactorRaceCompletenessRows').textContent,/対象7項目の未評価なし/);
 assert.equal(c.heads,8);assert.equal(c.races,2);
 assert.equal(c.factors.length,10);
 assert.deepEqual(c.factors[0],{name:'調教',assessed:8,complete:2,partial:0,missing:0});
@@ -55,6 +78,10 @@ showSavedFactorObservations(day,report);
 assert.match($('autoFactorCaptureRaceCoverage').textContent,/馬番一致 1R｜馬番差異 1R｜比較保留 0R｜未保存 1R/);
 assert.match($('autoFactorCaptureCoverageRows').textContent,/近走：評価済 5\/8頭｜全頭 1R・一部 1R・未評価 0R/);
 assert.equal($('autoFactorCaptureVerify').disabled,false);
+assert.match($('autoFactorRaceCompletenessStatus').textContent,/評価済 13\/56枠/);
+assert.match($('autoFactorRaceCompletenessRows').textContent,/東京1R：評価済 5\/28枠/);
+assert.match($('autoFactorRaceCompletenessRows').textContent,/東京2R：評価済 8\/28枠/);
+assert.ok($('autoFactorRaceCompletenessRows').textContent.includes('\n\n'));
 assert.equal(localStorage.getItem(FACTOR_OBS_STORAGE),raw);
 report.races[0].runners=runners([1,1,3,4]);
 showSavedFactorObservations(day,report);
@@ -62,14 +89,20 @@ assert.match($('autoFactorCaptureRaceCoverage').textContent,/比較保留 1R/);
 showSavedFactorObservations('20990102',report);
 assert.match($('autoFactorCaptureRaceCoverage').textContent,/比較は未確認です（保存済み 1R）/);
 assert.match($('autoFactorCaptureCoverageRows').textContent,/近走：評価済 1\/4頭/);
+assert.match($('autoFactorRaceCompletenessStatus').textContent,/評価済 5\/28枠/);
+assert.ok(!$('autoFactorRaceCompletenessRows').textContent.includes('東京2R'));
 showSavedFactorObservations('20990103');
 assert.match($('autoFactorCaptureCoverageRows').textContent,/精度は未集計/);
+assert.match($('autoFactorRaceCompletenessStatus').textContent,/未保存/);
+assert.equal($('autoFactorRaceCompletenessRows').textContent,'');
 assert.equal($('autoFactorCaptureVerify').disabled,true);
 assert.equal(localStorage.getItem(FACTOR_OBS_STORAGE),raw);
 localStorage.setItem(FACTOR_OBS_STORAGE,'{broken');
 showSavedFactorObservations(day,report);
 assert.match($('autoFactorCaptureCoverageRows').textContent,/確認できません/);
 assert.match($('autoFactorCaptureRaceCoverage').textContent,/保留/);
+assert.match($('autoFactorRaceCompletenessStatus').textContent,/確認できません/);
+assert.equal($('autoFactorRaceCompletenessRows').textContent,'');
 assert.equal(localStorage.getItem(FACTOR_OBS_STORAGE),'{broken');
 """
         subprocess.run(["node", "-e", harness], check=True,
