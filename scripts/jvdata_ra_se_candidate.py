@@ -140,6 +140,33 @@ def parse_jvdata_prestart_racecard(ra_record, se_records, day):
     }
 
 
+def _candidate_field_comparison(left, right, left_valid, right_valid):
+    """Classify presence and equality, never infer missing source values."""
+    if not left_valid(left) or not right_valid(right):
+        return "held"
+    return "matched" if left == right else "different"
+
+
+def _course_candidate_comparison(jv, programme):
+    # Use only the existing parsed RA course candidates and normalized /tra
+    # fields. Unknown, malformed or unsupported values stay unassessed.
+    distance_ok = lambda value: type(value) is int and 400 <= value <= 10000
+    jv_surface_ok = lambda value: type(value) is str and value in ("芝", "ダート")
+    jrdb_surface_ok = lambda value: type(value) is str and value in ("芝", "ダート", "障害")
+    distance = _candidate_field_comparison(
+        jv.get("distanceMetersCandidate"), programme.get("distance_m"),
+        distance_ok, distance_ok,
+    )
+    surface = _candidate_field_comparison(
+        jv.get("surfaceCandidate"), programme.get("surface"),
+        jv_surface_ok, jrdb_surface_ok,
+    )
+    states = (distance, surface)
+    course = ("different" if "different" in states else
+              "matched" if states == ("matched", "matched") else "held")
+    return distance, surface, course
+
+
 def compare_jvdata_candidate_to_jrdb(jv, jrdb_programme, jrdb_entries):
     """Cross-check raw-source race identities without granting official status.
 
@@ -147,6 +174,9 @@ def compare_jvdata_candidate_to_jrdb(jv, jrdb_programme, jrdb_entries):
     `jrdb_entries` are validated per-horse /tky dicts for that same race.
     A mismatch or absent JRDB entry rows means HOLD, not a weaker horse or
     permission to pick runners. A partial entry response is isolated to its R.
+    The legacy status still describes roster/count/scheduled post only.
+    Course evidence is classified separately; both must match for the new
+    cardAndCourseCandidateMatched flag. Neither is official verification.
     """
     if (not isinstance(jv, dict) or jv.get("version") != VERSION
             or jv.get("privateInputOnly") is not True
@@ -197,6 +227,7 @@ def compare_jvdata_candidate_to_jrdb(jv, jrdb_programme, jrdb_entries):
     matching_count = jrdb_programme.get("headcount") == len(candidate)
     entry_count_match = len(jrdb_entries) == len(candidate)
     matched = matching_numbers and matching_post and matching_count and entry_count_match
+    distance, surface, course = _course_candidate_comparison(jv, jrdb_programme)
     return {
         "version": "owner-jvdata-jrdb-crosscheck-1",
         "track": jv["track"], "race": jv["race"],
@@ -205,6 +236,10 @@ def compare_jvdata_candidate_to_jrdb(jv, jrdb_programme, jrdb_entries):
         "scheduledPostCandidateMatch": bool(matching_post),
         "registeredCountCandidateMatch": bool(matching_count),
         "entryCountCandidateMatch": entry_count_match,
+        "distanceCandidateComparison": distance,
+        "surfaceCandidateComparison": surface,
+        "courseCandidateComparison": course,
+        "cardAndCourseCandidateMatched": matched and course == "matched",
         "jrdbEntryRowsMissingCandidate": max(0, len(candidate) - len(jrdb_entries)),
         "withdrawalStatusUnresolved": True,
         "possibleWithdrawnInJrdb": len(withdrawn) > 0,
@@ -218,5 +253,5 @@ def compare_jvdata_candidate_to_jrdb(jv, jrdb_programme, jrdb_entries):
         "actualPurchase": False,
         "newJrdbProviderRequests": 0,
         "privateOwnerOnly": True, "researchOnly": True,
-        "note": "同日同場同Rの馬番と当初発走予定だけ比較。直前変更確認・最終公式証明ではない。",
+        "note": "同日同場同Rの馬番・頭数・当初発走予定と距離・芝ダート候補を別々に比較。直前変更・最終公式証明ではない。",
     }
