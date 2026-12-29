@@ -2403,12 +2403,55 @@ function factorPendingReasonNote(result){
 const FACTOR_CONTRIBUTION_ARCHIVE_KEY='keiba-nine-owner-factor-contribution-days-v1';
 const CONTRIBUTION_DAY_SCOPES=[['core2',[0,1]],['major5',[0,1,2,3,4]],['research7',[0,1,2,3,4,7,8]]];
 let contributionArchiveRequest=0;
+const CONTRIBUTION_CONTEXT_DIMS=[
+ ['venue','競馬場',['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉']],
+ ['surface','芝・ダート',['芝','ダート']],
+ ['distanceBand','距離帯',['800-1400','1401-1800','1801-2200','2201-3600']]
+];
+const CONTRIBUTION_CONTEXT_LEGACY='owner-factor-contribution-day-1';
+const CONTRIBUTION_CONTEXT_VERSION='owner-factor-contribution-day-2';
+function contributionContextKeys(){
+ return CONTRIBUTION_DAY_SCOPES[1][1].map(i=>FACTOR_OUTCOME_FACTORS[i]);
+}
+function contributionContextModels(){
+ const keys=contributionContextKeys();
+ return ['combined',...keys.map(k=>'single_'+k),...keys.map(k=>'without_'+k)];
+}
+function validateContextDay(s){
+ const n=s.scopeResults[1].raceCount, dims=s.contextDimensions,holds=[];
+ if(!Array.isArray(dims)||dims.length!==3)throw Error('条件別集計形式不正');
+ const modelKeys=contributionContextModels().sort().join(',');
+ for(const [i,[dim,,allowed]] of CONTRIBUTION_CONTEXT_DIMS.entries()){
+  const d=dims[i],seen=new Set();let count=0;
+  if(!d||Object.keys(d).sort().join(',')!=='dimension,groups,holdCount'||d.dimension!==dim||
+     !Number.isInteger(d.holdCount)||d.holdCount<0||d.holdCount>n||
+     !Array.isArray(d.groups)||d.groups.length>allowed.length)throw Error('条件別集計区分不正');
+  for(const g of d.groups){
+   if(!g||Object.keys(g).sort().join(',')!=='key,models,raceCount'||!allowed.includes(g.key)||
+      seen.has(g.key)||!Number.isInteger(g.raceCount)||g.raceCount<1||g.raceCount>n||
+      !g.models||Object.keys(g.models).sort().join(',')!==modelKeys)throw Error('条件別集計群不正');
+   seen.add(g.key);count+=g.raceCount;
+   const limit=g.raceCount*s.unitScale;
+   for(const m of Object.values(g.models)){
+    if(!m||Object.keys(m).sort().join(',')!=='top3,win')throw Error('条件別モデル形式不正');
+    for(const pair of Object.values(m)){
+     if(!Array.isArray(pair)||pair.length!==2||pair.some(x=>!Number.isSafeInteger(x)||x<0||x>limit)||
+        2*pair[0]<pair[1]-2||2*pair[0]>2*limit-pair[1]+2)throw Error('条件別集計値不正');
+    }
+   }
+  }
+  if(count+d.holdCount!==n)throw Error('条件別R数不正');
+  holds.push(d.holdCount);
+ }
+ if(holds[0]!==0||holds[1]!==holds[2])throw Error('条件別保留数不正');
+}
 function contributionArchiveDay(receipt){
  const s=receipt?.snapshot;
  if(!s||Object.keys(receipt).sort().join(',')!=='signature,snapshot'||
     typeof receipt.signature!=='string'||!(/^[a-f0-9]{64}$/).test(receipt.signature)||
-    Object.keys(s).sort().join(',')!=='additionalProviderReads,date,formalScoreReady,observedRaceCount,officialJraVerified,pendingRaceCount,policyVersion,requestedRaceCount,researchOnly,scopeResults,sourceKind,unitScale,version'||
-    s.version!=='owner-factor-contribution-day-1'||s.policyVersion!=='research-6'||
+    ![CONTRIBUTION_CONTEXT_LEGACY,CONTRIBUTION_CONTEXT_VERSION].includes(s.version)||
+    Object.keys(s).sort().join(',')!==('additionalProviderReads,'+(s.version===CONTRIBUTION_CONTEXT_VERSION?'contextDimensions,':'')+'date,formalScoreReady,observedRaceCount,officialJraVerified,pendingRaceCount,policyVersion,requestedRaceCount,researchOnly,scopeResults,sourceKind,unitScale,version')||
+    s.policyVersion!=='research-6'||
     !/^20\d{6}$/.test(s.date)||s.sourceKind!=='jrdb-tse-provisional-full-roster'||
     s.unitScale!==100000000||s.researchOnly!==true||s.officialJraVerified!==false||
     s.formalScoreReady!==false||s.additionalProviderReads!==0||
@@ -2435,6 +2478,7 @@ function contributionArchiveDay(receipt){
   }
  }
  if(!any)throw Error('比較Rなし');
+ if(s.version===CONTRIBUTION_CONTEXT_VERSION)validateContextDay(s);
  return s;
 }
 function contributionArchiveLocal(){
@@ -2484,6 +2528,62 @@ function saveContributionArchiveDay(result){
   renderContributionArchiveLocal(' 今回1日を保存。');
  }catch(_){renderContributionArchiveLocal(' 今回の新規保存は保留。既存記録は維持。');}
 }
+function contributionContextSections(study,snaps){
+ const eligible=snaps.reduce((n,s)=>n+s.scopeResults[1].raceCount,0);
+ const v2=snaps.filter(s=>s.version===CONTRIBUTION_CONTEXT_VERSION);
+ const legacy=snaps.filter(s=>s.version===CONTRIBUTION_CONTEXT_LEGACY).reduce((n,s)=>n+s.scopeResults[1].raceCount,0);
+ if(!study&&!v2.length)return [el('p','旧日別集計は全体比較のみ。条件別の記録は未蓄積。','muted')];
+ if(!study||study.scope!=='major5'||study.eligibleRaceCount!==eligible||
+    study.legacyRaceCount!==legacy||study.contextDayCount!==v2.length||
+    study.sameRaceSample!==true||study.independentMarginalGroups!==true||
+    !Array.isArray(study.dimensions)||study.dimensions.length!==3)throw Error('条件別累計形式不正');
+ const sections=[el('h3','主要5項目の条件別比較'),el('p',
+ '競馬場・芝ダート・距離帯を別々に比較。旧形式 '+legacy+'R は全体のみ。10R・3日未満は数値保留。','muted')];
+ const models=contributionContextModels(),indices=CONTRIBUTION_DAY_SCOPES[1][1],keys=contributionContextKeys();
+ for(const [i,[dim,label,allowed]] of CONTRIBUTION_CONTEXT_DIMS.entries()){
+  const d=study.dimensions[i],expected=new Map();
+  for(const s of v2)for(const g of s.contextDimensions[i].groups){
+   const x=expected.get(g.key)||{n:0,days:0,models:Object.fromEntries(models.map(k=>[k,{win:[0,0],top3:[0,0]}]))};
+   x.n+=g.raceCount;x.days++;
+   for(const model of models)for(const event of ['win','top3'])for(let j=0;j<2;j++)
+    x.models[model][event][j]+=g.models[model][event][j];
+   expected.set(g.key,x);
+  }
+  const known=[...expected.values()].reduce((n,g)=>n+g.n,0);
+  if(!d||d.dimension!==dim||d.knownRaceCount!==known||d.contextHoldCount!==eligible-legacy-known||
+     !Array.isArray(d.groups)||d.groups.length!==expected.size)throw Error('条件別累計R数不正');
+  const part=el('div',undefined,'arc-failure-row'),seen=new Set();
+  part.append(el('h3',label+'｜比較 '+known+'R'),el('p','条件未確認 '+d.contextHoldCount+'R。','muted'));
+  for(const g of d.groups){
+   const x=expected.get(g?.key);
+   if(!x||!allowed.includes(g.key)||seen.has(g.key)||g.raceCount!==x.n||g.dayCount!==x.days||
+      g.ratesShown!==(x.n>=10&&x.days>=3)||!g.models||
+      Object.keys(g.models).sort().join(',')!==models.slice().sort().join(','))throw Error('条件別比較群不正');
+   seen.add(g.key);
+   const scale=x.n*100000000;
+   for(const model of models)for(const event of ['win','top3']){
+    const m=g.models[model]?.[event],u=x.models[model][event];
+    if(g.ratesShown?(!m||![m.agreement,m.tieRate].every(v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1)||
+       Math.abs(m.agreement-u[0]/scale)>1e-8||Math.abs(m.tieRate-u[1]/scale)>1e-8):m!==null)
+     throw Error('条件別一致度不正');
+   }
+   const key=g.key+(dim==='distanceBand'?'m':'');
+   part.append(el('h4',key+'｜'+x.n+'R・'+x.days+'日'));
+   if(!g.ratesShown){part.append(el('p','10R・3日未満のため数値保留。','muted'));continue;}
+   const rate=v=>(100*v).toFixed(1)+'%',change=v=>(v>=0?'+':'')+(100*v).toFixed(1)+'pt',all=g.models.combined;
+   part.append(el('p','全項目合計の評価順一致：1着 '+rate(all.win.agreement)+'／3着内 '+rate(all.top3.agreement)));
+   part.append(table(['項目','単独 1着・3着内','除外差 1着・3着内'],keys.map((k,j)=>{
+    const a=g.models['single_'+k],b=g.models['without_'+k];
+    return [FACTOR_OUTCOME_NAMES[indices[j]],rate(a.win.agreement)+'／'+rate(a.top3.agreement),
+     change(all.win.agreement-b.win.agreement)+'／'+change(all.top3.agreement-b.top3.agreement)];
+   })));
+  }
+  if(!d.groups.length)part.append(el('p','条件別の比較記録なし。','muted'));
+  sections.push(part);
+ }
+ sections.push(el('p','距離帯は研究用の固定区分。各区分の評価順一致度は的中率・配点の根拠ではありません。','muted'));
+ return sections;
+}
 function renderVerifiedContributionArchive(data,records){
  const host=$('factorContributionArchiveRows'),status=$('factorContributionArchiveStatus');
  const snaps=records.map(contributionArchiveDay),dates=snaps.map(s=>s.date).sort();
@@ -2526,6 +2626,7 @@ function renderVerifiedContributionArchive(data,records){
   }
   sections.push(part);
  }
+ sections.push(...contributionContextSections(data.contextStudy,snaps));
  host.replaceChildren();host.append(...sections);
  status.textContent='署名確認 '+records.length+'日（'+data.periodStart+'～'+data.periodEnd+'）／固定対象 '+requested+'R・照合 '+observed+'R・保留 '+data.pendingRaceCount+'R。追加取得なし。';
 }
