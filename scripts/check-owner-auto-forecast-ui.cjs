@@ -3126,13 +3126,14 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.equal(cardView.requests.length,cardBefore+1);
  assert.match(cardView.requests.at(-1).url,/^\/api\/jra\/prestart-card-candidate\?/);
  assert.match(cardView.get('autoOfficialCardStatus').textContent,/発走時刻候補は一致/);
- assert.match(cardView.get('autoOfficialCardStatus').textContent,/コース条件候補は一致/);
+ assert.match(cardView.get('autoOfficialCardStatus').textContent,/距離候補は一致/);
+  assert.match(cardView.get('autoOfficialCardStatus').textContent,/芝・ダート等候補は一致/);
  assert.match(cardView.get('autoOfficialCardStatus').textContent,/馬場状態候補は一致（正式照合ではない）/);
  assert.match(cardView.get('autoOfficialCardStatus').textContent,/取消の有無は未確認/);
- assert.match(cardView.get('autoOfficialCardStatus').textContent,/馬番候補は不明/);
+ assert.match(cardView.get('autoOfficialCardStatus').textContent,/馬番候補は未確認（照合保留）/);
  cardView.setOfficialCardNumbers([1,2,3,4,5,6,7]);
  await cardButton.onclick();
- assert.match(cardView.get('autoOfficialCardStatus').textContent,/JRDB受信馬番は一致（正式出走確定ではない）/);
+ assert.match(cardView.get('autoOfficialCardStatus').textContent,/馬番候補は一致（正式出走確定ではない）/);
  cardView.setOfficialCardNumbers([1,2,3,4,5,6,8]);
  await cardButton.onclick();
  assert.match(cardView.get('autoOfficialCardStatus').textContent,/【馬番差異】/);
@@ -3157,7 +3158,7 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.match(cardView.get('autoOfficialCardStatus').textContent,/馬場状態候補に差あり（要確認）/);
  cardView.setOfficialCardGoing(null);
  await cardButton.onclick();
- assert.match(cardView.get('autoOfficialCardStatus').textContent,/馬場状態候補なし（照合保留）/);
+ assert.match(cardView.get('autoOfficialCardStatus').textContent,/馬場状態候補は未確認（照合保留）/);
  cardView.setOfficialCardGoing('不正');
  await cardButton.onclick();
  assert.match(cardView.get('autoOfficialCardStatus').textContent,/候補を照合できませんでした/);

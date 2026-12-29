@@ -6292,7 +6292,7 @@ let request=0,followingToday=true,preflightSeq=0,
  latestExpiredDraftCount=0,historySeq=0,watchResultSeq=0,
  prestartSeq=0,connectionSeq=0,receiptVerifySeq=0,archiveReadSeq=0,
  r6VerifySeq=0,r6ResultSeq=0,r6PayoffSeq=0,staffArchiveVerifySeq=0,
- officialPdfSeq=0,coreVerifySeq=0,coreProviderSeq=0,fiveProviderSeq=0,
+ officialPdfSeq=0,jraCardSelectionRevision=0,coreVerifySeq=0,coreProviderSeq=0,fiveProviderSeq=0,
  jraDraftTracks=new Set(),jraPdfTracks=new Set(),jraPdfChecked=false,
  historyDay='',historyCoordinates=new Set(),
  historyRosters=new Map(),historyReboundWatch=new Map(),historyStyles=new Map(),
@@ -9518,25 +9518,35 @@ $('autoOfficialPdf').onclick=async()=>{
 // Owner opt-in link discovery from JRA's current public homepage.
 // This is separate from the independent official four-way verification gate.
 function resetResolvedJraCard(){
+ jraCardSelectionRevision++;
  $('autoOfficialCardLinkStatus').textContent='未検索。選択中のレースの公式リンクは未特定です。';
  const link=$('autoOfficialCardResolved');
  link.href='https://www.jra.go.jp/keiba/';
  link.textContent='JRA公式の出馬表一覧を開く（選択Rのリンクは未特定）';
 }
+$('autoOfficialCardUrl').oninput=()=>{
+ resetResolvedJraCard();
+ $('autoOfficialCardStatus').textContent='JRA出馬表URLを変更しました。候補比較は未確認です。';
+};
 $('autoOfficialCardDiscover').onclick=async()=>{
  const btn=$('autoOfficialCardDiscover');
  if(btn.disabled)return;
  const status=$('autoOfficialCardLinkStatus');
  const date=$('autoDay').value,key=$('autoRacePick').value;
- const day=date.replaceAll('-','');
- const current=latestDisplayedReport&&latestDisplayedDay===day&&
-  latestDisplayedReport.races.find(r=>r.track+'|'+r.race===key);
+ const day=date.replaceAll('-',''),source=latestDisplayedReport;
+ const candidates=source&&latestDisplayedDay===day&&Array.isArray(source.races)
+  ?source.races.filter(r=>r.track+'|'+r.race===key):[];
+ const current=candidates.length===1?candidates[0]:null;
  if(!current||!/^20\d{2}-\d{2}-\d{2}$/.test(date)){
   status.textContent='先に開催日のレースを1R選んでください。JRAの追加アクセスは0回。';
   return;
  }
  const track=current.track,race=current.race;
  resetResolvedJraCard();
+ const revision=jraCardSelectionRevision;
+ const active=()=>revision===jraCardSelectionRevision&&
+  source===latestDisplayedReport&&date===$('autoDay').value&&
+  key===$('autoRacePick').value&&latestDisplayedDay===day;
  status.textContent=date+' '+track+' '+race+'R｜JRA公開出馬表リンクを検索中…';
  btn.disabled=true;
  try{
@@ -9546,12 +9556,10 @@ $('autoOfficialCardDiscover').onclick=async()=>{
     credentials:'same-origin',cache:'no-store',
     headers:{'X-Keiba-Request':'private','Accept':'application/json'}
    });
-  if(date!==$('autoDay').value||key!==$('autoRacePick').value||
-     latestDisplayedDay!==day)return;
+  if(!active())return;
   if(!resp.ok)throw Error('official_link_not_found');
   const data=await resp.json();
-  if(date!==$('autoDay').value||key!==$('autoRacePick').value||
-     latestDisplayedDay!==day)return;
+  if(!active())return;
   if(!data||data.version!=='owner-jra-race-link-resolver-1'||
      data.date!==date||data.track!==track||data.race!==race||
      data.officialLinkFound!==true||
@@ -9594,7 +9602,7 @@ $('autoOfficialCardDiscover').onclick=async()=>{
   // does not mark JRA independently verified or write any tickets.
   await $('autoOfficialCardCheck').onclick();
  }catch(_){
-  if(date===$('autoDay').value&&key===$('autoRacePick').value)
+  if(active())
    status.textContent='選択RのJRA公式リンクを安全に特定できませんでした。'+
     '下のURL欄で手動照合するか、JRA公式出馬表で直接確認してください。'+
     '買い目は変更していません。';
@@ -9602,20 +9610,59 @@ $('autoOfficialCardDiscover').onclick=async()=>{
 };
 // Explicit one-race JRA Web card candidate, never an official certification.
 // No paid JRDB read, no rank or sealed receipt write. Only a user-selected URL.
+// Candidate-only field comparison. Invalid or absent source fields stay held.
+function classifyJraPrestartCandidates(info,current,ctx,conditionFetchStatus){
+ const compare=(a,b,valid)=>!valid(a)||!valid(b)?'held':a===b?'matched':'different';
+ const time=x=>typeof x==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(x);
+ const distance=x=>Number.isInteger(x)&&x>=600&&x<=5000;
+ const surface=x=>['芝','ダート','障害'].includes(x);
+ const going=x=>['良','稍重','重','不良'].includes(x);
+ const numberList=x=>Array.isArray(x)&&x.length>=2&&x.length<=18&&
+  Array.from(x).every(n=>Number.isInteger(n)&&n>=1&&n<=18)&&new Set(x).size===x.length;
+ const provider=Array.isArray(current?.runners)?Array.from(current.runners,h=>h?.number):null;
+ const visible=info?.horseNumbersCandidate;
+ const post=compare(current?.postTime,info?.postTimeCandidate,time);
+ const distanceState=compare(ctx?.distance_m,info?.distanceMCandidate,distance);
+ const surfaceState=compare(ctx?.surface,info?.courseSurfaceCandidate,surface);
+ const numbers=!numberList(visible)||!numberList(provider)||
+   !Number.isInteger(current?.horseCount)||current.horseCount!==provider.length?'held':
+   provider.length===visible.length&&provider.every(n=>visible.includes(n))?'matched':'different';
+ const goingState=conditionFetchStatus==='received'&&ctx?.goingAvailable===true&&
+  ctx?.conditionSnapshotPresent===true&&surfaceState==='matched'
+  ?compare(ctx.going,info?.goingCandidate,going):'held';
+ return {post,distance:distanceState,surface:surfaceState,going:goingState,numbers,
+  cancellation:info?.cancellationCueCandidate===true?'cue':'held'};
+}
+function jraPrestartClassificationText(c){
+ const label=(name,state)=>name+(state==='matched'?'候補は一致':state==='different'?'候補に差あり（要確認）':'候補は未確認（照合保留）');
+ const going=c.going==='matched'?'馬場状態候補は一致（正式照合ではない）':label('馬場状態',c.going);
+ const numbers=c.numbers==='matched'?'馬番候補は一致（正式出走確定ではない）':
+  c.numbers==='different'?'【馬番差異】'+label('馬番',c.numbers):label('馬番',c.numbers);
+ return [label('発走時刻',c.post),label('距離',c.distance),label('芝・ダート等',c.surface),
+  going,numbers,
+  c.cancellation==='cue'?'【取消注意】JRA出馬表の馬番欄に取消・除外の表示候補あり。必ず公式サイトで出走馬を再確認':
+   '取消の有無は未確認（表示が見つからなくても取消なしの証明ではない）'
+ ].join('／');
+}
 $('autoOfficialCardCheck').onclick=async()=>{
  const button=$('autoOfficialCardCheck'),status=$('autoOfficialCardStatus');
  if(button.disabled)return;
  const date=$('autoDay').value,key=$('autoRacePick').value;
  const url=$('autoOfficialCardUrl').value.trim();
- const day=date.replaceAll('-','');
- const current=latestDisplayedReport&&latestDisplayedDay===day&&
-  latestDisplayedReport.races.find(row=>row.track+'|'+row.race===key);
+ const day=date.replaceAll('-',''),source=latestDisplayedReport;
+ const candidates=source&&latestDisplayedDay===day&&Array.isArray(source.races)
+  ?source.races.filter(row=>row.track+'|'+row.race===key):[];
+ const current=candidates.length===1?candidates[0]:null;
  if(!current||!/^20\d{2}-\d{2}-\d{2}$/.test(date)||
     typeof url!=='string'||url.length<50||url.length>250){
   status.textContent='先に開催日の予想から1Rを選び、JRA公式Web出馬表のURLを入力してください。';
   return;
  }
- const race=current.race,track=current.track;
+ const race=current.race,track=current.track,revision=jraCardSelectionRevision;
+ const active=()=>revision===jraCardSelectionRevision&&
+  source===latestDisplayedReport&&date===$('autoDay').value&&
+  key===$('autoRacePick').value&&latestDisplayedDay===day&&
+  url===$('autoOfficialCardUrl').value.trim();
  button.disabled=true;
  status.textContent=date+' '+track+' '+race+'R｜JRAの公開ページを確認中（買い目は変更なし）…';
  try{
@@ -9626,11 +9673,9 @@ $('autoOfficialCardCheck').onclick=async()=>{
    credentials:'same-origin',cache:'no-store',
    headers:{'X-Keiba-Request':'private','Accept':'application/json'}
   });
-  if(date!==$('autoDay').value||key!==$('autoRacePick').value||
-     latestDisplayedDay!==day)return;
+  if(!active())return;
   const info=await response.json();
-  if(date!==$('autoDay').value||key!==$('autoRacePick').value||
-     latestDisplayedDay!==day)return;
+  if(!active())return;
   if(!response.ok){
    if(response.status===503&&info?.code==='official_source_access_denied'){
     status.textContent='JRA公式サイトがサーバーからの出馬表取得を拒否したため、照合は保留です。JRA公式出馬表を直接確認してください。';
@@ -9668,51 +9713,19 @@ $('autoOfficialCardCheck').onclick=async()=>{
       : (!['良','稍重','重','不良'].includes(info.goingCandidate)||
          info.goingCandidatePresent!==true)))
     throw Error('untrusted_jra_header');
-  const ctx=latestDisplayedReport.raceContext.races.find(row=>
-   row.track===track&&row.race===race);
-  if(!ctx)throw Error('missing_local_race_context');
-  const timeStatus=info.postTimeCandidate===current.postTime
-   ?'発走時刻候補は一致':'発走時刻候補に差あり（要確認）';
-  const courseStatus=ctx.surface===info.courseSurfaceCandidate&&
-   ctx.distance_m===info.distanceMCandidate
-   ?'コース条件候補は一致':'コース条件候補に差あり（要確認）';
-  // Only a present, unambiguous display label can be compared. A
-  // JRDB /tka outage or unknown going is NEVER treated as "良".
-  const observed=info.goingCandidate!==null&&
-   latestDisplayedReport.raceContext.conditionProviderFetchStatus==='received'&&
-   ctx.goingAvailable===true&&ctx.conditionSnapshotPresent===true&&
-   ctx.surface===info.courseSurfaceCandidate&&
-   ['良','稍重','重','不良'].includes(ctx.going);
-  const goingStatus=info.goingCandidate===null
-   ?'JRAページの馬場状態候補なし（照合保留）'
-   :!observed?'馬場状態候補あり・JRDB側未確認（照合保留）'
-   :ctx.going===info.goingCandidate
-    ?'馬場状態候補は一致（正式照合ではない）'
-    :'馬場状態候補に差あり（要確認）';
-  const visibleNumbers=Array.isArray(info.horseNumbersCandidate)
-   ?info.horseNumbersCandidate:null;
-  const providerNumbers=Array.isArray(current.runners)
-   ?current.runners.map(h=>h.number):[];
-  const numberStatus=visibleNumbers===null
-   ?'馬番候補は不明（照合保留）'
-   :!providerNumbers.length
-    ?'JRA表示馬番候補 '+visibleNumbers.length+'頭／JRDB比較資料なし'
-    :providerNumbers.length===visibleNumbers.length&&
-      providerNumbers.every(n=>visibleNumbers.includes(n))
-     ?'JRA表示馬番候補とJRDB受信馬番は一致（正式出走確定ではない）'
-     :'【馬番差異】JRA表示馬番候補とJRDB受信馬番に差あり（要確認）';
-  const cancellationStatus=info.cancellationCueCandidate===true
-   ?'【取消注意】JRA出馬表の馬番欄に取消・除外の表示候補あり。必ず公式サイトで出走馬を再確認'
-   :'取消の有無は未確認（表示が見つからなくても取消なしの証明ではない）';
+  const contexts=Array.isArray(source.raceContext?.races)
+   ?source.raceContext.races.filter(row=>row.track===track&&row.race===race):[];
+  const ctx=contexts.length===1?contexts[0]:null;
+  const classification=classifyJraPrestartCandidates(info,current,ctx,
+   source.raceContext?.conditionProviderFetchStatus);
   status.textContent=date+' '+track+' '+race+'R｜JRAページ候補：'+
    info.postTimeCandidate+'・'+info.courseSurfaceCandidate+
    info.distanceMCandidate+'m・'+(info.goingCandidate||'馬場不明')+
-   '。'+timeStatus+'／'+courseStatus+'／'+goingStatus+'／'+
-   numberStatus+'／'+cancellationStatus+
+   '。'+jraPrestartClassificationText(classification)+
    '。正式な出走馬・取消・馬場・公式データの真正性と最新性は未照合。'+
    '既存の研究用下書きと固定買い目は変更しません。';
  }catch(_){
-  if(date===$('autoDay').value&&key===$('autoRacePick').value)
+  if(active())
    status.textContent=date+' '+track+' '+race+
     'R｜JRA公式ページの候補を照合できませんでした。JRA公式で直接確認してください。買い目は変更なし。';
  }finally{button.disabled=false;}
