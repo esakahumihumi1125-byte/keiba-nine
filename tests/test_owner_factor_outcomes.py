@@ -215,6 +215,112 @@ assert.match(host.children[0].text,/形式を確認できません/);
         with self.assertRaises(FactorCaptureError):
             verify_contribution_days(receipts,"wrong-signing-secret-123")
 
+    def test_context_archive_same_capture_legacy_and_hold(self):
+        from owner_factor_observation_receipts import FACTORS, _sign
+        from owner_factor_outcome_review import (verify_contribution_days,
+            CONTRIBUTION_SCOPES, _contribution_day_sign)
+        from owner_draw_weight_study import LOCK, CONTRACT, _sign as sign_draw
+        receipts = []
+        for d in range(1, 4):
+            day, iso = f"209901{d:02d}", f"2099-01-{d:02d}"
+            captures, rows, locks = [], [], []
+            for race in range(1, 5):
+                p = deepcopy(originals()[0]["snapshot"])
+                p.update(date=day, race=race, capturedAt=iso+"T09:00:00+09:00",
+                         scheduledOffAt=iso+"T12:00:00+09:00")
+                for h in p["horses"]:
+                    grade = "SABC"[h["number"]-1]
+                    h["slots"] = [
+                        [grade, 10*10000*"CBAS".index(grade)] if k=="training"
+                        else ["C",0] if k in CONTRIBUTION_SCOPES["major5"]
+                        else ["未評価",None] for k in FACTORS]
+                captures.append({"snapshot":p,"signature":_sign(p,SECRET)})
+                lock = {"version":LOCK,"contract":CONTRACT,"date":day,
+                        "track":p["track"],"race":race,"runnerCount":p["runnerCount"],
+                        "surface":"芝","distanceM":1600,"turn":"左","going":"未確認",
+                        "capturedAt":p["capturedAt"],"scheduledOffAt":p["scheduledOffAt"],
+                        "runners":[[h["number"],"inner","close"] for h in p["horses"]],
+                        "researchOnly":True,"officialJraVerified":False,
+                        "formalScoreReady":False,"actualPurchase":False}
+                locks.append({"snapshot":lock,"signature":sign_draw(lock,SECRET,LOCK)})
+                rows.extend({"racekey":f"0599ab{race:02d}","racedate":day,
+                             "horse_number":f"{i:02d}","order_of_finish":str(i)}
+                            for i in range(1,5))
+            after = datetime.fromisoformat(iso+"T13:00:00+09:00")
+            def issue(context):
+                return issue_factor_outcomes(captures,rows,SECRET,day,now=after,
+                    source_read_count=1,course_context_receipts=context)["factorContributionDayReceipt"]
+            good = issue(locks)
+            receipts.append(good)
+            self.assertEqual(good["snapshot"]["scopeResults"][1]["raceCount"],4)
+            for dim in good["snapshot"]["contextDimensions"]:
+                self.assertEqual(dim["holdCount"],0)
+                self.assertEqual(dim["groups"][0]["raceCount"],4)
+            shifted = deepcopy(locks)
+            shifted[0]["snapshot"]["capturedAt"] = iso+"T09:01:00+09:00"
+            shifted[0]["signature"] = sign_draw(shifted[0]["snapshot"],SECRET,LOCK)
+            tampered = deepcopy(locks)
+            tampered[0]["snapshot"]["surface"] = "ダート"
+            for bad in (locks[1:], shifted, tampered, locks+[locks[0]]):
+                held = issue(bad)["snapshot"]
+                self.assertEqual(held["scopeResults"],good["snapshot"]["scopeResults"])
+                self.assertEqual([x["holdCount"] for x in held["contextDimensions"]],[0,1,1])
+        all_days = verify_contribution_days(receipts,SECRET)
+        study = all_days["contextStudy"]
+        self.assertEqual(study["eligibleRaceCount"],12)
+        self.assertEqual(study["legacyRaceCount"],0)
+        self.assertEqual(study["contextDayCount"],3)
+        for dim, key in zip(study["dimensions"],("東京","芝","1401-1800")):
+            self.assertEqual(dim["knownRaceCount"],12)
+            g = dim["groups"][0]
+            self.assertEqual((g["key"],g["raceCount"],g["dayCount"]),(key,12,3))
+            self.assertTrue(g["ratesShown"])
+            self.assertEqual(g["models"]["combined"]["win"]["agreement"],1)
+            self.assertEqual(g["models"]["without_training"]["win"]["agreement"],.5)
+        legacy = deepcopy(receipts[0])
+        legacy["snapshot"].pop("contextDimensions")
+        legacy["snapshot"]["version"] = "owner-factor-contribution-day-1"
+        legacy["signature"] = _contribution_day_sign(legacy["snapshot"],SECRET)
+        mixed = verify_contribution_days([legacy,*receipts[1:]],SECRET)
+        self.assertEqual(mixed["scopeResults"],all_days["scopeResults"])
+        self.assertEqual(mixed["contextStudy"]["legacyRaceCount"],4)
+        for dim in mixed["contextStudy"]["dimensions"]:
+            self.assertEqual(dim["knownRaceCount"],8)
+            self.assertEqual(dim["contextHoldCount"],0)
+            self.assertFalse(dim["groups"][0]["ratesShown"])
+        if shutil.which("node"):
+            from owner_100yen_review_ui import JS
+            names=JS[JS.index("const FACTOR_OUTCOME_FACTORS="):JS.index("function factorIdentity(")]
+            helper=JS[JS.index("const FACTOR_CONTRIBUTION_ARCHIVE_KEY="):JS.index("function renderFactorContribution(")]
+            harness="""
+const assert=require('node:assert/strict'),data=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const nodes=new Map();
+const el=(tag,text)=>({tag,textContent:text,children:[],append(...v){this.children.push(...v);},replaceChildren(){this.children=[];}});
+const $=key=>{if(!nodes.has(key))nodes.set(key,el('div',''));return nodes.get(key);};
+const table=(headers,rows)=>({headers,rows});
+""" + names + helper + """
+renderVerifiedContributionArchive(data.all,data.receipts);
+const html=JSON.stringify($('factorContributionArchiveRows'));
+assert.match(html,/東京.*12R・3日/);assert.match(html,/1401-1800m/);
+assert.match(html,/100.0%/);
+renderVerifiedContributionArchive(data.mixed,data.mixedReceipts);
+assert.match(JSON.stringify($('factorContributionArchiveRows')),/旧形式 4R/);
+const wrong=structuredClone(data.all);wrong.contextStudy.dimensions[0].groups[0].models.combined.win.agreement=.9;
+assert.throws(()=>renderVerifiedContributionArchive(wrong,data.receipts));
+"""
+            subprocess.run(["node","-e",harness],input=json.dumps(
+                {"all":all_days,"receipts":receipts,"mixed":mixed,
+                 "mixedReceipts":[legacy,*receipts[1:]]}),text=True,capture_output=True,check=True)
+        altered = deepcopy(receipts)
+        altered[0]["snapshot"]["contextDimensions"][1]["groups"][0]["key"] = "ダート"
+        with self.assertRaises(FactorCaptureError):
+            verify_contribution_days(altered,SECRET)
+        malformed = deepcopy(receipts)
+        malformed[0]["snapshot"]["contextDimensions"][0]["groups"][0]["models"]["combined"]["win"][0] = -1
+        malformed[0]["signature"] = _contribution_day_sign(malformed[0]["snapshot"],SECRET)
+        with self.assertRaises(FactorCaptureError):
+            verify_contribution_days(malformed,SECRET)
+
     @unittest.skipUnless(shutil.which("node"), "Node needed for day archive store test")
     def test_anonymous_day_store_is_first_write_and_does_not_touch_other_keys(self):
         from owner_100yen_review_ui import JS
@@ -245,6 +351,13 @@ assert.match($('factorContributionArchiveStatus').textContent,/初回集計を�
 renderVerifiedContributionArchive(data.verified,contributionArchiveLocal().records);
 assert.match($('factorContributionArchiveStatus').textContent,/署名確認 1日/);
 assert.match(JSON.stringify($('factorContributionArchiveRows')),/10R・3日未満/);
+const oldFormat=structuredClone(data.first.factorContributionDayReceipt);
+oldFormat.snapshot.version='owner-factor-contribution-day-1';
+delete oldFormat.snapshot.contextDimensions;
+assert.equal(contributionArchiveDay(oldFormat).version,'owner-factor-contribution-day-1');
+const badContext=structuredClone(data.first.factorContributionDayReceipt);
+badContext.snapshot.contextDimensions[0].holdCount=1;
+assert.throws(()=>contributionArchiveDay(badContext));
 const pending=structuredClone(data.first);pending.pendingReasonCounts.beforeOff=1;
 saveContributionArchiveDay(pending);
 assert.equal(localStorage.getItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY),raw);
