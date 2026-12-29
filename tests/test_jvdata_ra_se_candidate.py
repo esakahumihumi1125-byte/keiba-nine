@@ -111,6 +111,57 @@ class JvDataRaSeCandidateTests(unittest.TestCase):
         self.assertTrue(result["withdrawalStatusUnresolved"])
         self.assertFalse(result["currentScratchesVerified"])
 
+    def test_course_candidates_match_differ_or_hold_without_promoting_legacy_status(self):
+        ra, se = sample()
+        record = parse_jvdata_prestart_racecard(
+            replace(replace(ra, 697, 701, "1600"), 705, 707, "11"), se, DAY)
+        self.assertEqual(record["distanceMetersCandidate"], 1600)
+        self.assertEqual(record["surfaceCandidate"], "芝")
+        p, e = jrdb()
+        p.update(distance_m=1600, surface="芝")
+        before = copy.deepcopy((record, p, e))
+        match = compare_jvdata_candidate_to_jrdb(record, p, e)
+        self.assertEqual((record, p, e), before)
+        self.assertEqual(match["distanceCandidateComparison"], "matched")
+        self.assertEqual(match["surfaceCandidateComparison"], "matched")
+        self.assertEqual(match["courseCandidateComparison"], "matched")
+        self.assertTrue(match["cardAndCourseCandidateMatched"])
+        self.assertFalse(match["independentOfficialJraVerified"])
+        self.assertFalse(match["productionPredictionReady"])
+        self.assertFalse(match["bettingReady"])
+        self.assertEqual(match["newJrdbProviderRequests"], 0)
+        self.assertNotIn("distanceMetersCandidate", match)
+        self.assertNotIn("surfaceCandidate", match)
+        for value in (None, True, "1600", 0, 10001, []):
+            with self.subTest(value=value):
+                out = compare_jvdata_candidate_to_jrdb(
+                    record, {**p, "distance_m": value}, e)
+                self.assertEqual(out["distanceCandidateComparison"], "held")
+                self.assertEqual(out["courseCandidateComparison"], "held")
+                self.assertFalse(out["cardAndCourseCandidateMatched"])
+                self.assertEqual(out["status"], "candidate_matched_not_final")
+        for jv_change, jrdb_change, expected in (
+            ({"distanceMetersCandidate": 1800}, {}, ("different", "matched", "different")),
+            ({}, {"surface": "ダート"}, ("matched", "different", "different")),
+            ({"surfaceCandidate": None}, {"distance_m": 1800}, ("different", "held", "different")),
+            ({"distanceMetersCandidate": None}, {}, ("held", "matched", "held")),
+            ({"surfaceCandidate": "障害"}, {"surface": "障害"}, ("matched", "held", "held")),
+            ({"surfaceCandidate": []}, {}, ("matched", "held", "held")),
+            ({}, {"surface": "未確認"}, ("matched", "held", "held")),
+        ):
+            with self.subTest(jv_change=jv_change, jrdb_change=jrdb_change):
+                out = compare_jvdata_candidate_to_jrdb(
+                    {**record, **jv_change}, {**p, **jrdb_change}, e)
+                self.assertEqual(tuple(out[k] for k in (
+                    "distanceCandidateComparison", "surfaceCandidateComparison",
+                    "courseCandidateComparison")), expected)
+                self.assertFalse(out["cardAndCourseCandidateMatched"])
+        out = compare_jvdata_candidate_to_jrdb(
+            record, {**p, "post_time": "10:05"}, e)
+        self.assertEqual(out["courseCandidateComparison"], "matched")
+        self.assertFalse(out["cardAndCourseCandidateMatched"])
+        self.assertEqual(out["status"], "hold_source_mismatch")
+
     def test_differing_time_roster_or_headcount_holds(self):
         record = candidate()
         for kind in ("time", "horse", "count"):
