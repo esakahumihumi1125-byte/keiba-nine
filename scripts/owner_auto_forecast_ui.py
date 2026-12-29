@@ -9635,8 +9635,11 @@ function classifyJraPrestartCandidates(info,current,ctx,conditionFetchStatus){
 }
 function jraPrestartClassificationText(c){
  const label=(name,state)=>name+(state==='matched'?'候補は一致':state==='different'?'候補に差あり（要確認）':'候補は未確認（照合保留）');
+ const going=c.going==='matched'?'馬場状態候補は一致（正式照合ではない）':label('馬場状態',c.going);
+ const numbers=c.numbers==='matched'?'馬番候補は一致（正式出走確定ではない）':
+  c.numbers==='different'?'【馬番差異】'+label('馬番',c.numbers):label('馬番',c.numbers);
  return [label('発走時刻',c.post),label('距離',c.distance),label('芝・ダート等',c.surface),
-  label('馬場状態',c.going),label('馬番',c.numbers),
+  going,numbers,
   c.cancellation==='cue'?'【取消注意】JRA出馬表の馬番欄に取消・除外の表示候補あり。必ず公式サイトで出走馬を再確認':
    '取消の有無は未確認（表示が見つからなくても取消なしの証明ではない）'
  ].join('／');
