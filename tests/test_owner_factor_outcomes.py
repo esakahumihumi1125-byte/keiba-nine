@@ -150,6 +150,115 @@ assert.match(host.children[0].text,/形式を確認できません/);
         subprocess.run(["node","-e",script],input=json.dumps(report),
                        text=True,capture_output=True,check=True)
 
+    def test_day_archive_verifies_multiple_days_without_equal_day_bias(self):
+        from owner_factor_observation_receipts import FACTORS, _sign
+        from owner_factor_outcome_review import verify_contribution_days
+        receipts = []
+        for day_number, n, mode in [(1,2,"good"),(2,3,"bad"),(3,5,"tie")]:
+            day = f"209901{day_number:02d}"
+            iso = f"2099-01-{day_number:02d}"
+            captures, rows = [], []
+            for race in range(1,n+1):
+                snap = deepcopy(originals()[0]["snapshot"])
+                snap.update(date=day, race=race, capturedAt=iso+"T09:00:00+09:00",
+                            scheduledOffAt=iso+"T12:00:00+09:00")
+                for horse in snap["horses"]:
+                    k = horse["number"]-1
+                    grade = "SABC"[k] if mode=="good" else "CBAS"[k] if mode=="bad" else "C"
+                    horse["slots"] = [
+                        [grade,10*10000*"CBAS".index(grade)] if key=="training"
+                        else ["C",0] if key=="recent"
+                        else ["未評価",None] for key in FACTORS
+                    ]
+                captures.append({"snapshot":snap,"signature":_sign(snap,SECRET)})
+                rows.extend({"racekey":f"0599ab{race:02d}","racedate":day,
+                             "horse_number":f"{i:02d}","order_of_finish":str(i)}
+                            for i in range(1,5))
+            after = datetime.fromisoformat(iso+"T13:00:00+09:00")
+            report = issue_factor_outcomes(captures,rows,SECRET,day,now=after,source_read_count=1)
+            receipt = report["factorContributionDayReceipt"]
+            self.assertIsNotNone(receipt)
+            for sensitive in ("horse_number","order_of_finish","horses","prestartSignature","track","racekey"):
+                self.assertNotIn(sensitive,repr(receipt))
+            receipts.append(receipt)
+            before = datetime.fromisoformat(iso+"T11:00:00+09:00")
+            self.assertIsNone(issue_factor_outcomes(captures,rows,SECRET,day,now=before,
+                                                      source_read_count=1)["factorContributionDayReceipt"])
+        old = deepcopy(receipts)
+        short = verify_contribution_days(receipts[:2],SECRET)
+        self.assertFalse(short["scopeResults"][0]["ratesShown"])
+        cumulative = verify_contribution_days(receipts,SECRET)
+        self.assertEqual(receipts,old)
+        self.assertEqual(cumulative["verifiedDayCount"],3)
+        self.assertEqual(cumulative["observedRaceCount"],10)
+        self.assertEqual(cumulative["periodStart"],"20990101")
+        self.assertEqual(cumulative["periodEnd"],"20990103")
+        self.assertEqual(cumulative["providerCalls"],0)
+        self.assertFalse(cumulative["formalScoreReady"])
+        core = cumulative["scopeResults"][0]
+        self.assertEqual(core["dayCount"],3)
+        self.assertTrue(core["ratesShown"])
+        for event in ("win","top3"):
+            self.assertAlmostEqual(core["models"]["combined"][event]["agreement"],.45)
+            self.assertAlmostEqual(core["models"]["combined"][event]["tieRate"],.5)
+        for other in cumulative["scopeResults"][1:]:
+            self.assertEqual(other["raceCount"],0)
+            self.assertEqual(other["dayCount"],0)
+            self.assertEqual(other["gradeHoldCount"],10)
+            self.assertFalse(other["ratesShown"])
+        changed=deepcopy(receipts)
+        changed[0]["snapshot"]["scopeResults"][0]["models"]["combined"]["win"][0]-=1
+        for invalid in (receipts+[receipts[0]], changed,
+                        [{**receipts[0],"signature":"0"*64}], [], receipts*61):
+            with self.assertRaises(FactorCaptureError):
+                verify_contribution_days(invalid,SECRET)
+        with self.assertRaises(FactorCaptureError):
+            verify_contribution_days(receipts,"wrong-signing-secret-123")
+
+    @unittest.skipUnless(shutil.which("node"), "Node needed for day archive store test")
+    def test_anonymous_day_store_is_first_write_and_does_not_touch_other_keys(self):
+        from owner_100yen_review_ui import JS
+        first=self.issue()
+        # The fixture has full evaluation of core2. If it is missing, the
+        # earlier test exercises the held path while this test needs a record.
+        self.assertIsNotNone(first["factorContributionDayReceipt"])
+        from owner_factor_outcome_review import verify_contribution_days
+        verified=verify_contribution_days([first["factorContributionDayReceipt"]],SECRET)
+        names=JS[JS.index("const FACTOR_OUTCOME_FACTORS="):JS.index("function factorIdentity(")]
+        helper=JS[JS.index("const FACTOR_CONTRIBUTION_ARCHIVE_KEY="):JS.index("function renderFactorContribution(")]
+        script="""
+const assert=require('node:assert/strict'),data=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const storage=new Map([['existing','untouched']]),nodes=new Map();
+const el=(tag,text)=>({tag,textContent:text,children:[],append(...v){this.children.push(...v);},replaceChildren(){this.children=[];}});
+const $=key=>{if(!nodes.has(key))nodes.set(key,el('div',''));return nodes.get(key);};
+const localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)};
+""" + names + helper + """
+renderContributionArchiveLocal();assert.equal($('factorContributionArchiveVerify').disabled,true);
+saveContributionArchiveDay(data.first);
+const raw=localStorage.getItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY);
+assert.ok(raw);
+assert.equal(contributionArchiveLocal().records.length,1);
+assert.equal($('factorContributionArchiveVerify').disabled,false);
+saveContributionArchiveDay(data.first);
+assert.equal(localStorage.getItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY),raw);
+assert.match($('factorContributionArchiveStatus').textContent,/初回集計を維持/);
+renderVerifiedContributionArchive(data.verified,contributionArchiveLocal().records);
+assert.match($('factorContributionArchiveStatus').textContent,/署名確認 1日/);
+assert.match(JSON.stringify($('factorContributionArchiveRows')),/10R・3日未満/);
+const pending=structuredClone(data.first);pending.pendingReasonCounts.beforeOff=1;
+saveContributionArchiveDay(pending);
+assert.equal(localStorage.getItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY),raw);
+const corrupt=structuredClone(data.verified);corrupt.scopeResults[0].raceCount=99;
+assert.throws(()=>renderVerifiedContributionArchive(corrupt,contributionArchiveLocal().records));
+const bad='[invalid';localStorage.setItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY,bad);
+saveContributionArchiveDay(data.first);
+assert.equal(localStorage.getItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY),bad);
+assert.equal(localStorage.getItem('existing'),'untouched');
+"""
+        subprocess.run(["node","-e",script],
+            input=json.dumps({"first":first,"verified":verified}),
+            text=True,capture_output=True,check=True)
+
     def test_partial_duplicate_roster_withdrawal_and_preoff_hold(self):
         for rows in (results()[:3],
                      results()+[results()[0]],

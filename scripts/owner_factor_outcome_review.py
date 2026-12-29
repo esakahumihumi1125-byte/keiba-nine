@@ -10,7 +10,7 @@ import re
 
 from jrdb_program_preview import TRACKS
 from owner_factor_observation_receipts import (
-    FACTORS, OWNER_FORMAL_POLICY_VERSION, FactorCaptureError, _stamp,
+    FACTORS, OWNER_FORMAL_POLICY_VERSION, FactorCaptureError, _stamp, _day,
     verify_factor_captures,
 )
 
@@ -185,6 +185,162 @@ def _contribution_report(acc, observed_count):
             "outcomeStorageChanged": False, "calibrated": False}
 
 
+# Day-only anonymous aggregate, kept separate from the immutable marginal
+# outcome receipts. A new HMAC domain prevents cross-purpose receipt reuse.
+CONTRIBUTION_DAY_VERSION = "owner-factor-contribution-day-1"
+CONTRIBUTION_DAY_DOMAIN = b"ARC-RACE/owner-factor-contribution-day/v1"
+CONTRIBUTION_SCALE = 100000000
+CONTRIBUTION_MAX_DAYS = 180
+CONTRIBUTION_MIN_DAYS = 3
+
+
+def _contribution_day_sign(snapshot, secret):
+    if type(secret) is not str or len(secret) < 16:
+        raise FactorCaptureError("Signing key unavailable")
+    key = hmac.new(secret.encode(), CONTRIBUTION_DAY_DOMAIN, hashlib.sha256).digest()
+    raw = json.dumps(snapshot, sort_keys=True, ensure_ascii=False,
+                     allow_nan=False, separators=(",", ":")).encode()
+    return hmac.new(key, raw, hashlib.sha256).hexdigest()
+
+
+def _contribution_model_keys(keys):
+    return {"combined", *("single_" + k for k in keys),
+            *("without_" + k for k in keys)}
+
+
+def _validate_contribution_day(s):
+    if (type(s) is not dict or set(s) != {
+            "version", "policyVersion", "date", "requestedRaceCount",
+            "observedRaceCount", "pendingRaceCount", "scopeResults", "unitScale",
+            "researchOnly", "officialJraVerified", "formalScoreReady",
+            "sourceKind", "additionalProviderReads"}
+            or s["version"] != CONTRIBUTION_DAY_VERSION
+            or s["policyVersion"] != OWNER_FORMAL_POLICY_VERSION
+            or s["unitScale"] != CONTRIBUTION_SCALE
+            or s["sourceKind"] != SOURCE
+            or s["researchOnly"] is not True or s["officialJraVerified"] is not False
+            or s["formalScoreReady"] is not False
+            or type(s["additionalProviderReads"]) is not int or s["additionalProviderReads"] != 0):
+        raise FactorCaptureError("Invalid contribution day")
+    _day(s["date"])
+    requested, observed, pending = (s[k] for k in (
+        "requestedRaceCount", "observedRaceCount", "pendingRaceCount"))
+    if (any(type(x) is not int for x in (requested, observed, pending))
+            or not 1 <= observed <= requested <= 36 or pending != requested - observed
+            or type(s["scopeResults"]) is not list
+            or len(s["scopeResults"]) != len(CONTRIBUTION_SCOPES)):
+        raise FactorCaptureError("Invalid day counts")
+    any_scored = False
+    for g, (scope, keys) in zip(s["scopeResults"], CONTRIBUTION_SCOPES.items()):
+        if (type(g) is not dict or set(g) != {
+                "scope", "raceCount", "gradeHoldCount", "models"}
+                or g["scope"] != scope or type(g["raceCount"]) is not int
+                or type(g["gradeHoldCount"]) is not int
+                or not 0 <= g["raceCount"] <= observed
+                or g["gradeHoldCount"] != observed - g["raceCount"]
+                or type(g["models"]) is not dict
+                or set(g["models"]) != _contribution_model_keys(keys)):
+            raise FactorCaptureError("Invalid contribution scope")
+        n = g["raceCount"]
+        any_scored |= n > 0
+        limit = n * CONTRIBUTION_SCALE
+        for model in g["models"].values():
+            if type(model) is not dict or set(model) != {"win", "top3"}:
+                raise FactorCaptureError("Invalid contribution model")
+            for pair in model.values():
+                if (type(pair) is not list or len(pair) != 2
+                        or any(type(x) is not int or not 0 <= x <= limit for x in pair)
+                        or 2 * pair[0] < pair[1] - 2
+                        or 2 * pair[0] > 2 * limit - pair[1] + 2):
+                    raise FactorCaptureError("Invalid aggregate units")
+    if not any_scored:
+        raise FactorCaptureError("No comparable races")
+    return s["date"]
+
+
+def _issue_contribution_day(acc, day, requested, observed, pending, secret):
+    # Until every requested prestart race has reached its scheduled off,
+    # do not freeze a partial early-day sample. Unresolved post-off results
+    # are separately counted. This is NOT the complete official JRA card.
+    if not observed or pending["beforeOff"] or not any(
+            g["raceCount"] for g in acc.values()):
+        return None
+    snap = {
+        "version": CONTRIBUTION_DAY_VERSION, "policyVersion": OWNER_FORMAL_POLICY_VERSION,
+        "date": day, "requestedRaceCount": requested, "observedRaceCount": observed,
+        "pendingRaceCount": requested-observed, "unitScale": CONTRIBUTION_SCALE,
+        "scopeResults": [{
+            "scope": scope, "raceCount": g["raceCount"], "gradeHoldCount": g["gradeHoldCount"],
+            "models": {model: {event: [round(x * CONTRIBUTION_SCALE) for x in units]
+                                for event, units in events.items()}
+                       for model, events in g["models"].items()}
+        } for scope, g in acc.items()],
+        "sourceKind": SOURCE, "researchOnly": True, "officialJraVerified": False,
+        "formalScoreReady": False, "additionalProviderReads": 0,
+    }
+    _validate_contribution_day(snap)
+    return {"snapshot": snap, "signature": _contribution_day_sign(snap, secret)}
+
+
+def verify_contribution_days(records, secret):
+    """Verify and aggregate *day* receipts only; no outcome/provider read.
+
+    Duplicates fail closed, rather than quietly inflating the sample. Each
+    eligible race has equal weight, even if the daily race counts differ.
+    Nothing here implies causality, optimal weights, or official results.
+    """
+    if type(records) is not list or not 1 <= len(records) <= CONTRIBUTION_MAX_DAYS:
+        raise FactorCaptureError("Invalid contribution day collection")
+    seen = set()
+    totals = _contribution_accumulator()
+    days_by_scope = dict.fromkeys(CONTRIBUTION_SCOPES, 0)
+    observed = requested = 0
+    for row in records:
+        if type(row) is not dict or set(row) != {"snapshot", "signature"}:
+            raise FactorCaptureError("Invalid contribution receipt")
+        snap, sig = row["snapshot"], row["signature"]
+        day = _validate_contribution_day(snap)
+        if (day in seen or type(sig) is not str or not re.fullmatch(r"[a-f0-9]{64}", sig)
+                or not hmac.compare_digest(sig, _contribution_day_sign(snap, secret))):
+            raise FactorCaptureError("Invalid or duplicate contribution day")
+        seen.add(day)
+        observed += snap["observedRaceCount"]
+        requested += snap["requestedRaceCount"]
+        for scope in snap["scopeResults"]:
+            key = scope["scope"]
+            target = totals[key]
+            target["raceCount"] += scope["raceCount"]
+            target["gradeHoldCount"] += scope["gradeHoldCount"]
+            days_by_scope[key] += int(scope["raceCount"] > 0)
+            for model, events in scope["models"].items():
+                for event, units in events.items():
+                    cell = target["models"][model][event]
+                    for i, value in enumerate(units):
+                        cell[i] += value
+    scopes = []
+    for scope, keys in CONTRIBUTION_SCOPES.items():
+        g = totals[scope]
+        n, days = g["raceCount"], days_by_scope[scope]
+        show = n >= CONTRIBUTION_MIN_RACES and days >= CONTRIBUTION_MIN_DAYS
+        scopes.append({
+            "scope": scope, "factorKeys": list(keys), "raceCount": n,
+            "gradeHoldCount": g["gradeHoldCount"], "dayCount": days, "ratesShown": show,
+            "models": {model: {event: (
+                {"agreement": round(v[0]/(n*CONTRIBUTION_SCALE), 8),
+                 "tieRate": round(v[1]/(n*CONTRIBUTION_SCALE), 8)} if show else None)
+                for event, v in events.items()} for model, events in g["models"].items()},
+        })
+    return {"version": "owner-factor-contribution-archive-verify-1",
+            "policyVersion": OWNER_FORMAL_POLICY_VERSION,
+            "verifiedDayCount": len(seen), "periodStart": min(seen), "periodEnd": max(seen),
+            "requestedRaceCount": requested, "observedRaceCount": observed,
+            "pendingRaceCount": requested-observed, "scopeResults": scopes,
+            "minRaces": CONTRIBUTION_MIN_RACES, "minDays": CONTRIBUTION_MIN_DAYS,
+            "sameRaceSample": True, "equalRaceWeight": True, "tiesHalfCredit": True,
+            "researchOnly": True, "officialJraVerified": False, "formalScoreReady": False,
+            "providerCalls": 0, "changesExistingReceipts": False, "calibrated": False}
+
+
 def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count):
     current = _stamp(now)
     if (type(source_read_count) is not int or source_read_count not in (0,1)
@@ -242,6 +398,8 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
         "pendingRaceCount":len(originals)-len(observations),
         "pendingReasonCounts":pending,
         "factorContributionStudy":_contribution_report(contribution, len(observations)),
+        "factorContributionDayReceipt":_issue_contribution_day(
+            contribution, day, len(originals), len(observations), pending, secret),
         "receipts": observations, "researchOnly":True, "officialJraVerified":False,
         "formalScoreReady":False, "actualPurchase":False,
         "additionalProviderReads":0, "sourceReadCount":source_read_count}

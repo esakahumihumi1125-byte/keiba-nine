@@ -75,9 +75,13 @@ class Owner100YenPageTests(unittest.TestCase):
         self.assertIn("keiba-nine-owner-server-receipts-v1", js)
         self.assertIn("/api/owner-100yen-verify-receipts", js)
         # Existing predictions and settlement records remain read-only.
-        # Only the separately versioned research outcome store may be
-        # appended on an explicit signed result comparison (not page load).
-        self.assertEqual(js.count("localStorage.setItem"), 8)
+        # Only the separately versioned research outcome / anonymous day
+        # aggregate stores may be appended on explicit signed result comparison.
+        self.assertEqual(js.count("localStorage.setItem"), 9)
+        self.assertIn('id="factorContributionArchivePanel"', page)
+        self.assertIn("const FACTOR_CONTRIBUTION_ARCHIVE_KEY='keiba-nine-owner-factor-contribution-days-v1';", js)
+        self.assertEqual(js.count("localStorage.setItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY,raw)"), 1)
+        self.assertIn("/api/owner-factor-contribution-archive-verify", js)
         self.assertIn("localStorage.setItem(JRA_FACTOR_REF_KEY,raw)", js)
         self.assertIn("localStorage.setItem(ROTATION_RESULT_KEY,raw)", js)
         self.assertNotIn("localStorage.setItem(ROTATION_LOCK_KEY", js)
@@ -338,6 +342,41 @@ class DrawCalibrationPrivateTests(unittest.TestCase):
             self.assertEqual(report["comparisons"][1]["unknownGoing"],1)
             self.assertIsNone(report["comparisons"][0]["winLoss"])
             self.assertNotIn("runners",repr(report))
+
+
+class OwnerFactorContributionArchivePrivateTests(unittest.TestCase):
+    def test_verify_only_authenticated_no_provider_reads(self):
+        from test_owner_factor_outcomes import results, AFTER, DAY
+        from test_owner_factor_observations import BEFORE
+        from test_owner_seven_factor_coverage import example
+        from owner_factor_observation_receipts import issue_factor_captures
+        from owner_factor_outcome_review import issue_factor_outcomes
+        secret=SETTINGS["KEIBA_OWNER_PASSWORD"]
+        report=example()
+        report["raceCount"]=len(report["races"])
+        pre=issue_factor_captures(report,secret,BEFORE)
+        receipt=issue_factor_outcomes(pre,results(),secret,DAY,now=AFTER,
+                                      source_read_count=1)["factorContributionDayReceipt"]
+        self.assertIsNotNone(receipt)
+        body={"records":[receipt]}
+        app=create_app({**SETTINGS,"KEIBA_RENDER_PRIVATE_ONLY":"1","KEIBA_RENDER_PREVIEW_ONLY":"0"})
+        path="/api/owner-factor-contribution-archive-verify"
+        with patch("private_service.fetch_finished_race_results",side_effect=AssertionError("No JRDB read")), \
+             patch("private_service.probe_official_result_page",side_effect=AssertionError("No JRA read")):
+            self.assertIn(call(app,path,method="POST",auth="",data=body)["status"].split()[0],("303","401"))
+            self.assertEqual(call(app,path,method="POST",data=body,
+                                  HTTP_SEC_FETCH_SITE="cross-site")["status"],"403 Forbidden")
+            self.assertEqual(call(app,path,method="POST",data={"records":[receipt,receipt]})["status"],"400 Bad Request")
+            self.assertEqual(call(app,path,method="POST",data={"records":[{**receipt,"signature":"f"*64}]})["status"],"400 Bad Request")
+            response=call(app,path,method="POST",data=body)
+            self.assertEqual(response["status"],"200 OK")
+            summary=json.loads(response["body"])
+            self.assertEqual(summary["verifiedDayCount"],1)
+            self.assertEqual(summary["providerCalls"],0)
+            self.assertFalse(summary["scopeResults"][0]["ratesShown"])
+            self.assertFalse(summary["officialJraVerified"])
+            self.assertFalse(summary["changesExistingReceipts"])
+            self.assertNotIn("signature",repr(summary))
 
 
 class OwnerJraFactorReferencePrivateTests(unittest.TestCase):

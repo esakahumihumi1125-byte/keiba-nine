@@ -88,8 +88,14 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div id="factorSampleCoverageRows"></div></details>
 <div id="factorOutcomeSelected"></div><div id="factorOutcomeAll"></div>
 <details id="factorContributionPanel" class="arc-failure-details"><summary>評価項目を1つずつ外した比較（今回照合のみ）</summary>
-<p class="muted">発走前に固定したresearch-6の研究点で、全頭評価済みの同一Rを2・5・7項目別に比較。全項目合計と単独・1項目除外を比較します。1着馬／3着内馬とその他の馬との評価順一致（各R等重み、同点は半分）。10R未満は数値保留。今回のJRDB暫定成績だけの記述比較・正式配点や最適化ではありません。旧保存成績の周辺集計から馬別結果を逆算しません。追加取得・新規保存なし。</p>
-<div id="factorContributionRows"><p class="muted">次の通常照合時に結果を表示します。</p></div></details></section>
+<p class="muted">発走前に固定したresearch-6の研究点で、全頭評価済みの同一Rを2・5・7項目別に比較。全項目合計と単独・1項目除外を比較します。1着馬／3着内馬とその他の馬との評価順一致（各R等重み、同点は半分）。10R未満は数値保留。今回のJRDB暫定成績だけの記述比較・正式配点や最適化ではありません。旧保存成績の周辺集計から馬別結果を逆算しません。追加取得なし。この単日表示とは別に、下の匿名日別集計のみ条件を満たせば保存します。</p>
+<div id="factorContributionRows"><p class="muted">次の通常照合時に結果を表示します。</p></div></details>
+<details id="factorContributionArchivePanel" class="arc-failure-details"><summary>項目寄与の複数開催日比較（署名確認）</summary>
+<p class="muted">通常照合で対象の全固定Rが発走予定時刻を過ぎた後、比較可能な日別集計を端末に初回のみ保存。未照合・未評価のRは区別します。馬名・馬番・着順・オッズは新規保存しません。対象は保存済み固定Rで、JRA全開催とは異なります。暫定結果の訂正は自動反映しません。</p>
+<p id="factorContributionArchiveStatus" role="status" class="muted">保存記録を確認します。</p>
+<button id="factorContributionArchiveVerify" type="button">保存集計の署名を確認して累計比較</button>
+<div id="factorContributionArchiveRows"></div>
+<p class="muted">同じ範囲で比較できる各Rを等重みで加算。各グループ10R・3開催日未満は数値保留。研究6の固定配点での記述比較で、正式採点・勝率・回収率・最適配点を示しません。追加の有料データ取得やサーバー保存はありません。端末内の上限180日。</p></details></section>
 <section id="drawOutcomePanel"><h2>枠・斤量の同条件研究</h2>
 <p class="muted">発走前の枠区分と同じレース内の相対斤量を、上の固定3連単の参考照合と同じJRDB成績で比較。追加照会0回。競馬場・芝ダート・距離・回り・馬場・頭数別に集計。クラス・馬の能力等は未調整で、正式採点・有利不利の断定ではありません。</p>
 <p id="drawOutcomeStatus" class="muted" role="status">この端末の枠・斤量研究記録を確認します。</p><div id="drawOutcomeGroups"></div><details id="drawCalibrationPanel" class="arc-failure-details"><summary>枠・斤量の後日検証（署名確認）</summary>
@@ -2351,6 +2357,7 @@ function renderFactorSampleCoverage(prestart,rows,day){
 }
 function showFactorOutcomeHistory(day,note=''){
  refreshSignedCalibration();
+ renderContributionArchiveLocal();
  const contribution=$('factorContributionRows');
  if(contribution){contribution.replaceChildren();contribution.append(el('p','次の通常照合時に結果を表示します。','muted'));}
  const node=$('factorOutcomeStatus');
@@ -2393,6 +2400,135 @@ function factorPendingReasonNote(result){
 }
 // Read-only current-response summary. Never change or reject existing
 // outcome receipt writes because this optional research extension is absent.
+const FACTOR_CONTRIBUTION_ARCHIVE_KEY='keiba-nine-owner-factor-contribution-days-v1';
+const CONTRIBUTION_DAY_SCOPES=[['core2',[0,1]],['major5',[0,1,2,3,4]],['research7',[0,1,2,3,4,7,8]]];
+let contributionArchiveRequest=0;
+function contributionArchiveDay(receipt){
+ const s=receipt?.snapshot;
+ if(!s||Object.keys(receipt).sort().join(',')!=='signature,snapshot'||
+    typeof receipt.signature!=='string'||!(/^[a-f0-9]{64}$/).test(receipt.signature)||
+    Object.keys(s).sort().join(',')!=='additionalProviderReads,date,formalScoreReady,observedRaceCount,officialJraVerified,pendingRaceCount,policyVersion,requestedRaceCount,researchOnly,scopeResults,sourceKind,unitScale,version'||
+    s.version!=='owner-factor-contribution-day-1'||s.policyVersion!=='research-6'||
+    !/^20\d{6}$/.test(s.date)||s.sourceKind!=='jrdb-tse-provisional-full-roster'||
+    s.unitScale!==100000000||s.researchOnly!==true||s.officialJraVerified!==false||
+    s.formalScoreReady!==false||s.additionalProviderReads!==0||
+    !Number.isInteger(s.observedRaceCount)||!Number.isInteger(s.requestedRaceCount)||
+    s.observedRaceCount<1||s.requestedRaceCount<s.observedRaceCount||s.requestedRaceCount>36||
+    s.pendingRaceCount!==s.requestedRaceCount-s.observedRaceCount||
+    !Array.isArray(s.scopeResults)||s.scopeResults.length!==3)throw Error('日別集計形式不正');
+ let any=false;
+ for(const [i,[scope,indices]] of CONTRIBUTION_DAY_SCOPES.entries()){
+  const g=s.scopeResults[i],keys=indices.map(j=>FACTOR_OUTCOME_FACTORS[j]);
+  const modelKeys=['combined',...keys.map(k=>'single_'+k),...keys.map(k=>'without_'+k)].sort().join(',');
+  if(!g||Object.keys(g).sort().join(',')!=='gradeHoldCount,models,raceCount,scope'||g.scope!==scope||
+     !Number.isInteger(g.raceCount)||g.raceCount<0||g.raceCount>s.observedRaceCount||
+     g.gradeHoldCount!==s.observedRaceCount-g.raceCount||
+     !g.models||Object.keys(g.models).sort().join(',')!==modelKeys)throw Error('日別共通R不正');
+  any=any||g.raceCount>0;
+  for(const m of Object.values(g.models)){
+   if(!m||Object.keys(m).sort().join(',')!=='top3,win')throw Error('日別モデル形式不正');
+   for(const pair of Object.values(m)){
+    const limit=g.raceCount*s.unitScale;
+    if(!Array.isArray(pair)||pair.length!==2||pair.some(x=>!Number.isSafeInteger(x)||x<0||x>limit)||
+       2*pair[0]<pair[1]-2||2*pair[0]>2*limit-pair[1]+2)throw Error('日別集計値不正');
+   }
+  }
+ }
+ if(!any)throw Error('比較Rなし');
+ return s;
+}
+function contributionArchiveLocal(){
+ const raw=localStorage.getItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY);
+ if(raw&&raw.length>950000)throw Error('日別集計容量上限');
+ const records=JSON.parse(raw||'[]');
+ if(!Array.isArray(records)||records.length>180)throw Error('日別集計件数上限');
+ const dates=new Set();
+ for(const r of records){
+  const s=contributionArchiveDay(r);
+  if(dates.has(s.date))throw Error('日別集計重複');
+  dates.add(s.date);
+ }
+ return {raw,records,dates};
+}
+function renderContributionArchiveLocal(note=''){
+ const status=$('factorContributionArchiveStatus'),host=$('factorContributionArchiveRows'),btn=$('factorContributionArchiveVerify');
+ if(!status||!host||!btn)return;
+ contributionArchiveRequest++;
+ host.replaceChildren();
+ try{
+  const {records}=contributionArchiveLocal();
+  btn.disabled=!records.length;
+  status.textContent='端末保存 '+records.length+'日（初回の集計、署名再確認前）。'+note;
+ }catch(_){
+  btn.disabled=true;
+  status.textContent='日別集計の形式・容量を確認できません。既存記録は削除・変更しません。';
+ }
+}
+function saveContributionArchiveDay(result){
+ try{
+  const receipt=result.factorContributionDayReceipt;
+  if(!receipt){renderContributionArchiveLocal(' 今回は保存条件未達または旧形式。');return;}
+  const s=contributionArchiveDay(receipt);
+  if(s.date!==result.date||s.requestedRaceCount!==result.raceCount||
+     s.observedRaceCount!==result.observedRaceCount||s.pendingRaceCount!==result.pendingRaceCount||
+     result.sourceReadCount!==1||result.pendingReasonCounts?.beforeOff!==0)throw Error('日別照合対象不一致');
+  const old=contributionArchiveLocal();
+  if(old.dates.has(s.date)){renderContributionArchiveLocal(' 今回の開催日は初回集計を維持。');return;}
+  if(old.records.length>=180)throw Error('日別集計件数上限');
+  const raw=JSON.stringify([...old.records,receipt]);
+  if(raw.length>950000)throw Error('日別集計容量上限');
+  // Keep prestart and outcome stores untouched. Never replace an existing day.
+  if(localStorage.getItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY)!==old.raw)throw Error('集計が変更されました');
+  localStorage.setItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY,raw);
+  if(localStorage.getItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY)!==raw)throw Error('保存未確認');
+  renderContributionArchiveLocal(' 今回1日を保存。');
+ }catch(_){renderContributionArchiveLocal(' 今回の新規保存は保留。既存記録は維持。');}
+}
+function renderVerifiedContributionArchive(data,records){
+ const host=$('factorContributionArchiveRows'),status=$('factorContributionArchiveStatus');
+ const snaps=records.map(contributionArchiveDay),dates=snaps.map(s=>s.date).sort();
+ const observed=snaps.reduce((n,s)=>n+s.observedRaceCount,0),requested=snaps.reduce((n,s)=>n+s.requestedRaceCount,0);
+ if(!data||data.version!=='owner-factor-contribution-archive-verify-1'||data.policyVersion!=='research-6'||
+    data.verifiedDayCount!==records.length||data.periodStart!==dates[0]||data.periodEnd!==dates[dates.length-1]||
+    data.observedRaceCount!==observed||data.requestedRaceCount!==requested||data.pendingRaceCount!==requested-observed||
+    data.minRaces!==10||data.minDays!==3||data.sameRaceSample!==true||data.equalRaceWeight!==true||
+    data.tiesHalfCredit!==true||data.researchOnly!==true||data.officialJraVerified!==false||
+    data.formalScoreReady!==false||data.providerCalls!==0||data.changesExistingReceipts!==false||
+    data.calibrated!==false||!Array.isArray(data.scopeResults)||data.scopeResults.length!==3)
+  throw Error('累計比較形式不正');
+ const sections=[];
+ for(const [i,[scope,indices]] of CONTRIBUTION_DAY_SCOPES.entries()){
+  const g=data.scopeResults[i],keys=indices.map(j=>FACTOR_OUTCOME_FACTORS[j]),
+   n=snaps.reduce((sum,s)=>sum+s.scopeResults[i].raceCount,0),
+   days=snaps.filter(s=>s.scopeResults[i].raceCount>0).length;
+  const models=['combined',...keys.map(k=>'single_'+k),...keys.map(k=>'without_'+k)];
+  if(!g||g.scope!==scope||JSON.stringify(g.factorKeys)!==JSON.stringify(keys)||
+     g.raceCount!==n||g.dayCount!==days||g.gradeHoldCount!==observed-n||
+     g.ratesShown!==(n>=10&&days>=3)||!g.models||
+     Object.keys(g.models).sort().join(',')!==models.slice().sort().join(','))throw Error('累計共通R不正');
+  for(const model of models)for(const event of ['win','top3']){
+   const m=g.models[model]?.[event];
+   if(g.ratesShown?(!m||![m.agreement,m.tieRate].every(x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1)||
+      m.agreement<m.tieRate/2-2e-8||m.agreement>1-m.tieRate/2+2e-8):m!==null)
+    throw Error('累計一致度不正');
+  }
+  const part=el('div',undefined,'arc-failure-row');
+  part.append(el('h3',indices.length+'項目｜共通 '+n+'R・'+days+'日'),
+   el('p','評価不足 '+g.gradeHoldCount+'R。'+(g.ratesShown?'署名確認済み暫定成績の累計。':'10R・3日未満のため数値保留。'),'muted'));
+  if(g.ratesShown){
+   const rate=x=>(100*x).toFixed(1)+'%',change=x=>(x>=0?'+':'')+(100*x).toFixed(1)+'pt',all=g.models.combined;
+   part.append(el('p','全項目合計の評価順一致：1着 '+rate(all.win.agreement)+'／3着内 '+rate(all.top3.agreement)));
+   part.append(table(['項目','単独 1着・3着内','除外差 1着・3着内'],keys.map((k,j)=>{
+    const a=g.models['single_'+k],b=g.models['without_'+k];
+    return [FACTOR_OUTCOME_NAMES[indices[j]],rate(a.win.agreement)+'／'+rate(a.top3.agreement),
+     change(all.win.agreement-b.win.agreement)+'／'+change(all.top3.agreement-b.top3.agreement)];
+   })));
+  }
+  sections.push(part);
+ }
+ host.replaceChildren();host.append(...sections);
+ status.textContent='署名確認 '+records.length+'日（'+data.periodStart+'～'+data.periodEnd+'）／固定対象 '+requested+'R・照合 '+observed+'R・保留 '+data.pendingRaceCount+'R。追加取得なし。';
+}
 function renderFactorContribution(result){
  const host=$('factorContributionRows');
  if(!host)return;
@@ -2475,6 +2611,7 @@ function saveFactorOutcomeReview(result,requested,day){
  }
  showFactorOutcomeHistory(day,' 今回新規 '+added+'R／初回維持 '+(seen.size-added)+'R／今回保留 '+result.pendingRaceCount+'R。'+pendingNote);
  renderFactorContribution(result);
+ saveContributionArchiveDay(result);
 }
 
 // Read-only coordination of separate local research stores. Never promote an
@@ -3398,6 +3535,30 @@ $('drawCalibrationVerify').onclick=async()=>{
  finally{btn.disabled=false;}
 };
 
+$('factorContributionArchiveVerify').onclick=async()=>{
+ const btn=$('factorContributionArchiveVerify'),status=$('factorContributionArchiveStatus'),host=$('factorContributionArchiveRows');
+ if(btn.disabled)return;
+ const seq=++contributionArchiveRequest;
+ btn.disabled=true;host.replaceChildren();status.textContent='保存集計の署名を確認中…';
+ try{
+  const {raw,records}=contributionArchiveLocal();
+  if(!records.length)throw Error('未保存');
+  const response=await fetch('/api/owner-factor-contribution-archive-verify',{
+   method:'POST',cache:'no-store',credentials:'same-origin',
+   headers:{'X-Keiba-Request':'private','Content-Type':'application/json','Accept':'application/json'},
+   body:JSON.stringify({records})
+  });
+  if(!response.ok)throw Error('署名未確認');
+  const report=await response.json();
+  if(seq!==contributionArchiveRequest)return;
+  if(localStorage.getItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY)!==raw)throw Error('集計変更');
+  renderVerifiedContributionArchive(report,records);
+ }catch(_){if(seq===contributionArchiveRequest){host.replaceChildren();status.textContent='署名確認を保留。既存記録は変更・削除していません。';}}
+ finally{if(seq===contributionArchiveRequest)btn.disabled=false;}
+};
+if(typeof window!=='undefined')window.addEventListener('storage',e=>{
+ if(e.key===FACTOR_CONTRIBUTION_ARCHIVE_KEY||e.key===null)renderContributionArchiveLocal();
+});
 $('signedCalibrationVerify').onclick=async()=>{
  const btn=$('signedCalibrationVerify'),status=$('signedCalibrationStatus'),host=$('signedCalibrationRows');
  if(btn.disabled)return;
