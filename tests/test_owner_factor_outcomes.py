@@ -159,6 +159,52 @@ assert.equal(factorStudyRate(null),'未集計');
             {"research":OWNER_FORMAL_FACTORS,"approved":OWNER_APPROVED_RAW_FACTORS}),
             text=True,check=True,capture_output=True)
 
+    @unittest.skipUnless(shutil.which("node"), "Node needed for sample coverage test")
+    def test_sample_coverage_uses_saved_races_and_reports_selection_difference(self):
+        src=(Path(__file__).resolve().parents[1]/"scripts"/"owner_100yen_review_ui.py").read_text(encoding="utf-8")
+        self.assertIn('id="factorSampleCoverageRows"', src)
+        identity=src[src.index("function factorIdentity("):src.index("function factorLocalList(")]
+        helpers=src[src.index("function factorSampleCoverage("):src.index("function showFactorOutcomeHistory(")]
+        harness=r"""
+const assert=require('node:assert/strict');
+const nodes=new Map(),el=(tag,text)=>({tag,textContent:text,children:[],
+ append(...items){this.children.push(...items)},replaceChildren(){this.children=[]}});
+const $=id=>{if(!nodes.has(id))nodes.set(id,el('div',''));return nodes.get(id);};
+""" + identity + helpers + r"""
+const rec=(date,track,race,runnerCount)=>({snapshot:{date,track,race,runnerCount}});
+const a=rec('20990101','東京',1,8),b=rec('20990101','東京',2,16),
+ c=rec('20990102','中山',1,12),d=rec('20990102','中山',2,6);
+const all=[a,b,c,d],saved=new Map(all.map(r=>[factorIdentity(r.snapshot),r]));
+const observed=[a,b,c];
+const overall=factorSampleCoverage(saved,observed),today=factorSampleCoverage(saved,observed,'20990102');
+assert.equal(overall.saved,4);assert.equal(overall.matched,3);
+assert.equal(overall.tracks.length,2);assert.equal(overall.fields.length,4);
+const tokyo=overall.tracks.find(r=>r.key==='東京'),nakayama=overall.tracks.find(r=>r.key==='中山');
+assert.equal(tokyo.saved,2);assert.equal(tokyo.matched,2);assert.equal(tokyo.savedHeads,24);
+assert.equal(tokyo.coverage,1);assert.ok(Math.abs(tokyo.shareChange-100/6)<1e-9);
+assert.equal(nakayama.saved,2);assert.equal(nakayama.matched,1);assert.equal(nakayama.savedHeads,18);
+assert.equal(nakayama.matchedHeads,12);assert.equal(nakayama.coverage,.5);
+assert.ok(Math.abs(nakayama.shareChange+100/6)<1e-9);
+assert.equal(today.saved,2);assert.equal(today.matched,1);
+assert.equal(today.tracks.length,1);assert.equal(today.tracks[0].shareChange,0);
+assert.equal(today.fields.find(r=>r.key==='4〜7頭').coverage,0);
+assert.equal(factorSampleCoverage(saved,[]).tracks[0].shareChange,null);
+assert.equal(factorSampleCoverage(saved,observed,'20990103').tracks.length,0);
+assert.deepEqual(overall.dates.map(r=>r.key),['20990102','20990101']);
+renderFactorSampleCoverage(saved,observed,'20990102');
+const host=$('factorSampleCoverageRows');
+assert.equal(host.children.length,2);
+assert.match(host.children[0].children[0].textContent,/1\/2R（50.0%）/);
+assert.match(host.children[1].children[0].textContent,/3\/4R（75.0%）/);
+const tracks=host.children[1].children[1];
+assert.match(tracks.children[1].textContent,/東京：全頭照合 2\/2R.*24\/24頭.*\+16.7pt/);
+assert.match(tracks.children[2].textContent,/中山：全頭照合 1\/2R.*12\/18頭.*-16.7pt/);
+renderFactorSampleCoverage(saved,[],'20990103');
+assert.match(host.children[0].children[1].textContent,/研究記録がありません/);
+assert.match(host.children[1].children[1].children[1].textContent,/構成差 未集計/);
+"""
+        subprocess.run(["node","-e",harness],text=True,check=True,capture_output=True)
+
     @unittest.skipUnless(shutil.which("node"), "Node needed for device-storage test")
     def test_device_aggregate_and_first_write(self):
         first = self.issue()
@@ -191,6 +237,7 @@ assert.throws(()=>factorPendingReasonNote({...pending,sourceReadCount:0}));
 showFactorOutcomeHistory('2099-01-01');
 assert.equal(localStorage.getItem(FACTOR_OUTCOME_KEY),null);
 assert.match($('factorWeightStatus').textContent,/発走前保存 1R・4頭／照合 0R/);
+assert.match($('factorSampleCoverageRows').children[0].children[0].textContent,/全頭照合 0\/1R/);
 assert.equal(storage.get(FACTOR_PRESTART_KEY),initial);
 saveFactorOutcomeReview(data.first,data.prestart,'2099-01-01');
 const first=localStorage.getItem(FACTOR_OUTCOME_KEY);
@@ -199,6 +246,7 @@ const pre=factorPrestartIndex(),hist=factorOutcomeHistory(pre);
 assert.equal(hist.rows.length,1);
 assert.deepEqual(totalsForFactorOutcomes(hist.rows)[0][3],[1,1,1,1]);
 assert.match($('factorWeightStatus').textContent,/照合 1R・4頭/);
+assert.match($('factorSampleCoverageRows').children[0].children[0].textContent,/全頭照合 1\/1R/);
 const w=factorWeightStudy(pre,hist.rows);
 assert.equal(w.factors[0].whole.win,0);
 assert.equal(w.factors[4].whole.win,null);
