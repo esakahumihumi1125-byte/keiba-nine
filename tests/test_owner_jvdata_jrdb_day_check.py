@@ -50,6 +50,44 @@ class JvDayCrosscheckTests(unittest.TestCase):
                         "byNumber", "jockey_index", "private_field"):
             self.assertNotIn(private, json.dumps(report))
 
+    def test_daily_course_comparisons_have_explicit_held_denominator(self):
+        week, programme, entries = data()
+        week["races"][0].update(distanceMetersCandidate=1600, surfaceCandidate="芝")
+        programme[0].update(distance_m=1600, surface="芝")
+        seed = copy.deepcopy(week["races"][0])
+        for n in (2, 3, 4):
+            key = "0526550" + str(n)
+            programme.append({**programme[0], "race": n, "racekey": key})
+            entries.extend({**r, "racekey": key} for r in entries[:4])
+        week["races"].extend((
+            {**seed, "race": 2, "distanceMetersCandidate": 1800, "surfaceCandidate": None},
+            {**seed, "race": 3, "distanceMetersCandidate": None},
+        ))
+        week["raceCount"] = 3 # Race 4 has no JV candidate.
+        original = copy.deepcopy((week, programme, entries))
+        out = audit_day_candidate_matches(week, programme, entries, DAY)
+        self.assertEqual((week, programme, entries), original)
+        self.assertEqual(out["candidateMatchedRaces"], 3) # legacy roster/time
+        self.assertEqual(out["cardAndCourseCandidateMatchedRaces"], 1)
+        self.assertFalse(out["allCardAndCourseCandidatesMatched"])
+        self.assertEqual(out["courseCandidateComparisons"], {
+            "distance": {"matched": 1, "different": 1, "held": 2},
+            "surface": {"matched": 2, "different": 0, "held": 2},
+            "course": {"matched": 1, "different": 1, "held": 2},
+        })
+        self.assertEqual([r["courseCandidateComparison"] for r in out["races"]],
+                         ["matched", "different", "held", "held"])
+        self.assertEqual([r["cardAndCourseCandidateMatched"] for r in out["races"]],
+                         [True, False, False, False])
+        self.assertFalse(out["formalTenFactorReady"])
+        self.assertFalse(out["newJraVanRead"])
+        self.assertEqual(out["newJrdbPaidReads"], 0)
+        single = audit_day_candidate_matches(
+            {**week, "races": week["races"][:1], "raceCount": 1},
+            programme[:1], entries[:4], DAY)
+        self.assertTrue(single["allCardAndCourseCandidatesMatched"])
+        self.assertEqual(single["courseCandidateComparisons"]["course"]["matched"], 1)
+
     def test_missing_jra_candidate_preserves_race_and_holds_it_only(self):
         week, programme, entries = data()
         missing = {**programme[0], "track": "京都", "race": 2,
@@ -138,6 +176,9 @@ class JvDayCrosscheckTests(unittest.TestCase):
         self.assertEqual(report["postOffCandidateRaces"], 1)
         self.assertEqual(report["candidateMatchedRaces"], 0)
         self.assertEqual(report["races"][0]["status"], "post_off_local_capture")
+        self.assertEqual(report["races"][0]["courseCandidateComparison"], "held")
+        self.assertEqual(report["courseCandidateComparisons"]["course"]["held"], 1)
+        self.assertEqual(report["cardAndCourseCandidateMatchedRaces"], 0)
         self.assertFalse(report["productionPredictionReady"])
 
     def test_tampered_local_prestart_flags_are_rejected(self):
@@ -161,6 +202,8 @@ class JvDayCrosscheckTests(unittest.TestCase):
         self.assertEqual(report["candidateMatchedRaces"], 0)
         self.assertFalse(report["allCandidatesMatched"])
         self.assertEqual(report["missingJvdataRaces"], 1)
+        self.assertFalse(report["allCardAndCourseCandidatesMatched"])
+        self.assertEqual(report["courseCandidateComparisons"]["course"]["held"], 1)
 
 
 if __name__ == "__main__":
