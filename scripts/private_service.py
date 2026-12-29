@@ -111,7 +111,8 @@ from owner_five_core_provider_results import compare_five_core_provider_results
 from owner_prestart_tse_review import compare_prestart_tickets, ProvisionalResultError
 from owner_prestart_thj_review import compare_verified_prestart_thj
 from owner_mail_reference_review import (configured as mail_reference_review_configured,
-    review_mail_reference_batch, read_mail_result_comparison, MailReferenceUnavailable)
+    review_mail_reference_batch, read_mail_result_comparison, read_allocation_readiness,
+    MailReferenceUnavailable)
 from owner_three_core_receipts import (
     issue_three_core_receipts, verify_three_core_receipts, CoreReceiptError
 )
@@ -2190,6 +2191,16 @@ def create_app(settings=None):
                 'researchOnly': True, 'officialJraVerified': False,
                 'settlementReady': False, 'actualPurchase': False,
             })
+        if method == 'GET' and path == '/api/owner-allocation-readiness':
+            # Explicit owner tap only: version/opt-in of the same GAS deployment.
+            # No Gmail, archive, provider or credential output.
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') != '1'
+                    or settings.get('KEIBA_RENDER_PREVIEW_ONLY') == '1'
+                    or settings.get('GITHUB_ACTIONS') == 'true'):
+                return response('404 Not Found', {'error': '本人専用です。'})
+            if environ.get('QUERY_STRING', ''):
+                return response('400 Bad Request', {'error': '入力形式が不正です。'})
+            return response('200 OK', read_allocation_readiness(settings))
         if method == 'GET' and path == '/api/owner-mail-result-comparison':
             # Opt-in comparison computed in the owner's GAS; no new provider
             # calls, paid mail text, raw results, or archive writes.
