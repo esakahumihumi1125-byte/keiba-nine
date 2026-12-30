@@ -498,6 +498,13 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.evaluate(async()=>{await document.getElementById('arcAnalysisWeek').onclick();});
       assert.equal(await page.evaluate(()=>window.weekReads.length),6,'reuse selected date, no duplicate reads');
       assert.match(await page.locator('#arcAnalysisStatus').textContent(),/取得 7\/7日・保存あり 3日/);
+      assert.match(await page.locator('#arcAnalysisRangeCoverage').textContent(),/取得 7\/28日・保存あり 3日・保存なし 4日/);
+      assert.equal(await page.locator('#arcAnalysisExtend28').isVisible(),true);
+      await page.locator('#arcAnalysisTarget').selectOption('90');
+      assert.match(await page.locator('#arcAnalysisRangeCoverage').textContent(),/取得 7\/90日/);
+      assert.equal(await page.evaluate(()=>window.weekReads.length),6,'target selection is read-only until explicit action');
+      await page.locator('#arcAnalysisTarget').selectOption('28');
+      assert.equal(await page.locator('#arcAllocationRows details summary').count(),2,'monthly same-budget detail exists for both stages');
       assert.match(await page.locator('#arcAnalysisStatus').textContent(),/同一R 2R/);
       const breakdown=page.locator('#arcFailureBreakdown .arc-failure-row');
       assert.match(await breakdown.nth(0).textContent(),/保存 3R／照合 3R／保留 0R.*不的中 2R.*1着候補漏れ 1R.*未分類 1R/);
