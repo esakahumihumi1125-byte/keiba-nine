@@ -4377,7 +4377,7 @@ function setMailButtons(disabled){
  for(const id of ['arcAnalysisExtend','arcAnalysisExtend28'])$(id).disabled=disabled||$(id).hidden;
  $('arcAnalysisTarget').disabled=disabled;
  $('arcAnalysisCohort').disabled=disabled;
- const save=$('arcAllocationArchiveSave');if(save)save.disabled=disabled||save.dataset?.available!=='1';
+ const save=$('arcAllocationArchiveSave');if(save)save.disabled=disabled||save.getAttribute?.('data-available')!=='1';
 }
 function referenceHitStat(label,hits,total){
  if(!total)return stat(label,'未集計');
@@ -5125,7 +5125,7 @@ function renderAllocationArchive(report,note=''){
  if(!host||!status||!button)return;
  host.replaceChildren();
  const available=!!(report?.source==='jrdb_result_mail'&&report.completed>0&&report.rows.length);
- button.dataset.available=available?'1':'0';button.disabled=!available||$('arcAnalysisWeek').disabled;
+ button.setAttribute('data-available',available?'1':'0');button.disabled=!available||$('arcAnalysisWeek').disabled;
  try{
   const {days}=readAllocationArchive();
   const sorted=[...days].sort((a,b)=>a.date.localeCompare(b.date));
@@ -5143,18 +5143,19 @@ function renderAllocationArchive(report,note=''){
    const m=totalAllocationArchive(days,stage),part=el('div',undefined,'arc-failure-row');
    part.append(el('h3',(stage==='preday'?'前情':'直前')+'・端末累計 '+m.n+'/'+m.saved+'R'));
    if(m.n)part.append(table(['配分','的中候補','仮想投資','参考回収率','参考収支'],ALLOCATION_LABELS.map((label,i)=>[
-    label,m.hits[i]+'/'+m.n+'R',mailValue(m.stake),
+    label,m.hits[i]+'/'+m.n+'R（'+(100*m.hits[i]/m.n).toFixed(1)+'%）',mailValue(m.stake),
     (100*m.returned[i]/m.stake).toFixed(1)+'%',mailValue(m.returned[i]-m.stake)])));
    else part.append(el('p','比較可能な記録なし。','muted'));
    const detail=el('details',undefined,'arc-failure-details');detail.append(el('summary','保存済み日別集計の月別累計'));
    detail.append(table(['月（保存日数）','比較/保存R',...ALLOCATION_LABELS],[...months].reverse().map(([month,records])=>{
     const v=totalAllocationArchive(records,stage);
-    return [month+'（'+records.length+'日）',v.n+'/'+v.saved,...v.returned.map(y=>v.stake?(100*y/v.stake).toFixed(1)+'%':'—')];
+    return [month+'（'+records.length+'日）',v.n+'/'+v.saved,...v.returned.map((y,i)=>v.stake?(100*v.hits[i]/v.n).toFixed(1)+'% / '+(100*y/v.stake).toFixed(1)+'%':'—')];
    })));
+   detail.append(el('p','各配分の数値は的中率 / 参考回収率。','muted'));
    part.append(detail);host.append(part);
   }
  }catch(_){
-  button.dataset.available='0';button.disabled=true;
+  button.setAttribute('data-available','0');button.disabled=true;
   status.textContent='端末保存の形式・容量を確認できません。既存の記録は変更していません。';
  }
 }
