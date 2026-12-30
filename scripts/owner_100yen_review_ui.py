@@ -5047,7 +5047,7 @@ function renderMethodAnalysis(){
  renderStageTransitions(report,rows);
  const source=report.source==='jrdb_result_mail'?'JRDB成績メール・JRA公式未照合':'JRA結果ページ参考照合';
  const oldest=report.completed?methodRangeDates(report.day,report.completed).at(-1):null;
- const period=isWeek?(oldest?oldest+'〜'+report.day:'未取得')+'｜取得 '+report.completed+'/'+goal.length+'日・保存あり '+report.withRecords+'日'+(report.stopped?'（通信停止・未取得日は集計対象外）':report.completed<goal.length?'（未取得日あり）':'')+'。':day+'。';
+ const period=isWeek?(oldest?oldest+'〜'+report.day:'未取得')+'｜取得 '+report.completed+'/'+report.requested+'日・保存あり '+report.withRecords+'日'+(report.stopped?'（未取得日あり・通信停止・未取得日は集計対象外）':report.completed<report.requested?'（未取得日あり）':'')+'。':day+'。';
  $('arcAnalysisStatus').textContent=period+' '+source+'。同一R '+rows.length+'R（全'+paired.length+'R中）。';
  if(!rows.length){
   $('arcAnalysisNotes').textContent='同じ条件で4方式を比較できる記録がありません。未集計は0%ではありません。';return;
