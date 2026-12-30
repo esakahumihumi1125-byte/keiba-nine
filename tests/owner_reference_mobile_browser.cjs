@@ -483,7 +483,7 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
         window.weekReads=[];
         const previous=new Date(Date.parse(day)-86400000).toISOString().slice(0,10);
         const extra=new Date(Date.parse(day)-2*86400000).toISOString().slice(0,10);
-        const plan=(points,hit)=>({points,status:'candidate_compared',candidateHit:hit,candidateReturnedYen:hit?2500:0,coverageReason:hit?'hit':'winner_missing'});
+        const plan=(points,hit)=>({points,status:'candidate_compared',candidateHit:hit,candidateReturnedYen:hit?2500:0,coverageReason:hit?'hit':'winner_missing',allocationStudy:{version:'arc-same-budget-allocation-1',status:'compared',cap200:{points:Math.ceil(points/2),candidateHit:hit,candidateReturnedYen:hit?2500*Math.min(points,2):0},cap300:{points:Math.ceil(points/3),candidateHit:hit,candidateReturnedYen:hit?2500*Math.min(points,3):0}}});
         window.fetch=async url=>{
           if(!url.startsWith('/api/owner-mail-result-comparison?date='))throw Error('Unexpected weekly source');
           const date=url.split('=')[1];window.weekReads.push(date);
@@ -549,6 +549,24 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.deepEqual(await methods.nth(1).locator('td').allTextContents(),['前情 ARC可変 1/1R','100.0%1/1R','2.0','1250.0%','+2,300']);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
       await page.screenshot({path:`${screenshotDir}/analysis-${width}.png`,fullPage:true});
+      // Daily archive is explicit and contains only derived day aggregates.
+      await page.locator('#arcAllocationStudy > summary').click();
+      await page.locator('#arcAllocationLocalArchive > summary').click();
+      assert.match(await page.locator('#arcAllocationArchiveStatus').textContent(),/端末保存 0日/);
+      assert.equal(await page.evaluate(()=>localStorage.getItem('arc-owner-allocation-daily-summary-v1')),null);
+      await page.locator('#arcAllocationArchiveSave').click();
+      assert.match(await page.locator('#arcAllocationArchiveStatus').textContent(),/端末保存 2日.*新規 2日/);
+      const archiveRaw=await page.evaluate(()=>localStorage.getItem('arc-owner-allocation-daily-summary-v1'));
+      assert.equal(JSON.parse(archiveRaw).days.length,2);
+      assert.doesNotMatch(archiveRaw,/阪神|reviewDay|candidateReturnedYen|allocationStudy/);
+      assert.match(await page.locator('#arcAllocationArchiveRows').textContent(),/前情・端末累計 2\/2R/);
+      await page.locator('#arcAllocationArchiveSave').click();
+      assert.match(await page.locator('#arcAllocationArchiveStatus').textContent(),/新規 0日／同一 2日/);
+      assert.equal(await page.evaluate(()=>localStorage.getItem('arc-owner-allocation-daily-summary-v1')),archiveRaw);
+      assert.equal(await page.evaluate(()=>window.weekReads.length),6,'archive performs no network calls');
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+      await page.locator('#arcAllocationLocalArchive > summary').click();
+      await page.locator('#arcAllocationStudy > summary').click();
       // Stop safely on an unavailable day and never count missing races as losses.
       await page.locator('#arcAnalysisCohort').selectOption('paired');
       await page.locator('#arcAnalysisDay').click();
@@ -561,6 +579,8 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.equal(await page.locator('#arcAnalysisTable tbody tr').count(),0);
       assert.equal(await page.locator('#arcMailResultReview').isVisible(),true);
       assert.equal(await page.locator('#arcFailureDetailRows .arc-failure-detail-row').count(),0);
+      assert.match(await page.locator('#arcAllocationArchiveStatus').textContent(),/端末保存 2日/);
+      assert.equal(await page.locator('#arcAllocationArchiveSave').isEnabled(),false);
       assert.equal(await page.locator('#arcFailureDetails').isVisible(),false);
       assert.equal(await page.locator('#arcStageTransitionRows').locator('strong').count(),0);
       assert.equal(await page.locator('#arcStageTransitionDetails').isVisible(),false);

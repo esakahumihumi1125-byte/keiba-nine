@@ -75,9 +75,16 @@ class Owner100YenPageTests(unittest.TestCase):
         self.assertIn("keiba-nine-owner-server-receipts-v1", js)
         self.assertIn("/api/owner-100yen-verify-receipts", js)
         # Existing predictions and settlement records remain read-only.
-        # Only the separately versioned research outcome / anonymous day
-        # aggregate stores may be appended on explicit signed result comparison.
-        self.assertEqual(js.count("localStorage.setItem"), 9)
+        # Existing nine research/signature stores remain unchanged. One new,
+        # explicit owner-tap, unsigned aggregate-only archive has its own key.
+        self.assertEqual(js.count("localStorage.setItem"), 10)
+        self.assertIn('id="arcAllocationArchiveSave" disabled', page)
+        self.assertIn("const ALLOCATION_ARCHIVE_KEY='arc-owner-allocation-daily-summary-v1';", js)
+        self.assertEqual(js.count("localStorage.setItem(ALLOCATION_ARCHIVE_KEY,next.raw)"), 1)
+        handler = js[js.index("$('arcAllocationArchiveSave').onclick="):js.index("function renderMethodAnalysis(")]
+        self.assertIn("localStorage.setItem(ALLOCATION_ARCHIVE_KEY,next.raw)", handler)
+        self.assertNotIn("fetch(", handler)
+        self.assertNotIn("localStorage.setItem(ALLOCATION_ARCHIVE_KEY", js[:js.index("$('arcAllocationArchiveSave').onclick=")])
         self.assertIn('id="factorContributionArchivePanel"', page)
         self.assertIn("const FACTOR_CONTRIBUTION_ARCHIVE_KEY='keiba-nine-owner-factor-contribution-days-v1';", js)
         self.assertEqual(js.count("localStorage.setItem(FACTOR_CONTRIBUTION_ARCHIVE_KEY,raw)"), 1)
