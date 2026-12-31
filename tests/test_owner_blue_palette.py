@@ -20,7 +20,8 @@ class OwnerBluePaletteTests(unittest.TestCase):
         self.assertIn('linear-gradient(165deg,#10355a,#07182c',LOGIN_CSS)
         self.assertIn('theme=arc-blue-home-20261204',OWNER_HTML)
         self.assertIn('theme=arc-blue-20261126-r6-main-review',FORECAST_HTML)
-        self.assertIn('theme=arc-blue-20261112',LOGIN_HTML)
+        self.assertIn('theme=arc-owner-brand-20261231',LOGIN_HTML)
+        self.assertIn('linear-gradient(135deg,#081522,#102438)',LOGIN_CSS)
 
     def test_track_is_blue_without_green_gradient(self):
         self.assertIn('arc-race-scene-static',SCENE_HTML)

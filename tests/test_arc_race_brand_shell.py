@@ -11,7 +11,7 @@ from private_service import HTML as HOME, CSS as HOME_CSS, LOGIN_HTML, LOGIN_CSS
 
 
 class ArcRaceBrandShellTests(unittest.TestCase):
-    def test_three_owner_entrypoints_show_arc_race_horse_and_dual_arc(self):
+    def test_three_owner_entrypoints_show_arc_race_brand(self):
         for label, page, css in (
             ("forecast", FORECAST, FORECAST_CSS),
             ("home", HOME, HOME_CSS),
@@ -24,12 +24,20 @@ class ArcRaceBrandShellTests(unittest.TestCase):
                     self.assertNotIn("Powered by", page.split("</header>", 1)[0])
                     self.assertIn('class="arc-brand-mark" src="/owner-brand-horse.png"', page)
                     self.assertIn('alt="疾走する競走馬"', page)
+                elif label == "login":
+                    self.assertIn('class="arc-brand-owner">OWNER', page)
+                    self.assertIn('class="arc-brand-mark" src="/login-brand-horse-20261231.png"', page)
+                    self.assertIn('alt="疾走する競走馬"', page)
+                    self.assertNotIn("Powered by", page.split("</header>", 1)[0])
+                    self.assertNotIn("arc-brand-gold", page)
+                    self.assertIn("#eaf7ff", css)
                 else:
                     self.assertIn("Powered by", page)
                     self.assertIn("UMETRIC", page)
-                self.assertIn("アークレース", page)
+                if label != "login":
+                    self.assertIn("アークレース", page)
                 self.assertEqual(page.count('class="arc-brand"'), 1)
-                if label != "home":
+                if label == "forecast":
                     self.assertIn('aria-label="円弧と競走馬の横顔"', page)
                     self.assertIn('stroke="#3d97ce"', page)
                     self.assertIn('stroke="url(#arc-brand-gold)"', page)

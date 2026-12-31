@@ -22,7 +22,12 @@ for path in ("/","/owner-preday-forecast","/owner-100yen-review","/owner-win5"):
  pages[path]={"html":p["body"].decode(),"csp":p["headers"]["Content-Security-Policy"]}
 asset=call(app,"/owner-brand-horse.png")
 assert asset["status"]=="200 OK" and asset["headers"]["Content-Type"]=="image/png"
-print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode())))`],{encoding:'utf8'}));
+login=call(app,"/login",auth="")
+login_css=call(app,"/login.css",auth="")
+login_png=call(app,"/login-brand-horse-20261231.png",auth="")
+assert login["status"]==login_css["status"]==login_png["status"]=="200 OK"
+assert login_png["body"]==asset["body"]
+print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode(),login=dict(html=login["body"].decode(),css=login_css["body"].decode(),csp=login["headers"]["Content-Security-Policy"]))))`],{encoding:'utf8'}));
   const fixtureOrigin='https://arc-owner-fixture.invalid';
   const logoPath='/owner-brand-horse.png';
   const fulfillLogo=route=>route.fulfill({status:200,contentType:'image/png',body:Buffer.from(delivered.png,'base64')});
@@ -58,6 +63,38 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode()))
     }
     await cspPage.close();
     for (const width of [320, 375, 390, 430]) {
+      // The actual unauthenticated sign-in HTML, CSS, CSP, and fixed PNG.
+      const loginPage=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
+      await loginPage.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin!==fixtureOrigin)return route.abort();
+        if(url.pathname==='/login-brand-horse-20261231.png')return fulfillLogo(route);
+        if(url.pathname==='/login.css')return route.fulfill({status:200,contentType:'text/css; charset=utf-8',body:delivered.login.css});
+        if(url.pathname==='/login'&&route.request().isNavigationRequest())return route.fulfill({
+          status:200,contentType:'text/html; charset=utf-8',
+          headers:{'Content-Security-Policy':delivered.login.csp},body:delivered.login.html});
+        return route.abort();
+      });
+      await loginPage.goto(fixtureOrigin+'/login');
+      const loginHorse=loginPage.locator('img.arc-brand-mark');
+      assert.equal(await loginHorse.getAttribute('src'),'/login-brand-horse-20261231.png');
+      assert.equal(await loginHorse.evaluate(async img=>{await img.decode();return img.naturalWidth}),280);
+      assert.equal(await loginPage.locator('.arc-brand h1').textContent(),'ARC RACE');
+      assert.equal(await loginPage.locator('.arc-brand-owner').textContent(),'OWNER');
+      const loginMetrics=await loginPage.evaluate(()=>{
+        const header=document.querySelector('.arc-brand').getBoundingClientRect();
+        const title=document.querySelector('.arc-brand h1');
+        const range=document.createRange();range.selectNodeContents(title);
+        const word=range.getBoundingClientRect();
+        const horse=document.querySelector('img.arc-brand-mark').getBoundingClientRect();
+        return {width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,
+          fits:word.left>=header.left&&word.right<=horse.left+1&&horse.right<=header.right+1,
+          controls:[...document.querySelectorAll('input:not([type=hidden]),button')].map(e=>e.getBoundingClientRect().height)};
+      });
+      assert.ok(loginMetrics.scroll<=loginMetrics.width&&loginMetrics.fits,'login brand fits at '+width);
+      assert.ok(loginMetrics.controls.length===3&&loginMetrics.controls.every(h=>h>=44),'login controls remain usable');
+      await loginPage.screenshot({path:`${screenshotDir}/login-${width}.png`,fullPage:true});
+      await loginPage.close();
       const page = await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
       await page.route('**/*', route => fixtureRoute(route,html));
       await page.goto(fixtureOrigin+'/owner-preday-forecast');
