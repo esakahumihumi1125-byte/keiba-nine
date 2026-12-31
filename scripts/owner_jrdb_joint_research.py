@@ -9,10 +9,14 @@ raw values, race identifiers, keys, predictions or return calculation.
 Uses the existing outcome and ten-group field availability validators.
 Presence of archived fields does not establish pre-race availability or an
 official ARC forecast; report is research coverage only, not a backtest.
+Add --combinations for exact pair and leave-one-out coverage by month/year.
+All-ten common cohort is the denominator for future fair model comparison,
+not the larger and potentially different available cohort for each model.
 """
 import argparse
 from collections import defaultdict
 from contextlib import ExitStack
+from itertools import combinations
 import json
 from pathlib import Path
 import sys
@@ -60,7 +64,59 @@ def _add(counter, outcome, fields):
             fields["factors"][name]["all_horses_present_races"] == 1)
 
 
-def joint_report(year, sources, available_columns=None):
+def _combination_definitions():
+    keys = tuple(FACTORS)
+    return {
+        "all_ten": keys,
+        **{"single:" + k: (k,) for k in keys},
+        **{"pair:" + "+".join(pair): pair for pair in combinations(keys, 2)},
+        **{"without:" + k: tuple(x for x in keys if x != k) for k in keys},
+    }
+
+
+COMBINATIONS = _combination_definitions()
+
+
+def _combination_counter():
+    return {
+        "normal_complete_entry_races": 0,
+        "all_ten_common_cohort_races": 0,
+        "available_races_by_model": dict.fromkeys(COMBINATIONS, 0),
+    }
+
+
+def _add_combinations(counter, outcome, fields):
+    # All groups must be available on EVERY horse of the same complete race.
+    # A race without a consistent normal result is not eligible for any model.
+    if (outcome["coverage"]["matched_normal_candidate"] != 1
+            or fields["complete_entry_races"] != 1):
+        return
+    counter["normal_complete_entry_races"] += 1
+    present = {k for k in FACTORS
+               if fields["factors"][k]["all_horses_present_races"] == 1}
+    counter["all_ten_common_cohort_races"] += len(present) == len(FACTORS)
+    for key, required in COMBINATIONS.items():
+        counter["available_races_by_model"][key] += all(k in present for k in required)
+
+
+def _combination_summary(annual, monthly):
+    # Infer neither accuracy nor the effect of excluding a factor. Having a
+    # larger eligible cohort is a coverage difference, not improved efficacy.
+    return {
+        "schema": "arc-jrdb-combination-coverage-v1",
+        "model_factor_keys": {k: list(v) for k, v in COMBINATIONS.items()},
+        "comparison_denominator": "all_ten_common_cohort_races",
+        "available_cohorts_may_differ": True,
+        "availability_only": True,
+        "model_performance_measured": False,
+        "annual": annual,
+        "monthly": {k: monthly[k] for k in sorted(monthly)},
+    }
+
+
+def joint_report(year, sources, available_columns=None, *, combination_coverage=False):
+    if type(combination_coverage) is not bool:
+        raise AuditError("combination_coverage must be boolean")
     if type(year) is not int or not 1999 <= year <= 9999:
         raise AuditError("invalid year")
     if not set(FIELDS) <= set(sources) <= set(SOURCES):
@@ -83,12 +139,17 @@ def joint_report(year, sources, available_columns=None):
     year_counts = _counter()
     month_counts = defaultdict(_counter)
     columns = available_columns if available_columns is not None else observed
+    combined_annual = _combination_counter() if combination_coverage else None
+    combined_months = defaultdict(_combination_counter)
     for identity in grouped["dra"]:
         outcome = audit(year, {src: grouped[src].get(identity, []) for src in FIELDS})
         fields = factor_coverage(year, {src: grouped[src].get(identity, []) for src in BASE}, columns)
         _add(year_counts, outcome, fields)
         _add(month_counts[identity[0][:6]], outcome, fields)
-    return {
+        if combination_coverage:
+            _add_combinations(combined_annual, outcome, fields)
+            _add_combinations(combined_months[identity[0][:6]], outcome, fields)
+    report = {
         "schema": "arc-jrdb-joint-research-coverage-v1",
         "year": year,
         "annual": year_counts,
@@ -107,8 +168,12 @@ def joint_report(year, sources, available_columns=None):
         "prediction_or_roi_calculated": False,
     }
 
+    if combination_coverage:
+        report["combination_coverage"] = _combination_summary(combined_annual, combined_months)
+    return report
 
-def local_joint_report(year, folder):
+
+def local_joint_report(year, folder, *, combination_coverage=False):
     if type(year) is not int or not 1999 <= year <= 9999:
         raise AuditError("invalid year")
     if not isinstance(folder, str) or "://" in folder or not Path(folder).is_dir():
@@ -140,7 +205,7 @@ def local_joint_report(year, folder):
                     raise
                 raise AuditError(f"{source}: parquet open failed") from None
         try:
-            return joint_report(year, sources, columns)
+            return joint_report(year, sources, columns, combination_coverage=combination_coverage)
         except (OSError, ValueError, TypeError) as error:
             if isinstance(error, AuditError):
                 raise
@@ -151,9 +216,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--year", type=int, required=True)
     parser.add_argument("--folder", required=True)
+    parser.add_argument("--combinations", action="store_true",
+                        help="count exact common coverage for fixed factor combinations")
     args = parser.parse_args(argv)
     try:
-        report = local_joint_report(args.year, args.folder)
+        report = local_joint_report(args.year, args.folder, combination_coverage=args.combinations)
     except AuditError as error:
         print(str(error), file=sys.stderr)
         return 2
