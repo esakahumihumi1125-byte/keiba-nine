@@ -12,9 +12,11 @@ official ARC forecast; report is research coverage only, not a backtest.
 Add --combinations for exact pair and leave-one-out coverage by month/year.
 All-ten common cohort is the denominator for future fair model comparison,
 not the larger and potentially different available cohort for each model.
+Add --conditions for venue/surface/distance and combined condition coverage.
+Unknown conditions remain explicit; no official course verification is claimed.
 """
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import ExitStack
 from itertools import combinations
 import json
@@ -114,9 +116,86 @@ def _combination_summary(annual, monthly):
     }
 
 
-def joint_report(year, sources, available_columns=None, *, combination_coverage=False):
-    if type(combination_coverage) is not bool:
-        raise AuditError("combination_coverage must be boolean")
+# Same venue/surface code mapping as the existing owner programme preview.
+# The archived race key and programme are candidates, not JRA verification.
+VENUES = {
+    "01": "札幌", "02": "函館", "03": "福島", "04": "新潟", "05": "東京",
+    "06": "中山", "07": "中京", "08": "京都", "09": "阪神", "10": "小倉",
+}
+SURFACES = {"1": "芝", "2": "ダート", "3": "障害"}
+DISTANCE_BANDS = ((800, 1400), (1401, 1800), (1801, 2200),
+                  (2201, 3600), (3601, 5000))
+DIMENSIONS = ("venue", "surface", "distance_band", "combined")
+UNKNOWN = "unknown"
+
+
+def _visible_slot(identity):
+    day, key = identity
+    return day, key[:2], key[-2:]
+
+
+def _condition_categories(identity, programs):
+    venue = VENUES.get(identity[1][:2], UNKNOWN)
+    surface = distance = UNKNOWN
+    if len(programs) == 1:
+        raw_surface = programs[0].get("track_type")
+        if isinstance(raw_surface, str):
+            surface = SURFACES.get(raw_surface, UNKNOWN)
+        raw_distance = programs[0].get("distance")
+        if (isinstance(raw_distance, str) and 1 <= len(raw_distance) <= 5
+                and raw_distance.isascii() and raw_distance.isdigit()):
+            raw_distance = int(raw_distance)
+        if type(raw_distance) is int:
+            distance = next((f"{lo}-{hi}" for lo, hi in DISTANCE_BANDS
+                             if lo <= raw_distance <= hi), UNKNOWN)
+    combined = ("/".join((venue, surface, distance))
+                if UNKNOWN not in (venue, surface, distance) else UNKNOWN)
+    return dict(zip(DIMENSIONS, (venue, surface, distance, combined)))
+
+
+def _condition_counter():
+    return {dimension: {} for dimension in DIMENSIONS}
+
+
+def _condition_bucket():
+    return {"program_races": 0, "ambiguous_program_slot_races": 0,
+            **_combination_counter()}
+
+
+def _add_conditions(counter, categories, ambiguous, outcome, fields):
+    for dimension, category in categories.items():
+        bucket = counter[dimension].setdefault(category, _condition_bucket())
+        bucket["program_races"] += 1
+        # Distinct archive keys can point at the same visible date/venue/R.
+        # Do not allow them into the new comparison cohort.
+        if ambiguous:
+            bucket["ambiguous_program_slot_races"] += 1
+        else:
+            _add_combinations(bucket, outcome, fields)
+
+
+def _condition_summary(annual, monthly):
+    return {
+        "schema": "arc-jrdb-condition-coverage-v1",
+        "model_factor_keys": {k: list(v) for k, v in COMBINATIONS.items()},
+        "distance_bands_m": [f"{lo}-{hi}" for lo, hi in DISTANCE_BANDS],
+        "unknown_category": UNKNOWN,
+        "comparison_denominator": "all_ten_common_cohort_races",
+        "ambiguous_visible_slots_excluded": True,
+        "dimensions_overlap_do_not_sum": True,
+        "available_cohorts_may_differ": True,
+        "archive_conditions_officially_verified": False,
+        "availability_only": True,
+        "model_performance_measured": False,
+        "annual": annual,
+        "monthly": {month: monthly[month] for month in sorted(monthly)},
+    }
+
+
+def joint_report(year, sources, available_columns=None, *, combination_coverage=False,
+                 condition_coverage=False):
+    if type(combination_coverage) is not bool or type(condition_coverage) is not bool:
+        raise AuditError("coverage options must be boolean")
     if type(year) is not int or not 1999 <= year <= 9999:
         raise AuditError("invalid year")
     if not set(FIELDS) <= set(sources) <= set(SOURCES):
@@ -141,6 +220,9 @@ def joint_report(year, sources, available_columns=None, *, combination_coverage=
     columns = available_columns if available_columns is not None else observed
     combined_annual = _combination_counter() if combination_coverage else None
     combined_months = defaultdict(_combination_counter)
+    conditions_annual = _condition_counter()
+    conditions_months = defaultdict(_condition_counter)
+    slots = Counter(_visible_slot(key) for key in grouped["dra"]) if condition_coverage else {}
     for identity in grouped["dra"]:
         outcome = audit(year, {src: grouped[src].get(identity, []) for src in FIELDS})
         fields = factor_coverage(year, {src: grouped[src].get(identity, []) for src in BASE}, columns)
@@ -149,6 +231,12 @@ def joint_report(year, sources, available_columns=None, *, combination_coverage=
         if combination_coverage:
             _add_combinations(combined_annual, outcome, fields)
             _add_combinations(combined_months[identity[0][:6]], outcome, fields)
+        if condition_coverage:
+            programs = grouped["dra"][identity]
+            ambiguous = len(programs) != 1 or slots[_visible_slot(identity)] != 1
+            categories = _condition_categories(identity, programs)
+            _add_conditions(conditions_annual, categories, ambiguous, outcome, fields)
+            _add_conditions(conditions_months[identity[0][:6]], categories, ambiguous, outcome, fields)
     report = {
         "schema": "arc-jrdb-joint-research-coverage-v1",
         "year": year,
@@ -170,10 +258,12 @@ def joint_report(year, sources, available_columns=None, *, combination_coverage=
 
     if combination_coverage:
         report["combination_coverage"] = _combination_summary(combined_annual, combined_months)
+    if condition_coverage:
+        report["condition_coverage"] = _condition_summary(conditions_annual, conditions_months)
     return report
 
 
-def local_joint_report(year, folder, *, combination_coverage=False):
+def local_joint_report(year, folder, *, combination_coverage=False, condition_coverage=False):
     if type(year) is not int or not 1999 <= year <= 9999:
         raise AuditError("invalid year")
     if not isinstance(folder, str) or "://" in folder or not Path(folder).is_dir():
@@ -205,7 +295,8 @@ def local_joint_report(year, folder, *, combination_coverage=False):
                     raise
                 raise AuditError(f"{source}: parquet open failed") from None
         try:
-            return joint_report(year, sources, columns, combination_coverage=combination_coverage)
+            return joint_report(year, sources, columns, combination_coverage=combination_coverage,
+                                condition_coverage=condition_coverage)
         except (OSError, ValueError, TypeError) as error:
             if isinstance(error, AuditError):
                 raise
@@ -218,9 +309,12 @@ def main(argv=None):
     parser.add_argument("--folder", required=True)
     parser.add_argument("--combinations", action="store_true",
                         help="count exact common coverage for fixed factor combinations")
+    parser.add_argument("--conditions", action="store_true",
+                        help="count combination coverage by archive course conditions")
     args = parser.parse_args(argv)
     try:
-        report = local_joint_report(args.year, args.folder, combination_coverage=args.combinations)
+        report = local_joint_report(args.year, args.folder, combination_coverage=args.combinations,
+                                    condition_coverage=args.conditions)
     except AuditError as error:
         print(str(error), file=sys.stderr)
         return 2
