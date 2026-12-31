@@ -193,8 +193,8 @@ def _condition_summary(annual, monthly):
 
 
 def joint_report(year, sources, available_columns=None, *, combination_coverage=False,
-                 condition_coverage=False):
-    if type(combination_coverage) is not bool or type(condition_coverage) is not bool:
+                 condition_coverage=False, field_gap_coverage=False):
+    if any(type(option) is not bool for option in (combination_coverage, condition_coverage, field_gap_coverage)):
         raise AuditError("coverage options must be boolean")
     if type(year) is not int or not 1999 <= year <= 9999:
         raise AuditError("invalid year")
@@ -222,7 +222,10 @@ def joint_report(year, sources, available_columns=None, *, combination_coverage=
     combined_months = defaultdict(_combination_counter)
     conditions_annual = _condition_counter()
     conditions_months = defaultdict(_condition_counter)
-    slots = Counter(_visible_slot(key) for key in grouped["dra"]) if condition_coverage else {}
+    slots = Counter(_visible_slot(key) for key in grouped["dra"]) if condition_coverage or field_gap_coverage else {}
+    if field_gap_coverage:
+        from owner_jrdb_gap_diagnostics import add_gap, gap_counter, gap_summary
+        gaps = gap_counter()
     for identity in grouped["dra"]:
         outcome = audit(year, {src: grouped[src].get(identity, []) for src in FIELDS})
         fields = factor_coverage(year, {src: grouped[src].get(identity, []) for src in BASE}, columns)
@@ -231,9 +234,13 @@ def joint_report(year, sources, available_columns=None, *, combination_coverage=
         if combination_coverage:
             _add_combinations(combined_annual, outcome, fields)
             _add_combinations(combined_months[identity[0][:6]], outcome, fields)
-        if condition_coverage:
+        if condition_coverage or field_gap_coverage:
             programs = grouped["dra"][identity]
             ambiguous = len(programs) != 1 or slots[_visible_slot(identity)] != 1
+        if field_gap_coverage and not ambiguous and (
+                outcome["coverage"]["matched_normal_candidate"] == 1 and fields["complete_entry_races"] == 1):
+            add_gap(gaps, identity, grouped, sources, columns, fields)
+        if condition_coverage:
             categories = _condition_categories(identity, programs)
             _add_conditions(conditions_annual, categories, ambiguous, outcome, fields)
             _add_conditions(conditions_months[identity[0][:6]], categories, ambiguous, outcome, fields)
@@ -260,10 +267,12 @@ def joint_report(year, sources, available_columns=None, *, combination_coverage=
         report["combination_coverage"] = _combination_summary(combined_annual, combined_months)
     if condition_coverage:
         report["condition_coverage"] = _condition_summary(conditions_annual, conditions_months)
+    if field_gap_coverage:
+        report["field_gap_coverage"] = gap_summary(year, gaps)
     return report
 
 
-def local_joint_report(year, folder, *, combination_coverage=False, condition_coverage=False):
+def local_joint_report(year, folder, *, combination_coverage=False, condition_coverage=False, field_gap_coverage=False):
     if type(year) is not int or not 1999 <= year <= 9999:
         raise AuditError("invalid year")
     if not isinstance(folder, str) or "://" in folder or not Path(folder).is_dir():
@@ -296,7 +305,7 @@ def local_joint_report(year, folder, *, combination_coverage=False, condition_co
                 raise AuditError(f"{source}: parquet open failed") from None
         try:
             return joint_report(year, sources, columns, combination_coverage=combination_coverage,
-                                condition_coverage=condition_coverage)
+                                condition_coverage=condition_coverage, field_gap_coverage=field_gap_coverage)
         except (OSError, ValueError, TypeError) as error:
             if isinstance(error, AuditError):
                 raise
