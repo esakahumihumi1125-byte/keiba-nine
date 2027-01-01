@@ -283,3 +283,10 @@ try:
 except ImportError:
     from owner_preday_opponent_ui import attach_opponent_local
 HTML, JS, CSS = attach_opponent_local(HTML, JS, CSS)
+
+# Read-only coverage and mathematical uncertainty; never expand formal scores.
+try:
+    from .owner_preday_factor_readiness_ui import attach_factor_readiness
+except ImportError:
+    from owner_preday_factor_readiness_ui import attach_factor_readiness
+HTML, JS, CSS = attach_factor_readiness(HTML, JS, CSS)
