@@ -80,7 +80,7 @@ def _measure(bucket, rows, n, known_class, ambiguous):
         _compare(bucket["methods"][m], matched, m, n)
 
 
-def _run_year(year, sources, histories, annual=None, periods=None):
+def _run_year(year, sources, histories, annual=None, periods=None, *, daily=None, race_observer=None, score_builder=_scores):
     # Preserve the optional condition column outside the existing strict
     # projection; unidentified conditions are not guessed.
     programs = list(sources["dra"])
@@ -101,6 +101,9 @@ def _run_year(year, sources, histories, annual=None, periods=None):
         today = _day(day)
         period = PERIODS[0] if today.month <= 6 else PERIODS[1] if today.month <= 9 else PERIODS[2]
         pending = []
+        buckets = () if annual is None else (annual, periods[period])
+        if daily is not None and annual is not None:
+            buckets += (daily.setdefault(today, _bucket()),)
         # Scores and opponent prior forms for every race use only pre-day
         # histories. Historical result records appended only at end of date.
         for identity, program, entries, result, group in by_day[day]:
@@ -116,13 +119,15 @@ def _run_year(year, sources, histories, annual=None, periods=None):
                     continue
                 rank = result[n]["order_of_finish"]
                 if annual is not None:
-                    rows.append((_scores(histories.get(horse, ()), today, course, group), rank))
+                    rows.append((score_builder(histories.get(horse, ()), today, course, group), rank))
                 raw = Fraction(len(entries) - rank, len(entries) - 1)
                 adj = _adjust(raw, horse, field, forms)
                 adjustable += adj is not None
                 pending.append((horse, (today, course, raw, adj, group)))
             if annual is not None:
-                for bucket in (annual, periods[period]):
+                if race_observer is not None:
+                    race_observer(today, rows, len(field))
+                for bucket in buckets:
                     _measure(bucket, rows, len(field), group is not None, len(field) - len(rows))
                     bucket["adjustable_history_added"] += adjustable
         for horse, record in pending:
