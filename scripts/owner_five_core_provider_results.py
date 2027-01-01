@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from fractions import Fraction
 
 from jrdb_program_preview import TRACKS
-from evaluation_policy import OWNER_FORMAL_FACTORS, POINTS
+from evaluation_policy import OWNER_FORMAL_FACTORS, OWNER_APPROVED_RAW_FACTORS, POINTS
 from owner_five_core_receipts import _validate, KEYS, FiveCoreReceiptError
 from owner_rebound_receipts import _day, _timestamp
 
@@ -25,6 +25,12 @@ COMPARISON_MODELS = {
     **{"without_" + k: tuple(x for x in KEYS if x != k) for k in KEYS},
 }
 assert sum(CURRENT_WEIGHTS.values()) == 79
+# The approved raw 105-point policy changes ground from 12 to 15 in
+# this signed five-factor subset. Uniform normalization does not affect
+# ordering; the other five factors are not part of these old receipts.
+GROUND_APPROVED_WEIGHTS = {k: OWNER_APPROVED_RAW_FACTORS[k] for k in KEYS}
+assert CURRENT_WEIGHTS["ground"] == 12 and GROUND_APPROVED_WEIGHTS["ground"] == 15
+assert all(GROUND_APPROVED_WEIGHTS[k] == CURRENT_WEIGHTS[k] for k in KEYS if k != "ground")
 
 
 def _pair_counts(horses, finish_by_number):
@@ -48,11 +54,11 @@ def _pair_counts(horses, finish_by_number):
     return result
 
 
-def _top3_capture(horses, actual, factors):
+def _top3_capture(horses, actual, factors, *, weights=CURRENT_WEIGHTS):
     """Expected captured podium horses, sharing a tied boundary uniformly."""
     groups = {}
     for number, horse in horses.items():
-        score = sum(CURRENT_WEIGHTS[k] * POINTS[horse["bands"][k]]
+        score = sum(weights[k] * POINTS[horse["bands"][k]]
                     for k in factors)
         groups.setdefault(score, []).append(number)
     slots, captured = 3, Fraction(0)
@@ -137,6 +143,56 @@ def _pace_top3_summary(pairs):
     }
 
 
+def _ground_top3_summary(races):
+    """Fixed 0 vs legacy 12 vs approved raw 15, no tuning on outcomes.
+
+    Each race has two triples: podium and winner capture expectations.
+    The 15-weight option is a subset sensitivity check, not a 100-point
+    prediction or an assessment of the actual going on the day.
+    """
+    n = len(races)
+
+    def metric(index, denominator):
+        totals = [sum((r[index][i] for r in races), Fraction(0)) for i in range(3)]
+
+        def percent(value):
+            return round(float(100 * value / (denominator * n)), 2) if n else None
+
+        def compare(a, b):
+            return {
+                "differencePercentagePoints": percent(totals[b] - totals[a]),
+                "improvedRaceCount": sum(r[index][b] > r[index][a] for r in races),
+                "unchangedRaceCount": sum(r[index][b] == r[index][a] for r in races),
+                "worsenedRaceCount": sum(r[index][b] < r[index][a] for r in races),
+            }
+
+        return {
+            "withoutGroundPercent": percent(totals[0]),
+            "reference12Percent": percent(totals[1]),
+            "approvedRaw15Percent": percent(totals[2]),
+            "referenceVsWithout": compare(0, 1),
+            "approvedVsReference": compare(1, 2),
+        }
+
+    return {
+        "version": "owner-ground-top3-sensitivity-1",
+        "comparedRaceCount": n,
+        "podiumCapture": metric(0, 3),
+        "winnerInTop3": metric(1, 1),
+        "referenceGroundWeight": CURRENT_WEIGHTS["ground"],
+        "approvedRawGroundWeight": GROUND_APPROVED_WEIGHTS["ground"],
+        "tiesUniform": True,
+        "sameFullRaceSample": True,
+        "officialJraVerified": False,
+        "modelCalibrated": False,
+        "researchOnly": True,
+        "resultsSigned": False,
+        "newProviderRequests": 0,
+        "changesExistingReceipts": False,
+        "actualGoingVerified": False,
+    }
+
+
 def compare_five_core_provider_results(snapshots, rows, day, *,
                                        now=None, source_read_count=1):
     _day(day)
@@ -204,6 +260,7 @@ def compare_five_core_provider_results(snapshots, rows, day, *,
                      for k in COMPARISON_MODELS}
     course_top3_pairs = []
     pace_top3_pairs = []
+    ground_top3_races = []
     band_counts = {k: {b: 0 for b in BANDS} for k in KEYS}
     exposure_counts = {k: {b: 0 for b in BANDS} for k in KEYS}
     for key in order:
@@ -253,14 +310,23 @@ def compare_five_core_provider_results(snapshots, rows, day, *,
                     current_capture,
                 ))
                 actual_winner = {podium[0]}
+                current_winner_capture = _top3_capture(
+                    frozen_horses, actual_winner, COMPARISON_MODELS["current_five"])
                 pace_top3_pairs.append((
                     _top3_capture(frozen_horses, actual,
                                   COMPARISON_MODELS["without_pace"]),
                     current_capture,
                     _top3_capture(frozen_horses, actual_winner,
                                   COMPARISON_MODELS["without_pace"]),
-                    _top3_capture(frozen_horses, actual_winner,
-                                  COMPARISON_MODELS["current_five"]),
+                    current_winner_capture,
+                ))
+                ground_top3_races.append((
+                    (_top3_capture(frozen_horses, actual, COMPARISON_MODELS["without_ground"]),
+                     current_capture,
+                     _top3_capture(frozen_horses, actual, KEYS, weights=GROUND_APPROVED_WEIGHTS)),
+                    (_top3_capture(frozen_horses, actual_winner, COMPARISON_MODELS["without_ground"]),
+                     current_winner_capture,
+                     _top3_capture(frozen_horses, actual_winner, KEYS, weights=GROUND_APPROVED_WEIGHTS)),
                 ))
         winner = frozen_horses.get(podium[0]) if good else None
         if winner is not None:
@@ -295,6 +361,7 @@ def compare_five_core_provider_results(snapshots, rows, day, *,
         "observedResearchBandExposureCounts": exposure_counts,
         "courseDistanceTop3Research": _course_top3_summary(course_top3_pairs),
         "paceTop3Research": _pace_top3_summary(pace_top3_pairs),
+        "groundTop3Research": _ground_top3_summary(ground_top3_races),
         "pairedFactorResearch": {
             "version": "owner-fixed-factor-pair-comparison-1",
             "raceCount": paired_races, "runnerCount": paired_runners,
@@ -325,5 +392,6 @@ def compare_five_core_provider_results(snapshots, rows, day, *,
             "公式照合・時系列検証がないため勝率や精度・回収率には算入しません。"
         ),
     }
+
 
 
