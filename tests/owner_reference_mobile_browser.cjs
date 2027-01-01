@@ -201,6 +201,14 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode(),l
       await markPage.locator('.arc-score-reference-note').waitFor({timeout:10000});
       assert.deepEqual(await markPage.locator('.arc-mark-rank tbody tr').first().locator('td').allTextContents(),['1着','2','本命','11.0','13.0','+2.0']);
       assert.match(await markPage.locator('.arc-score-reference-note').textContent(),/44.8点分/);
+      const audit=markPage.locator('.arc-score-audit');
+      assert.equal(await audit.getAttribute('open'),null);
+      await audit.locator('summary').click();
+      assert.equal(await audit.locator('table').nth(0).locator('tbody tr').count(),10);
+      assert.equal(await audit.locator('table').nth(1).locator('tbody tr').count(),9);
+      assert.match(await audit.textContent(),/血統.*未評価/);
+      assert.ok(await markPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'expanded score audit overflow at '+width);
+      await audit.locator('summary').click();
       assert.ok(await markPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'score reference overflow at '+width);
       assert.match(await markPage.locator('.arc-mark-bet').textContent(),/40点.*4,000円/);
       for(const [number,frame,background] of [[2,2,'rgb(16, 20, 26)'],[4,4,'rgb(20, 92, 202)'],[5,5,'rgb(255, 212, 71)'],[1,1,'rgb(241, 245, 249)'],[3,3,'rgb(201, 29, 52)'],[6,6,'rgb(21, 126, 57)']]){

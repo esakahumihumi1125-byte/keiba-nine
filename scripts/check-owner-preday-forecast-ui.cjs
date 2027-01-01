@@ -644,6 +644,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  // numbered roster match the preday source. Do not imply a full 100 score.
  const scoreRace={track:'東京',race:1,time:'12:00',field:9,
   factors:['training','pace'],maximum:44.76,horses:Array.from({length:9},(_,i)=>({number:i+1,points:10+i}))};
+ scoreRace.horses[7].points=18; // tied with horse 9
  const scoreDoc={version:'owner-score-reference-1',policyVersion:'owner-100-normalized-20261224-v1',
   date:today,researchOnly:true,formalScoreReady:false,officialJraVerified:false,
   actualPurchase:false,newProviderRequests:0,available:true,
@@ -658,6 +659,20 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   ['候補','馬番','評価','前日参考','当日参考','点差']);
  assert.deepEqual(scoredTable().children[1].children[0].children.slice(2).map(x=>x.textContent),['本命','11.0','13.0','+2.0']);
  assert.ok(scoredCard().children.some(x=>x.className==='arc-score-reference-note'&&x.textContent.includes('44.8点分')));
+ const audit=()=>scoredCard().children.find(x=>x.className==='arc-score-audit');
+ const auditRows=t=>t.children[1].children.map(r=>r.children.map(c=>c.textContent));
+ assert.equal(audit().open,false);
+ assert.match(audit().children[0].textContent,/9頭／2／10項目/);
+ const factors=auditRows(audit().children[2]);
+ assert.equal(factors.length,10);
+ assert.deepEqual(factors[0],['調教','28.57','対象','対象']);
+ assert.deepEqual(factors.find(r=>r[0]==='血統'),['血統','5.71','未評価','未評価']);
+ const full=audit().children[4].children[1].children;
+ assert.equal(full.length,9);
+ assert.equal(full[0].children[0].children[0].textContent,'8');
+ assert.deepEqual(full[0].children.slice(1).map(x=>x.textContent),['18.00（1〜2位）','20.00（1〜2位）','+2.00']);
+ assert.equal(full[1].children[0].children[0].textContent,'9');
+ audit().open=true;audit().ontoggle();
  assert.ok(!scored.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
  assert.equal(scored.writes.length,0);
  const memoKey='arc-owner-score-memo-v1';
@@ -681,11 +696,15 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  scoreDoc.daytime.races[0].factors=['training','ground'];scoreDoc.daytime.races[0].maximum=42.86;
  scored.poll();await tick();
  assert.equal(scoredTable().children[1].children[0].children[5].textContent,'—');
+ assert.equal(audit().open,true,'open panel survives the score refresh');
+ assert.match(audit().children[3].textContent,/採点対象が異なる/);
+ assert.deepEqual(auditRows(audit().children[4]).map(r=>r[3]),Array(9).fill('—'));
  // A mismatched race field cannot paint scores onto actual horse-number candidates.
  scoreDoc.daytime=null;scoreDoc.preday.races[0].field=8;scoreDoc.preday.races[0].horses.pop();
  scored.poll();await tick();
  assert.deepEqual(scoredTable().children[1].children[0].children.slice(3).map(x=>x.textContent),['—','—','—']);
  assert.ok(!scoredCard().children.some(x=>x.className==='arc-score-reference-note'));
+ assert.equal(audit(),undefined,'mismatched field must not display all-horse research scores');
 
  assert.ok(!markView.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
  // GAS uses a shared lock; keep candidate, calendar, archive and live
