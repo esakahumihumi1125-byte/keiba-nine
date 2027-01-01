@@ -217,6 +217,55 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
  assert.ok(partialPanel.children[3].children.some(n=>
   n.textContent?.includes('障害・直線コース')));
 
+ // Independent 3-scenario sensitivity: correct roster, primary score,
+ // model tables and front fraction, without changing the primary score.
+ const sensitivity=structuredClone(data);
+ const sensitivityRow=sensitivity.automaticFactorScores.races[0];
+ const triples=[[6.8,10.2,14.45],[9.35,11.9,13.6],
+  [14.45,11.9,9.35],[12.75,10.2,6.8]];
+ for(let i=0;i<4;i++){
+  const q=[40,55,85,75][i];
+  sensitivityRow.horses[i].factors.pace={score:q,points:triples[i][0],
+   grade:['C','B','S','A'][i],weight:17,reason:'pace_fast'};
+ }
+ sensitivityRow.paceScenarioStudy={
+  version:'owner-pace-scenario-sensitivity-1',primaryScenario:'fast',
+  providerScenario:'slow',runnerCount:4,weight:17,researchOnly:true,
+  modelCalibrated:false,officialJraVerified:false,predictionReady:false,
+  changesExistingScores:false,changesExistingReceipts:false,ticketsIssued:0,
+  newProviderRequests:0,horses:triples.map((t,i)=>({number:i+1,
+   fastPoints:t[0],balancedPoints:t[1],slowPoints:t[2]}))};
+ const findScenario=value=>sandbox.renderFactors(check(value)).children
+  .find(x=>x.className==='pace-scenario-study');
+ const sensitivityPanel=findScenario(sensitivity);
+ assert.ok(sensitivityPanel);
+ assert.match(sensitivityPanel.children[0].textContent,/展開3パターン/);
+ assert.match(sensitivityPanel.children[1].textContent,/ハイ／JRDB予想ペース：スロー（仮説と異なる）/);
+ assert.match(sensitivityPanel.children[3].textContent,/ハイ 6.80／平均 10.20／スロー 14.45｜差 7.65点/);
+ assert.match(sensitivityPanel.children[2].textContent,/買い目には反映しません/);
+ const consensus=structuredClone(sensitivity);
+ consensus.automaticFactorScores.races[0].paceScenarioStudy.providerScenario='fast';
+ assert.match(findScenario(consensus).children[1].textContent,/仮説と一致/);
+ consensus.automaticFactorScores.races[0].paceScenarioStudy.providerScenario=null;
+ assert.match(findScenario(consensus).children[1].textContent,/未確認/);
+ for(const change of [
+  x=>x.primaryScenario='slow',x=>x.providerScenario='unknown',
+  x=>x.horses[0].fastPoints=7,x=>x.horses[0].slowPoints=15,
+  x=>x.horses[0].number=2,x=>x.horses.pop(),
+  x=>x.predictionReady=true,x=>x.ticketsIssued=1,x=>x.newProviderRequests=1,
+  x=>x.changesExistingScores=true,x=>x.runnerCount=9
+ ]){
+  const bad=structuredClone(sensitivity);
+  change(bad.automaticFactorScores.races[0].paceScenarioStudy);
+  assert.ok(check(bad));
+  assert.equal(findScenario(bad),undefined);
+ }
+ const fallbackStudy=structuredClone(sensitivity);
+ for(const h of fallbackStudy.automaticFactorScores.races[0].horses)
+  h.factors.pace.reason='pace_rank_fallback_fast';
+ assert.equal(findScenario(fallbackStudy),undefined);
+ assert.equal(findScenario(data),undefined,'older server response has no scenario panel');
+
  // Source-bound 7-factor subtotal: same 4 runners, only research coverage.
  const partialRows=[1,2,3,4].map(number=>({
   number,researchSubtotal:77.6,assessedWeight:90,unassessedWeight:10,
