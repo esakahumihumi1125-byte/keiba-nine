@@ -1707,7 +1707,7 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   historicalTrainingResponse=trainingHistorical(),historicalTrainingOk=true,
   configured=true,connectionOK=true,connectionCount=1,
   receiptVerificationOk=true,coreVerificationOk=true,
-  coreProviderCorrupt=false,fiveExposureCorrupt=false,courseStudyCorrupt=false,paceStudyCorrupt=false,
+  coreProviderCorrupt=false,fiveExposureCorrupt=false,courseStudyCorrupt=false,paceStudyCorrupt=false,groundStudyCorrupt=false,
   archiveReady=false,archiveCorrupt=false,workoutCrossCorrupt=false,
   autoDraftOk=true,autoDraftNonJson=null,autoDraftNetworkFailure=false,
   officialPdfLinks=[{track:'東京',
@@ -2206,6 +2206,15 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
     differencePercentagePoints:full?(metric==='winner'?-75:-8.33):null,
     improvedRaceCount:0,unchangedRaceCount:0,worsenedRaceCount:n
    });
+   const groundMetric=(metric)=>{
+    const rate=full?(metric==='winner'?0:66.67):null;
+    const unchanged={differencePercentagePoints:full?0:null,
+     improvedRaceCount:0,unchangedRaceCount:n,worsenedRaceCount:0};
+    return {withoutGroundPercent:rate,reference12Percent:rate,
+     approvedRaw15Percent:rate,referenceVsWithout:{...unchanged},
+     approvedVsReference:{...unchanged,
+      ...(groundStudyCorrupt?{differencePercentagePoints:99}:{})}};
+   };
    return {ok:true,json:async()=>({
     version:'owner-five-core-provider-observation-1',
     date:args.date,sourceKind:'jrdb-tse-unverified-five-core-observation',
@@ -2253,6 +2262,14 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
      paceWeight:17,tiesUniform:true,sameFullRaceSample:true,
      officialJraVerified:false,modelCalibrated:false,researchOnly:true,
      resultsSigned:false,newProviderRequests:0,changesExistingReceipts:false
+    },
+    groundTop3Research:{
+     version:'owner-ground-top3-sensitivity-1',comparedRaceCount:n,
+     podiumCapture:groundMetric('podium'),winnerInTop3:groundMetric('winner'),
+     referenceGroundWeight:12,approvedRawGroundWeight:15,tiesUniform:true,
+     sameFullRaceSample:true,officialJraVerified:false,modelCalibrated:false,
+     researchOnly:true,resultsSigned:false,newProviderRequests:0,
+     changesExistingReceipts:false,actualGoingVerified:false
     },
     verifiedRaceCount:0,confirmedHitCount:null,
     officialJraVerified:false,jraIndependentConfirmation:false,
@@ -2350,6 +2367,7 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   setFiveExposureCorrupt:x=>fiveExposureCorrupt=x,
   setCourseStudyCorrupt:x=>courseStudyCorrupt=x,
   setPaceStudyCorrupt:x=>paceStudyCorrupt=x,
+  setGroundStudyCorrupt:x=>groundStudyCorrupt=x,
   setArchiveReady:x=>archiveReady=x,
   setArchiveCorrupt:x=>archiveCorrupt=x,
   setWorkoutCrossCorrupt:x=>workoutCrossCorrupt=x,
@@ -7042,7 +7060,11 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.match(coreView.get('autoFiveProviderStatus').textContent,/回収率は未確認/);
  assert.match(coreView.get('autoFiveProviderRaces').children[0]
   .children[2].textContent,/58.00\/85/);
- assert.equal(coreView.get('autoFiveProviderRaces').children.length,5);
+ assert.equal(coreView.get('autoFiveProviderRaces').children.length,6);
+ const groundDetail=coreView.get('autoFiveProviderRaces').children[5];
+ assert.match(groundDetail.children[0].textContent,/馬場適性の配点比較/);
+ assert.match(groundDetail.children[2].textContent,/実上位3頭の平均捕捉率.*未集計/);
+ assert.match(groundDetail.children[3].textContent,/実1着を上位3頭に含む割合.*未集計/);
  const paceDetail=coreView.get('autoFiveProviderRaces').children[4];
  assert.match(paceDetail.children[0].textContent,/展開・脚質17点の上位3頭比較/);
  assert.match(paceDetail.children[2].textContent,/実上位3頭の平均捕捉率.*未集計/);
@@ -7097,6 +7119,15 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  const fullPace=coreView.get('autoFiveProviderRaces').children[4];
  assert.match(fullPace.children[2].textContent,/75.00% → あり 66.67%｜差 -8.33pt/);
  assert.match(fullPace.children[4].textContent,/75.00% → あり 0.00%｜差 -75.00pt/);
+ const fullGround=coreView.get('autoFiveProviderRaces').children[5];
+ assert.match(fullGround.children[2].textContent,/なし 66.67% → 12点 66.67% → 15点 66.67%/);
+ assert.match(fullGround.children[4].textContent,/12点→15点｜差 0.00pt／改善 0R・同じ 1R・悪化 0R/);
+ assert.match(fullGround.children[5].textContent,/なし 0.00% → 12点 0.00% → 15点 0.00%/);
+ coreView.setGroundStudyCorrupt(true);
+ await coreView.get('autoFiveProviderCheck').onclick();
+ assert.match(coreView.get('autoFiveProviderStatus').textContent,/安全に比較できませんでした/);
+ assert.equal(coreView.get('autoFiveProviderRaces').children.length,0);
+ coreView.setGroundStudyCorrupt(false);
  assert.equal(coreView.storage.get(FIVE_STORAGE),storedFull);
  assert.equal(coreView.storage.get(STORAGE),ticketBeforeProvider);
  coreView.storage.set(FIVE_STORAGE,originalFive);
