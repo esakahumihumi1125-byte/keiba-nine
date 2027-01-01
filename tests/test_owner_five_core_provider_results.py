@@ -130,6 +130,57 @@ class FiveCoreProviderReviewTests(unittest.TestCase):
         self.assertEqual(result["observedResearchBandExposureCounts"]["recent"]["C"], 2)
         self.assertEqual(result["winnerBandCounts"]["recent"]["C"], 0)
 
+    def test_course_distance_top3_ablation_uses_only_identical_full_fields(self):
+        originals, _ = signed()
+        from owner_five_core_receipts import WEIGHTS, POINTS
+        snap = copy.deepcopy(originals[0])
+        snap["raceRunnerCount"] = snap["observedRunnerCount"] = 4
+        rows = [row(horse=f"{n:02d}", finish=f"{n:02d}") for n in range(1, 5)]
+        for grades, expected_with, delta, counts in (
+            (("S", "S", "S", "C"), 100.0, 25.0, (1, 0, 0)),
+            (("C", "S", "S", "S"), 66.67, -8.33, (0, 0, 1)),
+            (("A", "A", "A", "A"), 75.0, 0.0, (0, 1, 0)),
+        ):
+            with self.subTest(grades=grades):
+                snap["horses"] = []
+                for n, grade in enumerate(grades, 1):
+                    bands = {**dict.fromkeys(WEIGHTS, "B"), "course_distance": grade}
+                    snap["horses"].append({
+                        "number": n, "bands": bands,
+                        "rawThirdPoints": sum(WEIGHTS[k] * POINTS[bands[k]] for k in WEIGHTS),
+                    })
+                before = copy.deepcopy(snap)
+                result = compare_five_core_provider_results(
+                    [snap], list(reversed(rows)), DAY, now=AFTER)
+                self.assertEqual(snap, before)
+                study = result["courseDistanceTop3Research"]
+                self.assertEqual(study["comparedRaceCount"], 1)
+                self.assertEqual(study["courseWeight"], 17)
+                self.assertEqual(study["withoutCourseCapturePercent"], 75.0)
+                self.assertEqual(study["withCourseCapturePercent"], expected_with)
+                self.assertEqual(study["differencePercentagePoints"], delta)
+                self.assertEqual(tuple(study[k] for k in (
+                    "improvedRaceCount", "unchangedRaceCount", "worsenedRaceCount")), counts)
+                self.assertTrue(study["tiesUniform"])
+                self.assertFalse(study["officialJraVerified"])
+                self.assertFalse(study["changesExistingReceipts"])
+                self.assertEqual(study["newProviderRequests"], 0)
+        partial = copy.deepcopy(snap)
+        partial["horses"].pop()
+        partial["observedRunnerCount"] = 3
+        three = copy.deepcopy(partial)
+        three["raceRunnerCount"] = 3
+        for snapshot, outcomes in (
+            (snap, rows[:3]), (partial, rows), (three, rows[:3]),
+            (snap, rows[:3] + [row(horse="04", finish="03")]),
+        ):
+            study = compare_five_core_provider_results(
+                [snapshot], outcomes, DAY, now=AFTER)["courseDistanceTop3Research"]
+            self.assertEqual(study["comparedRaceCount"], 0)
+            self.assertIsNone(study["withoutCourseCapturePercent"])
+            self.assertIsNone(study["withCourseCapturePercent"])
+            self.assertIsNone(study["differencePercentagePoints"])
+
     def test_before_off_or_ambiguous_provider_rows_stay_pending(self):
         originals, _ = signed()
         before = datetime(2099, 4, 12, 0, 0, tzinfo=timezone.utc)
@@ -229,3 +280,4 @@ class FiveCoreProviderReviewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
