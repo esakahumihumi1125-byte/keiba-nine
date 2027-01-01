@@ -55,7 +55,7 @@ from owner_training_source_delivery import observe_training_source_delivery
 from owner_tky_training_index_study import tky_training_index_study
 from owner_tky_arrow_formation_preview import preview_tky_arrow_formations
 from owner_workout_index_order import (
-    workout_index_order, workout_numeric_comparison,
+    workout_index_order, workout_numeric_comparison, workout_single_index_comparison,
     unavailable as unavailable_workout_order,
 )
 from owner_workout_order_receipts import (issue_workout_locks, verify_workout_locks,
@@ -3943,6 +3943,14 @@ def create_app(settings=None):
                         day, now=final_prestart_checked_at)
                 except (CoverageError, ValueError, TypeError, KeyError):
                     logging.warning('KEIBA_WORKOUT_NUMERIC_COMPARISON=unavailable')
+                # Independent partial-index reference; never an input to the
+                # original paired model, saved picks or signed studies.
+                try:
+                    report['workoutSingleIndexComparison'] = workout_single_index_comparison(
+                        programme, entries, training, report, day,
+                        now=final_prestart_checked_at)
+                except (CoverageError, ValueError, TypeError, KeyError):
+                    logging.warning('KEIBA_WORKOUT_SINGLE_INDEX_COMPARISON=unavailable')
                 stage = 'workout_order_locks'
                 try:
                     report['workoutOrderReceipts'] = issue_workout_locks(
