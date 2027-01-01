@@ -80,6 +80,7 @@ from owner_isolated_factor_scores import (
 )
 from owner_seven_factor_coverage import seven_factor_research_coverage
 from owner_score_reference import ScoreReferenceCache, seal_score_memo
+from owner_prestart_material_reference import PrestartMaterialCache
 from owner_comparable_factor_preview import preview_comparable_factor_holds
 from owner_provisional_factor_preview import preview_provisional_seven_factors
 from owner_runner_source_hints import observe_owner_runner_sources
@@ -1339,6 +1340,7 @@ def create_app(settings=None):
         r'[0-9a-fA-F]{7,64}', raw_sha) else 'not-reported'
     release_tag = UI_VERSION + '|' + release_sha
     score_reference = ScoreReferenceCache()
+    prestart_material_reference = PrestartMaterialCache()
     # Independent archive secret, domain-separated; never derive from the login password.
     try:
         score_memo_key = hmac.new(archive_signing_secret(settings).encode('utf-8'),
@@ -2611,7 +2613,12 @@ def create_app(settings=None):
                 delivery['chatAlphaEnabled'] = True
             if settings.get('GITHUB_ACTIONS') != 'true' and sokaku_calendar_configured(settings):
                 delivery['sokakuCalendarEnabled'] = True
-            today = datetime.fromisoformat(_now_in_jst()).date()
+            delivery_now = datetime.fromisoformat(_now_in_jst())
+            today = delivery_now.date()
+            if score_reference_enabled and settings.get('KEIBA_PRESTART_BODY_ENABLED') == '1':
+                prestart_material = prestart_material_reference.read(now=delivery_now)
+                if prestart_material is not None:
+                    delivery['prestartMaterialReference'] = prestart_material
             if (today.weekday() in (5, 6)
                     and settings.get('JRDB_PRIVATE_ENABLED') == '1'
                     and settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
@@ -3313,9 +3320,16 @@ def create_app(settings=None):
                     try:
                         from owner_body_weight_study import issue_body_locks
                         from owner_paddock_study import issue_paddock_locks
+                        study_now = datetime.fromisoformat(_now_in_jst())
+                        # Reuse the existing explicit three reads; keep only anonymous counts.
+                        if score_reference_enabled:
+                            try:
+                                prestart_material_reference.capture(
+                                    programme, entries, prestart, report, now=study_now)
+                            except (ValueError, TypeError, KeyError, ArithmeticError):
+                                prestart_material_reference.clear()
                         key = (archive_signing_secret(settings)
                                if archive_enabled(settings) else password)
-                        study_now = datetime.fromisoformat(_now_in_jst())
                         for field, capture in (
                             ('bodyStudyReceipts', issue_body_locks),
                             ('paddockStudyReceipts', issue_paddock_locks),
@@ -3331,6 +3345,7 @@ def create_app(settings=None):
                 report['paddockStudyReceiptCount'] = len(report['paddockStudyReceipts'])
             except (JRDBError, ProgrammeFormatError, CoverageError,
                     ValueError, KeyError, TypeError):
+                prestart_material_reference.clear()
                 return response('502 Bad Gateway', {
                     'error': '当日の馬体・パドック資料を安全に照合できませんでした。'})
             return response('200 OK', report)

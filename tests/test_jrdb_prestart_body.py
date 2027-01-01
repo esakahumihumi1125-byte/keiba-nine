@@ -205,6 +205,40 @@ class PrestartBodyPrivateEndpointTests(unittest.TestCase):
             self.assertEqual(json.loads(reply['body'])['paddockStudyReceiptCount'],expected)
             self.assertEqual(json.loads(reply['body'])['bodyStudyReceiptCount'],0)
 
+    def test_existing_read_reaches_normal_forecast_without_new_provider_calls(self):
+        from test_owner_body_weight_study import example
+        day='20261101'
+        p,e,body,_=example(day)
+        app=create_app({**SETTINGS,'KEIBA_RENDER_PRIVATE_ONLY':'1',
+                        'KEIBA_RENDER_PREVIEW_ONLY':'0','JRDB_PRIVATE_ENABLED':'1',
+                        'KEIBA_PRESTART_BODY_ENABLED':'1','JRDB_API_KEY':'synthetic','JRDB_AUTH_KEY':'synthetic'})
+        with (patch('private_service._now_in_jst',
+                    return_value='2026-11-01T11:50:00+09:00') as clock,
+              patch('private_service.fetch_race_program',return_value=[]) as a,
+              patch('private_service.normalize_program_rows',return_value=p),
+              patch('private_service.fetch_horse_entries',return_value=e) as b,
+              patch('private_service.fetch_prestart_body',return_value=body) as c):
+            initial=call(app,'/api/owner-preday-forecast')
+            self.assertNotIn('prestartMaterialReference',json.loads(initial['body']))
+            for mock in (a,b,c):
+                mock.assert_not_called()
+            reply=call(app,'/api/jrdb/prestart-body',QUERY_STRING='date='+day)
+            self.assertEqual(reply['status'],'200 OK')
+            projection=call(app,'/api/owner-preday-forecast')
+            self.assertEqual(projection['status'],'200 OK')
+            report=json.loads(projection['body'])['prestartMaterialReference']
+            self.assertEqual(report['races'][0]['counts']['bodyWeight'],4)
+            self.assertEqual(report['races'][0]['counts']['weightChange'],3)
+            self.assertEqual(report['newProviderRequests'],0)
+            self.assertFalse(report['formalScoreReady'])
+            self.assertEqual(call(app,'/api/owner-preday-forecast',auth='')['status'],
+                             '401 Unauthorized')
+            clock.return_value='2026-11-01T12:00:00+09:00'
+            self.assertNotIn('prestartMaterialReference',json.loads(
+                call(app,'/api/owner-preday-forecast')['body']))
+            for mock in (a,b,c):
+                mock.assert_called_once_with(day)
+
     def test_bad_source_is_502_not_partial(self):
         p,e,rows=fixture()
         raw,_,_,_,_=source()
