@@ -210,6 +210,83 @@ class FiveCoreProviderReviewTests(unittest.TestCase):
             self.assertTrue(all(not any(counts.values())
                                 for counts in result["observedResearchBandExposureCounts"].values()))
 
+    def test_pace_ablation_compares_podium_and_winner_on_same_full_fields(self):
+        originals, _ = signed()
+        from owner_five_core_receipts import WEIGHTS, POINTS
+
+        def snapshot(grades, race=1):
+            snap = copy.deepcopy(originals[0])
+            snap["race"] = race
+            snap["raceRunnerCount"] = snap["observedRunnerCount"] = len(grades)
+            snap["horses"] = []
+            for n, grade in enumerate(grades, 1):
+                bands = {**dict.fromkeys(WEIGHTS, "B"), "pace": grade}
+                snap["horses"].append({
+                    "number": n, "bands": bands,
+                    "rawThirdPoints": sum(WEIGHTS[k] * POINTS[bands[k]] for k in WEIGHTS),
+                })
+            return snap
+
+        def outcomes(n, race=1):
+            return [row(race=f"{race:02d}", horse=f"{i:02d}", finish=f"{i:02d}")
+                    for i in range(1, n + 1)]
+
+        for grades, expected_podium, expected_winner, pc, wc in (
+            (("S", "S", "S", "C"), 100.0, 100.0, (1, 0, 0), (1, 0, 0)),
+            (("C", "S", "S", "S"), 66.67, 0.0, (0, 0, 1), (0, 0, 1)),
+            (("S", "S", "C", "S"), 66.67, 100.0, (0, 0, 1), (1, 0, 0)),
+            (("A", "A", "A", "A"), 75.0, 75.0, (0, 1, 0), (0, 1, 0)),
+        ):
+            with self.subTest(grades=grades):
+                snap = snapshot(grades)
+                before = copy.deepcopy(snap)
+                result = compare_five_core_provider_results(
+                    [snap], outcomes(4)[::-1], DAY, now=AFTER)
+                self.assertEqual(snap, before)
+                study = result["paceTop3Research"]
+                self.assertEqual(study["comparedRaceCount"], 1)
+                self.assertEqual(study["paceWeight"], 17)
+                self.assertEqual(study["comparedRaceCount"],
+                                 result["courseDistanceTop3Research"]["comparedRaceCount"])
+                for key, expected, counts in (("podiumCapture", expected_podium, pc),
+                                               ("winnerInTop3", expected_winner, wc)):
+                    metric = study[key]
+                    self.assertEqual(metric["withoutPacePercent"], 75.0)
+                    self.assertEqual(metric["withPacePercent"], expected)
+                    self.assertAlmostEqual(metric["differencePercentagePoints"],
+                                           expected - 75.0, places=2)
+                    self.assertEqual(tuple(metric[k] for k in (
+                        "improvedRaceCount", "unchangedRaceCount", "worsenedRaceCount")), counts)
+                self.assertTrue(study["tiesUniform"])
+                self.assertFalse(study["officialJraVerified"])
+                self.assertFalse(study["changesExistingReceipts"])
+                self.assertEqual(study["newProviderRequests"], 0)
+
+        # Two races, including an exact tie at the selection boundary.
+        first = snapshot(("S", "S", "S", "C"))
+        second = snapshot(("S", "B", "B", "B", "B"), race=2)
+        result = compare_five_core_provider_results(
+            [first, second], outcomes(4) + outcomes(5, race=2),
+            DAY, now=AFTER)["paceTop3Research"]
+        self.assertEqual(result["comparedRaceCount"], 2)
+        self.assertEqual(result["podiumCapture"]["withoutPacePercent"], 67.5)
+        self.assertEqual(result["podiumCapture"]["withPacePercent"], 83.33)
+        self.assertEqual(result["winnerInTop3"]["withPacePercent"], 100.0)
+
+        partial = copy.deepcopy(first)
+        partial["horses"].pop()
+        partial["observedRunnerCount"] = 3
+        for snap, rows in ((first, outcomes(3)), (partial, outcomes(4)),
+                           (snapshot(("S", "S", "S")), outcomes(3)),
+                           (first, outcomes(3) + [row(horse="04", finish="03")])):
+            study = compare_five_core_provider_results(
+                [snap], rows, DAY, now=AFTER)["paceTop3Research"]
+            self.assertEqual(study["comparedRaceCount"], 0)
+            for metric in (study["podiumCapture"], study["winnerInTop3"]):
+                self.assertIsNone(metric["withoutPacePercent"])
+                self.assertIsNone(metric["withPacePercent"])
+                self.assertIsNone(metric["differencePercentagePoints"])
+
     def test_invalid_identity_and_unsigned_schema_are_rejected(self):
         originals, _ = signed()
         for bad in (
@@ -280,4 +357,5 @@ class FiveCoreProviderReviewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 
