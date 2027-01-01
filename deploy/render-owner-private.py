@@ -62,3 +62,22 @@ capture_output = False
 forwarded_allow_ips = "*"
 secure_scheme_headers = {"X-FORWARDED-PROTO": "https"}
 wsgi_app = "private_service:create_app()"
+
+# The private web worker already has the owner-approved archive settings.
+# This optional background task never provisions new services or reads JRDB.
+# It runs only while this web worker exists; free Render sleep is unchanged.
+def post_worker_init(worker):
+    # An unavailable optional background job must not stop the owner UI.
+    try:
+        from owner_background_prestart_archive import start_background_archive
+        worker.owner_prestart_archive_handle = start_background_archive(dict(os.environ))
+    except Exception:
+        import logging
+        logging.warning("ARC_OWNER_BACKGROUND_ARCHIVE status=start_failed")
+
+
+def worker_exit(server, worker):
+    handle = getattr(worker, "owner_prestart_archive_handle", None)
+    if handle is not None:
+        from owner_background_prestart_archive import stop_background_archive
+        stop_background_archive(handle)
