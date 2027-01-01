@@ -276,7 +276,7 @@ def output_path(report_dir, target):
     return Path(report_dir)/f"ARC_RACE_OPPONENT_{target.isoformat()}.json"
 
 
-def process(api, archives, report_dir, cache, now=None, log=lambda s:None, clock=now_jst):
+def process(api, archives, report_dir, cache, now=None, log=lambda s:None, clock=now_jst, study=None):
     now=now or clock()
     histories={}
     for target in targets(now):
@@ -303,6 +303,14 @@ def process(api, archives, report_dir, cache, now=None, log=lambda s:None, clock
             history_key=(target.year,through)
             if history_key not in histories:
                 histories[history_key]=current_history(api,cache,target.year,through,now.date()) if through.year==target.year else {k:[] for k in REQUIRED_LOCAL}
+            if study is not None:
+                # Reuse already-read historical rows only, even if this day's
+                # new reference cannot subsequently be built.
+                try:
+                    compared=study.compare(target.year,histories[history_key],clock())
+                    if compared:log(f"PROSPECTIVE_COMPARED {compared}")
+                except (ValueError,AuditError,OSError,TypeError,KeyError,ArithmeticError):
+                    log("PROSPECTIVE_RESULT_HOLD")
             encoded=build_report(target,programs,entries,{target.year-1:archive_sources(archives,target.year-1),target.year:histories[history_key]},through)
             if not before_first_start(programs,target,clock()):
                 log(f"{target} STARTED_DURING_BUILD");continue
@@ -311,6 +319,14 @@ def process(api, archives, report_dir, cache, now=None, log=lambda s:None, clock
             except FileExistsError:
                 log(f"{target} EXISTS_UNCHANGED");continue
             log(f"{target} CREATED")
+            if study is not None:
+                try:
+                    count=study.capture(target,programs,entries,encoded,clock())
+                    if count:log(f"PROSPECTIVE_LOCKED {count}")
+                except (ValueError,AuditError,OSError,TypeError,KeyError,ArithmeticError):
+                    # The pre-existing reference export remains usable; a
+                    # failed study lock is never treated as a frozen forecast.
+                    log("PROSPECTIVE_CAPTURE_HOLD")
         except Hold as e:
             code=str(e)
             log(f"{target} {code}")
@@ -364,6 +380,32 @@ def slot(now):
     return now.date().isoformat()+("-AM" if now.hour<12 else "-PM" if now.hour<19 else "-EVE")
 
 
+def open_study(root):
+    from owner_jrdb_prospective import Study
+    root=Path(root)/"prospective"
+    keypath=root/"key.dpapi"
+    if not keypath.exists():
+        if any((root/"locks").glob("*.json")) or any((root/"results").glob("*/*.json")):
+            raise Hold("PROSPECTIVE_KEY_MISSING")
+        try:
+            atomic_write(keypath,protect_windows(os.urandom(32)),exclusive=True)
+        except FileExistsError:
+            pass
+    return Study(root,protect_windows(keypath.read_bytes(),True),atomic_write)
+
+
+def review_local_study(study,folder,log=lambda s:None):
+    # Only already-authorized annual files, no API. Skip years that have not
+    # yet been downloaded. At most the pending years are scanned.
+    years=sorted({date.fromisoformat(r["payload"]["date"]).year for r in study.pending()})
+    for year in years:
+        if not all((Path(folder)/f"{s}_{year}.parquet").is_file()
+                   and not (Path(folder)/f"{s}_{year}.parquet").is_symlink() for s in REQUIRED_LOCAL):
+            continue
+        n=study.compare(year,archive_sources(folder,year),now_jst())
+        if n:log(f"PROSPECTIVE_COMPARED {n}")
+
+
 def run_job(root, *, manual=False):
     root=Path(root);cfg=load_json(root/"config.json")
     if not isinstance(cfg,dict) or cfg.get("enabled") is not True:
@@ -384,10 +426,16 @@ def run_job(root, *, manual=False):
             if not manual and old.get("slot")==slot(now):
                 return 0
             atomic_write(root/"attempt.json",json_bytes({"slot":slot(now)}))
+            study=None
+            try:
+                study=open_study(root)
+                review_local_study(study,Path(cfg["archive_dir"]),lambda s:log_line(root,s))
+            except (Hold,AuditError,OSError,ValueError,TypeError,KeyError,ArithmeticError,ImportError):
+                log_line(root,"PROSPECTIVE_LOCAL_HOLD")
             keys=json.loads(protect_windows((root/"keys.dpapi").read_bytes(),True))
             api=API(keys,root/"api_budget.json")
             process(api,Path(cfg["archive_dir"]),Path(cfg["report_dir"]),root/"history",now,
-                    log=lambda s:log_line(root,s))
+                    log=lambda s:log_line(root,s),study=study)
         except (Hold,OSError,ValueError,TypeError,KeyError):
             log_line(root,"LOCAL_SETUP_OR_API_HOLD")
             return 2
@@ -483,7 +531,7 @@ def print_status(root):
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode",choices=["install","run","now","status","stop"])
+    parser.add_argument("mode",choices=["install","run","now","status","stop","study"])
     args=parser.parse_args(argv)
     root=base_dir()
     try:
@@ -494,6 +542,15 @@ def main(argv=None):
             return result
         if args.mode=="status":
             print_status(root);return 0
+        if args.mode=="study":
+            from owner_jrdb_prospective import show
+            cfg=load_json(root/"config.json")
+            if not isinstance(cfg,dict) or not isinstance(cfg.get("archive_dir"),str):
+                raise Hold("PROSPECTIVE_SETUP_REQUIRED")
+            study=open_study(root)
+            review_local_study(study,Path(cfg["archive_dir"]))
+            show(study.summary())
+            return 0
         cfg=load_json(root/"config.json") or {}
         cfg["enabled"]=False
         atomic_write(root/"config.json",json_bytes(cfg))
@@ -501,7 +558,7 @@ def main(argv=None):
         (root/"keys.dpapi").unlink(missing_ok=True)
         print("自動取得を停止し、PC内の暗号化キーを削除しました。JSONと年別資料は保持。")
         return 0
-    except (Hold,KeyboardInterrupt,EOFError,OSError,ValueError,ImportError):
+    except (Hold,KeyboardInterrupt,EOFError,OSError,ValueError,ImportError,TypeError,KeyError,ArithmeticError):
         if args.mode=="run":log_line(root,"LOCAL_SETUP_HOLD")
         else:print("処理を保留しました。フォルダ・Python・契約設定を確認してください。キーは送信しないでください。")
         return 2
