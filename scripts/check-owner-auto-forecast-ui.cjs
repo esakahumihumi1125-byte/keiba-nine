@@ -141,6 +141,21 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
  missing.automaticFactorScores.races[0].horses[0].factors.rotation=
   {score:null,points:null,grade:'未評価',weight:1,reason:'previous_date_missing'};
  assert.equal(check(missing).horses[0].factors.rotation.points,null);
+ for(const [reason,score,points,grade] of [
+  ['rotation_reference_14_56',80,.8,'A'],
+  ['rotation_reference_7_90',65,.65,'B'],
+  ['rotation_reference_outside',50,.5,'C']
+ ]){
+  const reference=structuredClone(data);
+  reference.automaticFactorScores.races[0].horses[0].factors.rotation={score,points,grade,weight:1,reason};
+  assert.equal(check(reference).horses[0].factors.rotation.reason,reason);
+ }
+ const conflict=structuredClone(missing);
+ conflict.automaticFactorScores.races[0].horses[0].factors.rotation.reason='previous_date_crossfeed_conflict';
+ assert.equal(check(conflict).horses[0].factors.rotation.points,null);
+ const conflictScored=structuredClone(data);
+ conflictScored.automaticFactorScores.races[0].horses[0].factors.rotation.reason='previous_date_crossfeed_conflict';
+ assert.equal(check(conflictScored),null);
  missing.automaticFactorScores.races[0].horses[1].factors.ground=
   {score:null,points:null,grade:'未評価',weight:12,reason:'ground_good_not_scored'};
  assert.equal(check(missing).horses[1].factors.ground.points,null);

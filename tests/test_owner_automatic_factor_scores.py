@@ -229,6 +229,74 @@ class AutomaticFactorTests(unittest.TestCase):
             with self.assertRaises(CoverageError):
                 self.score(data)
 
+    def test_rotation_can_reuse_existing_dated_entry_references(self):
+        data = fixture()
+        def set_refs(entry, dates):
+            for i in range(1, 6):
+                entry[f'lastrace_resultkey{i}'] = (
+                    '12345678' + dates[i-1] if i <= len(dates) else None)
+        # No /tze row, a row with empty dates, and a different valid
+        # interval. This is date-only research, not a fake recent finish.
+        set_refs(data[1][0], ['20261031', '20260920'])
+        set_refs(data[1][1], ['20261112'])
+        set_refs(data[1][2], ['20260801'])
+        data[2].pop(0)
+        data[2][0]['race_back_1_racedate'] = '00000000'
+        data[2][1]['race_back_1_racedate'] = None
+        before = copy.deepcopy(data)
+        out = self.score(data)
+        rotations = [h['factors']['rotation'] for h in out['races'][0]['horses']]
+        self.assertEqual([r['points'] for r in rotations], [.8, .65, .5, .8])
+        self.assertEqual([r['reason'] for r in rotations], [
+            'rotation_reference_14_56', 'rotation_reference_7_90',
+            'rotation_reference_outside', 'rotation_14_56'])
+        self.assertEqual(out['newProviderRequests'], 0)
+        self.assertFalse(out['officialJraVerified'])
+        self.assertFalse(out['modelCalibrated'])
+        self.assertEqual(data, before)
+        for value in ('20261031', '20260920', '20261112', '20260801', 'lastrace_resultkey'):
+            self.assertNotIn(value, json.dumps(out))
+
+    def test_rotation_reference_fallback_never_resolves_unknown_or_conflicting_dates(self):
+        def with_reference():
+            data = fixture()
+            entry = data[1][0]
+            for i in range(1, 6):
+                entry[f'lastrace_resultkey{i}'] = None
+            entry['lastrace_resultkey1'] = '1234567820261031'
+            data[2][0]['race_back_1_racedate'] = None
+            return data
+        for mutate in (
+            lambda e: e.pop('lastrace_resultkey5'),
+            lambda e: e.update(lastrace_resultkey1=None),
+            lambda e: e.update(lastrace_resultkey1='12345678', lastrace_racekey1='12345678'),
+            lambda e: e.update(lastrace_resultkey1='1234567820261121'),
+            lambda e: e.update(lastrace_resultkey1='1234567820260230'),
+            lambda e: e.update(lastrace_resultkey2='1234567820261031'),
+            lambda e: e.update(lastrace_resultkey2='1234567820261110'),
+            lambda e: e.update(lastrace_resultkey3='1234567820261001'),
+        ):
+            data = with_reference()
+            mutate(data[1][0])
+            rot = self.score(data)['races'][0]['horses'][0]['factors']['rotation']
+            self.assertIsNone(rot['points'])
+            self.assertEqual(rot['reason'], 'previous_date_missing')
+        data = with_reference()
+        data[2][0]['race_back_2_racedate'] = '20261001'
+        rot = self.score(data)['races'][0]['horses'][0]['factors']['rotation']
+        self.assertIsNone(rot['points'])
+        self.assertEqual(rot['reason'], 'previous_date_missing')
+        data[2][0]['race_back_1_racedate'] = '20261112'
+        rot = self.score(data)['races'][0]['horses'][0]['factors']['rotation']
+        self.assertIsNone(rot['points'])
+        self.assertEqual(rot['reason'], 'previous_date_crossfeed_conflict')
+        data[2][0]['race_back_1_racedate'] = '20261031'
+        rot = self.score(data)['races'][0]['horses'][0]['factors']['rotation']
+        self.assertEqual(rot['reason'], 'rotation_14_56')
+        self.assertEqual(rot['points'], .8)
+        expired = self.score(data, now=datetime.fromisoformat('2026-11-21T10:00:00+09:00'))
+        self.assertEqual(expired['races'][0]['horses'], [])
+
     def test_missing_style_withholds_pace_for_whole_race(self):
         data = fixture()
         data[1][0]['foottype_cd'] = None
@@ -405,3 +473,4 @@ class AutomaticFactorTests(unittest.TestCase):
 
 
 if __name__ == '__main__': unittest.main()
+

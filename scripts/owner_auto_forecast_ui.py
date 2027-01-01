@@ -1710,6 +1710,10 @@ const AUTO_FACTOR_REASONS=Object.freeze({
  rotation_14_56:'前走から14〜56日：間隔を80/100とする仮説',
  rotation_7_90:'前走から7〜90日（14〜56日以外）：65/100とする仮説',
  rotation_outside:'前走から7日未満または90日超：50/100とする仮説',
+ rotation_reference_14_56:'前走参照日から14〜56日：出走馬資料で補完した80/100の研究値（実出走未照合）',
+ rotation_reference_7_90:'前走参照日から7〜90日（14〜56日以外）：出走馬資料で補完した65/100の研究値（実出走未照合）',
+ rotation_reference_outside:'前走参照日から7日未満または90日超：出走馬資料で補完した50/100の研究値（実出走未照合）',
+ previous_date_crossfeed_conflict:'近走資料と出走馬資料の前走参照日が不一致のためローテのみ未評価',
  previous_date_missing:'前走日が未確認。新馬も0点にしません',
  previous_date_order_conflict:'過去走の日付順に矛盾があるためローテのみ未評価',
  course_context_missing:'芝・ダートまたは距離の情報不足。障害戦は研究対象外',
@@ -1767,14 +1771,15 @@ function automaticFactorRace(data,day,race){
   course_distance:['distance_only_versatile','distance_only_match','distance_only_adjacent','distance_only_far'],
   ground:['ground_soft_mudder_1','ground_soft_mudder_2','ground_soft_mudder_3'],
   jockey_stable:['staff_relative_midrank'],
-  rotation:['rotation_14_56','rotation_7_90','rotation_outside']
+  rotation:['rotation_14_56','rotation_7_90','rotation_outside',
+   'rotation_reference_14_56','rotation_reference_7_90','rotation_reference_outside']
  };
  const missingReasons={
   pace:['styles_missing','pace_course_unsupported','pace_course_context_missing'],
   course_distance:['course_context_missing','distance_code_missing'],
   ground:['ground_going_unknown','ground_source_after_cutoff','ground_good_not_scored','ground_mudder_code_missing'],
   jockey_stable:['staff_missing'],
-  rotation:['previous_date_missing','previous_date_order_conflict']
+  rotation:['previous_date_missing','previous_date_order_conflict','previous_date_crossfeed_conflict']
  };
  let commonPaceReason=null;
  for(const h of row.horses){
