@@ -17,6 +17,7 @@ class FactorReadinessTests(unittest.TestCase):
         self.assertEqual(JS.count('paintFactorReadiness(day);'), 2)
         self.assertIn('appendFactorBounds(details,active,frameField);', JS)
         self.assertIn('appendFactorMaterials(details,info);', JS)
+        self.assertIn('appendFactorPointBreakdown(details,info,frameField,key);', JS)
         for forbidden in ('fetch(', 'localStorage', 'sessionStorage', 'XMLHttpRequest', 'sendBeacon'):
             self.assertNotIn(forbidden, JS_BLOCK)
 
@@ -40,7 +41,7 @@ const markRows=[
  {track:'京都',race:1,time:'09:50',field:4,referenceAvailable:true,preview:{}},
  {track:'京都',race:2,time:'13:30',field:4,referenceAvailable:false,preview:null}];
 const usableMarkReport=d=>d===day?{races:markRows}:null;
-const element=(tag,text='')=>({tag,textContent:String(text),children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x}});
+const element=(tag,text='')=>({tag,textContent:String(text),children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x},setAttribute(k,v){this[k]=v}});
 const ids={};const $=id=>ids[id]||(ids[id]=element(id));
 const auditTable=(headers,rows)=>({headers,rows});
 const numberChip=n=>element('span',n);
@@ -78,6 +79,39 @@ assert.match($('fpFactorReadinessSummary').textContent,/1Rに参考点/);
 assert.deepEqual($('fpFactorReadinessBody').children[1].rows.find(r=>r[0]==='血統'),['血統','5.71','資料未対応','資料未対応']);
 assert.deepEqual($('fpFactorReadinessBody').children[4].rows[0],['血統','1/1R・4/4頭','0/1R・0/4頭']);
 assert.equal(JSON.stringify(scoreReport),original);
+const detailed=JSON.parse(JSON.stringify(doc));
+detailed.preday.races[0].factorPoints=[[500,0],[600,0],[700,0],[800,0]];
+detailed.daytime.races[0].factorPoints=[[400,100],[500,100],[600,100],[700,100]];
+for(const bad of [null,[],[[500,0],[600,0],[700,0],[800,1.5]],
+ [[500,0],[600,0],[700,0],[800,10]],
+ [[500,0],[600,0],[700,0],[900,-100]],
+ [[500,0],[600,0],[700,0],[800,0,0]]]){
+ const invalid=JSON.parse(JSON.stringify(detailed));invalid.preday.races[0].factorPoints=bad;
+ assert.throws(()=>validateScoreReference(invalid,day));
+}
+validateScoreReference(detailed,day);
+const paired={preday:detailed.preday.races[0],daytime:detailed.daytime.races[0]};
+const factors=factorPointRows(paired,1);
+assert.deepEqual(factors.find(r=>r[0]==='調教'),['調教','28.57','5.00','4.00','-1.00']);
+assert.deepEqual(factors.find(r=>r[0]==='近走'),['近走','2.86','0.00','未評価','—']);
+assert.deepEqual(factors.find(r=>r[0]==='血統'),['血統','5.71','未評価','未評価','—']);
+const memoOnly=factorPointRows({preday:doc.preday.races[0],daytime:paired.daytime},1);
+assert.deepEqual(memoOnly.find(r=>r[0]==='調教'),['調教','28.57','内訳なし','4.00','—']);
+const horseHost=element('div');
+appendFactorPointBreakdown(horseHost,paired,4,day+'|中山|1');
+const selector=horseHost.children[0].children[2].children[0];
+assert.equal(selector.children.length,4);
+const tableHost=horseHost.children[0].children[3];
+assert.deepEqual(tableHost.children[0].rows.find(r=>r[0]==='調教'),factors.find(r=>r[0]==='調教'));
+selector.value='4';selector.onchange();
+assert.deepEqual(tableHost.children[0].rows.find(r=>r[0]==='調教'),['調教','28.57','8.00','7.00','-1.00']);
+horseHost.children[0].open=true;horseHost.children[0].ontoggle();
+const refreshed=element('div');appendFactorPointBreakdown(refreshed,paired,4,day+'|中山|1');
+assert.equal(refreshed.children[0].open,true);
+assert.equal(refreshed.children[0].children[2].children[0].value,'4');
+const absent=element('div');
+appendFactorPointBreakdown(absent,{preday:doc.preday.races[0],daytime:doc.daytime.races[0]},4);
+assert.equal(absent.children.length,0);
 assert.equal(factorDayCoverage('2027-01-02').matched,0);
 markState='stale';assert.equal(check().matched,0);assert.equal(check().eligible,0);
 markState='fresh';scoreChecked=now-120000;assert.equal(check().matched,0);
