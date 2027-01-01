@@ -20,6 +20,7 @@ from owner_jrdb_history_candidates import (
 )
 from owner_jrdb_opponent_signal import _adjust, _form, _prior
 from owner_jrdb_opponent_stability import stability_report, markdown as stability_markdown
+from owner_jrdb_condition_diagnostics import ConditionDiagnostics, markdown as condition_markdown
 from owner_jrdb_top3_validation import METRICS, _add, _counts, _finish, _observe
 
 OPPONENT = "opponent"
@@ -36,17 +37,28 @@ def _new():
             "common":{m:_counts() for m in METHODS}}
 
 
-def _record(bucket, rows, n):
+def _record(bucket, rows, n, *, diagnostic=None, year=None, course=None):
     # On the common cohort, every method must have paired scores for every
     # runner. Do not compare improvement estimates from distinct populations.
     complete = n>=4 and len(rows)==n and all(
         all(None not in scores[m] for m in METHODS) for scores,_ in rows)
+    paired = {}
     for method in METHODS:
-        _observe(bucket["available"][method],rows,n,method)
+        available = bucket["available"][method]
+        if diagnostic is not None and method != OPPONENT:
+            before = (available["compared"], available["base"]["top3_recall"],
+                      available["changed"]["top3_recall"])
+        _observe(available,rows,n,method)
         _observe(bucket["common"][method],rows if complete else [],n,method)
+        if diagnostic is not None and method != OPPONENT:
+            after = (available["compared"], available["base"]["top3_recall"],
+                     available["changed"]["top3_recall"])
+            paired[method] = tuple(a-b for a,b in zip(after,before))
+    if diagnostic is not None:
+        diagnostic.observe(year,course,n,paired,common=complete)
 
 
-def _run_year(year,sources,histories,lineage,draws,weights,months=None,daily=None):
+def _run_year(year,sources,histories,lineage,draws,weights,months=None,daily=None,diagnostic=None):
     groups=_group(year,sources)
     by_day=defaultdict(list)
     for identity,programme,entries,late in _eligible(groups):
@@ -94,7 +106,7 @@ def _run_year(year,sources,histories,lineage,draws,weights,months=None,daily=Non
                 pending.append((identity,horse,blood_keys,dk,wk,
                                 (today,course,raw,adjusted,None,weight),residual))
             if months is not None:
-                _record(months[today.month],rows,len(field))
+                _record(months[today.month],rows,len(field), diagnostic=diagnostic, year=year, course=course)
         if daily is not None:
             daily[today]=(primary["compared"]-before_n,
                           primary["changed"]["top3_recall"]-primary["base"]["top3_recall"]-before_delta)
@@ -161,10 +173,11 @@ def report(factory,years=(2022,2023,2024)):
     _run_year(2021,factory(2021),histories,lineage,draws,weights)
     monthly={}
     daily={}
+    diagnostic=ConditionDiagnostics(years)
     for year in years:
         months=defaultdict(_new)
         daily[year]={}
-        _run_year(year,factory(year),histories,lineage,draws,weights,months,daily[year])
+        _run_year(year,factory(year),histories,lineage,draws,weights,months,daily[year],diagnostic)
         monthly[year]=months
     annual={y:_combine(ms.values()) for y,ms in monthly.items()}
     for y,bucket in annual.items():
@@ -187,6 +200,7 @@ def report(factory,years=(2022,2023,2024)):
         "pooled":_summary(_combine(annual.values())),
         "primary":OPPONENT,"reference_screen":_primary_screen(earlier),
         "opponent_stability":robust,
+        "condition_diagnostics":diagnostic.summarize(annual),
         "all_year_screen":month_screen,"opponent_combined_screen":combined_screen,
         "optional_archive_years_not_used":[y for y in (2025,2026) if y not in years],
         "strictly_earlier_dates":True,"future_holdout":False,
@@ -243,6 +257,7 @@ def markdown(r):
     for m in METHODS:
         lines.append(_row(LABELS[m],r["pooled"]["common"][m]))
     lines.extend(stability_markdown(r["opponent_stability"]))
+    lines.extend(condition_markdown(r["condition_diagnostics"]))
     lines.append("月次・週次の両条件による判定: "+r["opponent_combined_screen"])
     rng=r["all_year_screen"]["omitted_month_range_pp"]
     lines += ["相手補正・1か月除外差pt: "+("〜".join(_pp(v) for v in rng) if rng else "資料不足"),
