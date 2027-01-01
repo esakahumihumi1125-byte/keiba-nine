@@ -1,6 +1,22 @@
 'use strict';
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const js=fs.readFileSync('/tmp/keiba-owner-preday-forecast.js','utf8');
+// Year-start calendar exception uses JST dates and does not affect other years.
+{
+ const dateHelpers=js.slice(js.indexOf('function isNewYearClosed('),js.indexOf('function readOnlySelection('));
+ const archiveHelper=js.slice(js.indexOf('function archiveCandidateDay('),js.indexOf('async function loadArchivedResearch79('));
+ const fixture={today:'2027-01-01',current:null,requestedDay:null};
+ const context=vm.createContext(fixture);
+ vm.runInContext('function todayJst(){return today;}\n'+dateHelpers+'\n'+archiveHelper,context);
+ for(const [day,expected] of [['2027-01-01','2027-01-04'],['2027-01-02','2027-01-04'],['2027-01-03','2027-01-04'],['2027-01-04','2027-01-04'],['2027-01-05','2027-01-05'],['2027-01-06','2027-01-09'],['2028-01-01','2028-01-01']]){
+  fixture.today=day;
+  assert.equal(vm.runInContext('archiveCandidateDay()',context),expected);
+ }
+ fixture.today='2027-01-01';fixture.current={date:'2027-01-02'};
+ assert.equal(vm.runInContext('hasDisplayForecast()',context),false);
+ fixture.current={date:'2027-01-04'};
+ assert.equal(vm.runInContext('hasDisplayForecast()',context),true);
+}
 const frameForHorse=vm.runInNewContext(js.slice(js.indexOf('function frameForHorse('),js.indexOf('function numberChip('))+';frameForHorse');
 // Explicit independent expected values, including the outer triple frames.
 const framesByField={
