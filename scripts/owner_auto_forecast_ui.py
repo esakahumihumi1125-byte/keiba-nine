@@ -11095,6 +11095,44 @@ $('autoFiveProviderCheck').onclick=async()=>{
    detail.append(dom('p','同点境界は均等選択の期待値。旧署名記録の評価帯を使用し、他4項目は固定。JRDB暫定結果のみで正式採点・予想精度・収益の証明ではありません。','muted'));
    cards.push(detail);
   }
+  // Fixed 17-point pace ablation on the identical prestart five-factor sample.
+  const pace=result.paceTop3Research;
+  if(pace!==undefined){
+   const n=pace?.comparedRaceCount;
+   if(!pace||pace.version!=='owner-pace-top3-ablation-1'||
+      !paired||!course||!Number.isInteger(n)||n<0||n>paired.raceCount||
+      n!==course.comparedRaceCount||pace.paceWeight!==17||
+      pace.tiesUniform!==true||pace.sameFullRaceSample!==true||
+      pace.officialJraVerified!==false||pace.modelCalibrated!==false||
+      pace.researchOnly!==true||pace.resultsSigned!==false||
+      pace.newProviderRequests!==0||pace.changesExistingReceipts!==false)
+     throw Error('展開・脚質の上位3頭比較の母数不一致');
+   const detail=dom('details');
+   detail.append(dom('summary','展開・脚質17点の上位3頭比較（研究用）'));
+   detail.append(dom('p','コース距離比較と同じ、全頭の発走前評価・暫定全着順が揃った4頭以上の '+n+'R。','muted'));
+   for(const [key,label] of [['podiumCapture','実上位3頭の平均捕捉率'],
+                             ['winnerInTop3','実1着を上位3頭に含む割合']]){
+    const m=pace[key];
+    const counts=[m?.improvedRaceCount,m?.unchangedRaceCount,m?.worsenedRaceCount];
+    const rates=[m?.withoutPacePercent,m?.withPacePercent];
+    const diff=m?.differencePercentagePoints;
+    if(!m||counts.some(v=>!Number.isInteger(v)||v<0)||
+       counts.reduce((a,b)=>a+b,0)!==n||
+       (n===0?rates.some(v=>v!==null)||diff!==null:
+        rates.some(v=>!Number.isFinite(v)||v<0||v>100)||
+        !Number.isFinite(diff)||Math.abs(diff)>100||
+        Math.abs(rates[1]-rates[0]-diff)>0.011)||
+       (key==='podiumCapture'&&rates[1]!==course.withCourseCapturePercent))
+      throw Error('展開・脚質の上位3頭比較の集計不一致');
+    if(n){
+     detail.append(dom('p',label+'｜17点なし '+rates[0].toFixed(2)+'% → あり '+
+      rates[1].toFixed(2)+'%｜差 '+(diff>0?'+':'')+diff.toFixed(2)+'pt','muted'));
+     detail.append(dom('p','改善 '+counts[0]+'R／同じ '+counts[1]+'R／悪化 '+counts[2]+'R','muted'));
+    }else detail.append(dom('p',label+'：比較可能な全頭資料なし・未集計。','muted'));
+   }
+   detail.append(dom('p','同点境界は均等選択の期待値。旧署名記録の評価帯から他4項目を固定して検証するもので、実際の展開や脚質の因果効果・正式予想精度を証明するものではありません。JRDB暫定結果のみ。','muted'));
+   cards.push(detail);
+  }
   $('autoFiveProviderRaces').replaceChildren(...cards);
   $('autoFiveProviderStatus').textContent=
    'JRDB暫定着順を観測 '+result.observedRaceCount+'/'+result.raceCount+

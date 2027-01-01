@@ -1707,7 +1707,7 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   historicalTrainingResponse=trainingHistorical(),historicalTrainingOk=true,
   configured=true,connectionOK=true,connectionCount=1,
   receiptVerificationOk=true,coreVerificationOk=true,
-  coreProviderCorrupt=false,fiveExposureCorrupt=false,courseStudyCorrupt=false,
+  coreProviderCorrupt=false,fiveExposureCorrupt=false,courseStudyCorrupt=false,paceStudyCorrupt=false,
   archiveReady=false,archiveCorrupt=false,workoutCrossCorrupt=false,
   autoDraftOk=true,autoDraftNonJson=null,autoDraftNetworkFailure=false,
   officialPdfLinks=[{track:'東京',
@@ -2197,6 +2197,15 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
    const exposures=Object.fromEntries(keys.map(k=>[k,{S:0,A:0,B:0,C:0}]));
    for(const h of snap.horses)for(const k of keys)exposures[k][h.bands[k]]++;
    if(fiveExposureCorrupt)exposures.training.S++;
+   // Full-field fixture: horse 1 wins but pace ranks it last, all else equal.
+   const full=snap.raceRunnerCount===4&&snap.horses.length===4;
+   const n=full?1:0;
+   const paceMetric=(metric)=>({
+    withoutPacePercent:full?75:null,
+    withPacePercent:full?(metric==='winner'?0:66.67):null,
+    differencePercentagePoints:full?(metric==='winner'?-75:-8.33):null,
+    improvedRaceCount:0,unchangedRaceCount:0,worsenedRaceCount:n
+   });
    return {ok:true,json:async()=>({
     version:'owner-five-core-provider-observation-1',
     date:args.date,sourceKind:'jrdb-tse-unverified-five-core-observation',
@@ -2206,7 +2215,7 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
      providerStatus:i===0?'podium_observed':'pending',
      observedPodiumNumbers:i===0?[first.number,2,3]:null,
      scoredRunnerCount:receipt.snapshot.horses.length,
-     winnerStudyScore85:i===0?first.rawThirdPoints/3:null,
+     winnerStudyScore85:i===0?Math.round(first.rawThirdPoints*100/3)/100:null,
      winnerStudyBands:i===0?structuredClone(first.bands):null,
      studiedWinnerObserved:i===0?true:null,
      officialVerified:coreProviderCorrupt?true:false,
@@ -2217,20 +2226,31 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
     winnerBandCounts:counts,observedResearchBandExposureCounts:exposures,
     pairedFactorResearch:{
      version:'owner-fixed-factor-pair-comparison-1',
-     raceCount:0,runnerCount:0,pairCount:0,
+     raceCount:n,runnerCount:4*n,pairCount:6*n,
      weights:{training:30,recent:3,course_distance:17,pace:17,ground:12},
      models:Object.fromEntries(['training_only','current_five','without_training',
       'without_recent','without_course_distance','without_pace','without_ground']
-      .map(k=>[k,{concordant:0,discordant:0,tied:0}])),
+      .map(k=>[k,{concordant:0,
+       discordant:full&&!['training_only','without_pace'].includes(k)?3:0,
+       tied:full?(['training_only','without_pace'].includes(k)?6:3):0}])),
      sameFullRaceSample:true,tiesKeptSeparate:true,officialJraVerified:false,
      modelCalibrated:false,changesExistingReceipts:false,newProviderRequests:0
     },
     courseDistanceTop3Research:{
-     version:'owner-course-distance-top3-ablation-1',comparedRaceCount:0,
-     improvedRaceCount:0,unchangedRaceCount:0,worsenedRaceCount:0,
-     withoutCourseCapturePercent:courseStudyCorrupt?0:null,
-     withCourseCapturePercent:null,differencePercentagePoints:null,
+     version:'owner-course-distance-top3-ablation-1',comparedRaceCount:n,
+     improvedRaceCount:0,unchangedRaceCount:n,worsenedRaceCount:0,
+     withoutCourseCapturePercent:courseStudyCorrupt?0:full?66.67:null,
+     withCourseCapturePercent:full?66.67:null,differencePercentagePoints:full?0:null,
      courseWeight:17,tiesUniform:true,sameFullRaceSample:true,
+     officialJraVerified:false,modelCalibrated:false,researchOnly:true,
+     resultsSigned:false,newProviderRequests:0,changesExistingReceipts:false
+    },
+    paceTop3Research:{
+     version:'owner-pace-top3-ablation-1',comparedRaceCount:n,
+     podiumCapture:paceMetric('podium'),
+     winnerInTop3:{...paceMetric('winner'),
+      ...(paceStudyCorrupt?{withPacePercent:99}: {})},
+     paceWeight:17,tiesUniform:true,sameFullRaceSample:true,
      officialJraVerified:false,modelCalibrated:false,researchOnly:true,
      resultsSigned:false,newProviderRequests:0,changesExistingReceipts:false
     },
@@ -2329,6 +2349,7 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   setCoreProviderCorrupt:x=>coreProviderCorrupt=x,
   setFiveExposureCorrupt:x=>fiveExposureCorrupt=x,
   setCourseStudyCorrupt:x=>courseStudyCorrupt=x,
+  setPaceStudyCorrupt:x=>paceStudyCorrupt=x,
   setArchiveReady:x=>archiveReady=x,
   setArchiveCorrupt:x=>archiveCorrupt=x,
   setWorkoutCrossCorrupt:x=>workoutCrossCorrupt=x,
@@ -7021,7 +7042,11 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.match(coreView.get('autoFiveProviderStatus').textContent,/回収率は未確認/);
  assert.match(coreView.get('autoFiveProviderRaces').children[0]
   .children[2].textContent,/58.00\/85/);
- assert.equal(coreView.get('autoFiveProviderRaces').children.length,4);
+ assert.equal(coreView.get('autoFiveProviderRaces').children.length,5);
+ const paceDetail=coreView.get('autoFiveProviderRaces').children[4];
+ assert.match(paceDetail.children[0].textContent,/展開・脚質17点の上位3頭比較/);
+ assert.match(paceDetail.children[2].textContent,/実上位3頭の平均捕捉率.*未集計/);
+ assert.match(paceDetail.children[3].textContent,/実1着を上位3頭に含む割合.*未集計/);
  const courseDetail=coreView.get('autoFiveProviderRaces').children[3];
  assert.match(courseDetail.children[0].textContent,/コース距離17点の上位3頭比較/);
  assert.match(courseDetail.children[2].textContent,/捕捉率は未集計/);
@@ -7051,6 +7076,30 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.equal(coreView.get('autoFiveProviderRaces').children.length,0);
  assert.equal(coreView.storage.get(FIVE_STORAGE),originalFive);
  coreView.setCoreProviderCorrupt(false);
+ coreView.setPaceStudyCorrupt(true);
+ await coreView.get('autoFiveProviderCheck').onclick();
+ assert.match(coreView.get('autoFiveProviderStatus').textContent,/安全に比較できませんでした/);
+ assert.equal(coreView.get('autoFiveProviderRaces').children.length,0);
+ assert.equal(coreView.storage.get(FIVE_STORAGE),originalFive);
+ coreView.setPaceStudyCorrupt(false);
+ // Synthetic full 4-runner signed receipt; actual winner excluded by pace.
+ const fullFive=structuredClone(fiveReceipt);
+ fullFive.snapshot.raceRunnerCount=4;fullFive.snapshot.observedRunnerCount=4;
+ fullFive.snapshot.horses=['C','S','S','S'].map((grade,i)=>({
+  number:i+1,bands:{training:'B',course_distance:'B',pace:grade,ground:'B',recent:'B'},
+  rawThirdPoints:grade==='C'?65:125
+ }));
+ coreView.storage.set(FIVE_STORAGE,JSON.stringify([fullFive]));
+ coreView.get('autoDay').value='2099-01-02';coreView.get('autoDay').onchange();
+ coreView.get('autoDay').value='2099-01-01';coreView.get('autoDay').onchange();
+ const storedFull=coreView.storage.get(FIVE_STORAGE);
+ await coreView.get('autoFiveProviderCheck').onclick();
+ const fullPace=coreView.get('autoFiveProviderRaces').children[4];
+ assert.match(fullPace.children[2].textContent,/75.00% → あり 66.67%｜差 -8.33pt/);
+ assert.match(fullPace.children[4].textContent,/75.00% → あり 0.00%｜差 -75.00pt/);
+ assert.equal(coreView.storage.get(FIVE_STORAGE),storedFull);
+ assert.equal(coreView.storage.get(STORAGE),ticketBeforeProvider);
+ coreView.storage.set(FIVE_STORAGE,originalFive);
  coreView.get('autoDay').value='2099-01-03';coreView.get('autoDay').onchange();
  assert.equal(coreView.get('autoFiveProviderCheck').disabled,true);
  assert.equal(coreView.get('autoFiveProviderRaces').children.length,0);
