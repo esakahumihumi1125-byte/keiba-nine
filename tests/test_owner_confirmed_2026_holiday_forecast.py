@@ -35,8 +35,11 @@ const hiliteStart=source.indexOf('function highlightSelectedWeekend(){');
 const hiliteEnd=source.indexOf("\nfunction linkedOwnerDay(){",hiliteStart);
 assert(autoStart>=0&&autoEnd>autoStart);
 assert(hiliteStart>=0&&hiliteEnd>hiliteStart);
-const autoCode=decl[0]+'\n'+source.slice(autoStart,autoEnd);
-const highlightCode=decl[0]+'\n'+source.slice(hiliteStart,hiliteEnd);
+const calendarStart=source.indexOf('function isNewYearClosed(');
+assert(calendarStart>=0&&calendarStart<hiliteStart);
+const calendarCode=source.slice(calendarStart,hiliteStart);
+const autoCode=decl[0]+'\n'+calendarCode+'\n'+source.slice(autoStart,autoEnd);
+const highlightCode=decl[0]+'\n'+calendarCode+'\n'+source.slice(hiliteStart,hiliteEnd);
 function dayTest(day,expectCall,current=day){
  let calls=0,seen=[];
  const el=new Map([['autoDay',{value:day}]]);
@@ -63,6 +66,12 @@ dayTest('2026-11-21',1);
 // Older published 2026 holiday is explicit but the actual scheduled racing
 // date is only selected when the current day matches.
 dayTest('2026-10-12',1);
+dayTest('2027-01-01',0);
+dayTest('2027-01-02',0);
+dayTest('2027-01-03',0);
+dayTest('2027-01-04',0);
+dayTest('2027-01-05',0);
+dayTest('2027-01-04',0,'2027-01-01');
 function highlight(today){
  const el=new Map([['autoDay',{value:today}]]);
  const $=id=>{
