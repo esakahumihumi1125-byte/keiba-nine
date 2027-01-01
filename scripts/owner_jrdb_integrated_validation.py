@@ -21,6 +21,7 @@ from owner_jrdb_history_candidates import (
 from owner_jrdb_opponent_signal import _adjust, _form, _prior
 from owner_jrdb_opponent_stability import stability_report, markdown as stability_markdown
 from owner_jrdb_condition_diagnostics import ConditionDiagnostics, markdown as condition_markdown
+from owner_jrdb_professional_course_validation import Study, keys as professional_keys, markdown as professional_markdown
 from owner_jrdb_top3_validation import METRICS, _add, _counts, _finish, _observe
 
 OPPONENT = "opponent"
@@ -58,7 +59,7 @@ def _record(bucket, rows, n, *, diagnostic=None, year=None, course=None):
         diagnostic.observe(year,course,n,paired,common=complete)
 
 
-def _run_year(year,sources,histories,lineage,draws,weights,months=None,daily=None,diagnostic=None):
+def _run_year(year,sources,histories,lineage,draws,weights,months=None,daily=None,diagnostic=None,professional=None):
     groups=_group(year,sources)
     by_day=defaultdict(list)
     for identity,programme,entries,late in _eligible(groups):
@@ -81,6 +82,7 @@ def _run_year(year,sources,histories,lineage,draws,weights,months=None,daily=Non
             forms={h:_form(histories.get(h,()),today)
                    for h in field if h not in duplicates[day]}
             rows=[]
+            professional_rows=[]
             for number,entry in entries.items():
                 horse=entry["horse_id"]
                 if horse in duplicates[day]:
@@ -100,19 +102,26 @@ def _run_year(year,sources,histories,lineage,draws,weights,months=None,daily=Non
                     scores={OPPONENT:(uncorrected,base),"bloodline":blood._pair(base,bm),
                             **draw._pairs(base,dm),"body_weight":body._pair(base,wm)}
                     rows.append((scores,rank))
+                    if professional is not None:
+                        professional_rows.append((professional.pairs(today,horse,course,entry,prior,base),rank))
                 raw=Fraction(len(field)-rank,len(field)-1)
                 adjusted=_adjust(raw,horse,field,forms)
                 residual=raw-base if base is not None else None
                 pending.append((identity,horse,blood_keys,dk,wk,
-                                (today,course,raw,adjusted,None,weight),residual))
+                                (today,course,raw,adjusted,None,weight),residual,
+                                professional_keys(today,course,entry) if professional is not None else ()))
             if months is not None:
                 _record(months[today.month],rows,len(field), diagnostic=diagnostic, year=year, course=course)
+                if professional is not None:
+                    professional.observe(today,professional_rows,len(field))
         if daily is not None:
             daily[today]=(primary["compared"]-before_n,
                           primary["changed"]["top3_recall"]-primary["base"]["top3_recall"]-before_delta)
         # Update only after all races on the day. Same-horse records are
         # excluded in the shared rolling cohort implementation.
-        for identity,horse,bk,dk,wk,record,residual in pending:
+        for identity,horse,bk,dk,wk,record,residual,pk in pending:
+            if professional is not None:
+                professional.update(today,identity,horse,pk,residual)
             h=histories[horse]
             h[:]=_prior(h,today)
             h.append(record)
@@ -170,14 +179,15 @@ def report(factory,years=(2022,2023,2024)):
         raise AuditError("2022–2024 required; only contiguous optional 2025/2026")
     histories=defaultdict(list)
     lineage,draws,weights=(defaultdict(blood.Cohort) for _ in range(3))
-    _run_year(2021,factory(2021),histories,lineage,draws,weights)
+    professional=Study(years)
+    _run_year(2021,factory(2021),histories,lineage,draws,weights,professional=professional)
     monthly={}
     daily={}
     diagnostic=ConditionDiagnostics(years)
     for year in years:
         months=defaultdict(_new)
         daily[year]={}
-        _run_year(year,factory(year),histories,lineage,draws,weights,months,daily[year],diagnostic)
+        _run_year(year,factory(year),histories,lineage,draws,weights,months,daily[year],diagnostic,professional)
         monthly[year]=months
     annual={y:_combine(ms.values()) for y,ms in monthly.items()}
     for y,bucket in annual.items():
@@ -201,6 +211,7 @@ def report(factory,years=(2022,2023,2024)):
         "primary":OPPONENT,"reference_screen":_primary_screen(earlier),
         "opponent_stability":robust,
         "condition_diagnostics":diagnostic.summarize(annual),
+        "professional_course_research":professional.summarize(annual),
         "all_year_screen":month_screen,"opponent_combined_screen":combined_screen,
         "optional_archive_years_not_used":[y for y in (2025,2026) if y not in years],
         "strictly_earlier_dates":True,"future_holdout":False,
@@ -258,6 +269,7 @@ def markdown(r):
         lines.append(_row(LABELS[m],r["pooled"]["common"][m]))
     lines.extend(stability_markdown(r["opponent_stability"]))
     lines.extend(condition_markdown(r["condition_diagnostics"]))
+    lines.extend(professional_markdown(r["professional_course_research"]))
     lines.append("月次・週次の両条件による判定: "+r["opponent_combined_screen"])
     rng=r["all_year_screen"]["omitted_month_range_pp"]
     lines += ["相手補正・1か月除外差pt: "+("〜".join(_pp(v) for v in rng) if rng else "資料不足"),
