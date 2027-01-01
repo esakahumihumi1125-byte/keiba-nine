@@ -60,6 +60,71 @@ function appendPrestartMaterialRace(host,day,row,field){
  host.append(box);
 }
 
+// Matrix is a transient, derived breakdown of the existing common-factor
+// subtotal. Old signed memos intentionally have no matrix.
+function validFactorPoints(row){
+ if(!Object.hasOwn(row,'factorPoints'))return true;
+ const matrix=row.factorPoints;
+ if(!Array.isArray(matrix)||matrix.length!==row.field)return false;
+ const maxima=row.factors.map(k=>Math.round(10000*SCORE_WEIGHTS[k]/105));
+ const tolerance=Math.ceil((maxima.length+1)/2);
+ return matrix.every((values,i)=>Array.isArray(values)&&values.length===maxima.length&&
+  values.every((v,j)=>Number.isInteger(v)&&v>=0&&v<=maxima[j])&&
+  Math.abs(values.reduce((a,b)=>a+b,0)-Math.round(row.horses[i].points*100))<=tolerance);
+}
+function factorPointsFor(snapshot,number,k){
+ if(!snapshot)return '資料なし';
+ if(!snapshot.factors.includes(k))return '未評価';
+ if(!Object.hasOwn(snapshot,'factorPoints'))return '内訳なし';
+ const column=snapshot.factors.indexOf(k);
+ return snapshot.factorPoints[number-1][column];
+}
+function factorPointRows(info,number){
+ const format=v=>typeof v==='number'?(v/100).toFixed(2):v;
+ return Object.entries(SCORE_AUDIT_WEIGHTS).map(([k,w])=>{
+  const a=factorPointsFor(info.preday,number,k),b=factorPointsFor(info.daytime,number,k);
+  const diff=typeof a==='number'&&typeof b==='number'?b-a:null;
+  return [SCORE_AUDIT_LABELS[k],(100*w/SCORE_AUDIT_TOTAL).toFixed(2),format(a),format(b),
+   diff===null?'—':(diff>0?'+':'')+(diff/100).toFixed(2)];
+ });
+}
+const factorBreakdownSelections=new Map();
+function appendFactorPointBreakdown(host,info,frameField,key=''){
+ const snapshot=info.daytime||info.preday;
+ if(!snapshot||![info.preday,info.daytime].some(s=>s&&Object.hasOwn(s,'factorPoints')))return;
+ // No ranking or ticket generation: sequential number selection, same
+ // validated scope as the parent audit. Keep the selection across ordinary
+ // refreshes in page memory only, bounded to the selected date and 36 races.
+ for(const old of factorBreakdownSelections.keys())if(!old.startsWith(key.slice(0,10)+'|'))factorBreakdownSelections.delete(old);
+ const saved=factorBreakdownSelections.get(key);
+ const details=element('details');details.className='arc-factor-breakdown';
+ details.open=saved?.open===true;
+ details.append(element('summary','馬ごとの項目別参考点'));
+ const note=element('p','既存の参考点の内訳（100点換算）。未評価は0点ではありません。馬番対応はJRA未照合。丸めで合計・点差にわずかな差が出ます。内訳は保存しません。');
+ note.className='arc-score-audit-note';details.append(note);
+ const label=element('label','馬番を選択 ');label.className='arc-factor-breakdown-choice';
+ const selector=element('select');selector.setAttribute('aria-label','内訳を確認する馬番');
+ for(let n=1;n<=frameField;n++){
+  const option=element('option',n+'番');option.value=String(n);selector.append(option);
+ }
+ const tableHost=element('div');
+ const paint=()=>{
+  const n=Number(selector.value);
+  if(!Number.isInteger(n)||n<1||n>frameField)return;
+  tableHost.replaceChildren(auditTable(['項目','配点','前日','当日','差'],factorPointRows(info,n)));
+ };
+ const remembered=Number(saved?.number);
+ selector.value=String(Number.isInteger(remembered)&&remembered>=1&&remembered<=frameField?remembered:1);
+ const remember=()=>{
+  if(!key)return;
+  factorBreakdownSelections.set(key,{number:selector.value,open:details.open});
+  while(factorBreakdownSelections.size>36)factorBreakdownSelections.delete(factorBreakdownSelections.keys().next().value);
+ };
+ details.ontoggle=remember;
+ selector.onchange=()=>{remember();paint();};
+ label.append(selector);details.append(label,tableHost);paint();
+ host.append(details);
+}
 function validFactorMaterials(row){
  if(!Object.hasOwn(row,'materialCoverage'))return true;
  const m=row.materialCoverage;
@@ -172,12 +237,20 @@ def attach_factor_readiness(html, js, css):
         raise ValueError("owner factor-readiness integration anchors changed")
     html=html.replace(html_anchor,HTML_BLOCK+html_anchor,1)
     # Preserve the prior capability identifier while invalidating cached assets.
-    html=html.replace('20270101-opponent-folder','20270101-opponent-folder-factor-readiness-materials-prestart')
+    html=html.replace('20270101-opponent-folder','20270101-opponent-folder-factor-readiness-materials-prestart-breakdown')
     js=js.replace(js_anchor,JS_BLOCK+"\n"+js_anchor,1)
     js=js.replace(validation_anchor,"   if(!validFactorMaterials(r))throw Error('score material coverage');\n"+validation_anchor,1)
+    score_range_anchor = "    throw Error('score range');"
+    if js.count(score_range_anchor) != 1:
+        raise ValueError("owner score range anchor changed")
+    js=js.replace(score_range_anchor,score_range_anchor+"\n   if(!validFactorPoints(r))throw Error('score factor points');",1)
+    note_anchor = "各項目別の獲得点はこの資料からは確認できません。"
+    if js.count(note_anchor) != 1:
+        raise ValueError("owner score note anchor changed")
+    js=js.replace(note_anchor,"項目別の参考点は取得済みの場合のみ下で確認できます。",1)
     js=js.replace(day_anchor,day_anchor+"\n paintFactorReadiness(day);",1)
     js=js.replace(mark_anchor,mark_anchor+"\n paintFactorReadiness(day);",1)
-    js=js.replace(bounds_anchor,bounds_anchor.replace(" host.append(details);"," appendFactorBounds(details,active,frameField);\n appendFactorMaterials(details,info);\n host.append(details);"),1)
+    js=js.replace(bounds_anchor,bounds_anchor.replace(" host.append(details);"," appendFactorBounds(details,active,frameField);\n appendFactorMaterials(details,info);\n appendFactorPointBreakdown(details,info,frameField,key);\n host.append(details);"),1)
     js=js.replace(read_anchor,read_anchor.replace("  const mailDay", "  setPrestartMaterialReport(result?.prestartMaterialReference);\n  const mailDay"),1)
     js=js.replace(mail_anchor,"  paintFactorReadiness(mailDay);\n"+mail_anchor,1)
     js=js.replace(catch_anchor,catch_anchor+"\n  if(prestartMaterialReport){setPrestartMaterialReport(null);render();renderMarkReference();}",1)
@@ -185,4 +258,10 @@ def attach_factor_readiness(html, js, css):
     js=js.replace(mark_race_anchor,mark_race_anchor+"\n appendPrestartMaterialRace(body,day,row,frameField);",1)
     css=css.replace(".arc-score-audit{",".arc-score-audit,.arc-factor-readiness,.arc-prestart-material{",1)
     css=css.replace(".arc-score-audit>summary{",".arc-score-audit>summary,.arc-factor-readiness>summary,.arc-prestart-material>summary{",1)
+    css += """
+.arc-factor-breakdown{border-top:1px solid #436784;padding:8px 0;margin-top:8px;min-width:0}
+.arc-factor-breakdown>summary{color:#9edaff;font-weight:750;cursor:pointer;padding:8px 4px;font-size:13px}
+.arc-factor-breakdown-choice{display:flex;align-items:center;gap:8px;font-size:13px;margin:8px 0}
+.arc-factor-breakdown-choice select{min-height:40px;min-width:90px;color:#e2edf7;background:#10263b;border:1px solid #6c99bc;border-radius:6px;padding:6px}
+"""
     return html,js,css

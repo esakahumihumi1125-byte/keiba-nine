@@ -30,6 +30,15 @@ def add_ground(data, numbers=(1, 2, 3, 4)):
                 "score": 80, "points": 9.6, "weight": 12, "grade": "A"}
 
 
+def memo_only(report):
+    result = deepcopy(report)
+    for stage in ("preday", "daytime"):
+        if result[stage]:
+            for race in result[stage]["races"]:
+                race.pop("factorPoints", None)
+    return result
+
+
 class OwnerScoreReferenceTests(unittest.TestCase):
     def test_approved_normalization_no_missing_fill_or_source_mutation(self):
         src = fixture()
@@ -50,6 +59,38 @@ class OwnerScoreReferenceTests(unittest.TestCase):
         self.assertEqual(row["maximum"], 88.57)
         self.assertEqual(row["horses"][0]["points"], 73.33)
         self.assertIn("ground", row["factors"])
+
+    def test_factor_points_match_existing_subtotal_no_missing_fill(self):
+        src = fixture()
+        row = build_score_snapshot(src, now=PREDAY)["races"][0]
+        self.assertEqual(row["factors"], ["training", "recent",
+                         "course_distance", "pace", "jockey_stable", "rotation"])
+        self.assertEqual(row["factorPoints"][0], [2857, 190, 1376, 1214, 476, 76])
+        self.assertEqual(row["factorPoints"][3][0], 0)
+        for horse, points in zip(row["horses"], row["factorPoints"]):
+            self.assertLessEqual(abs(sum(points)-round(horse["points"]*100)), 4)
+        add_ground(src)
+        row = build_score_snapshot(src, now=PREDAY)["races"][0]
+        self.assertEqual(row["factorPoints"][0][row["factors"].index("ground")], 1143)
+        self.assertEqual(row["horses"][0]["points"], 73.33)
+
+    def test_breakdown_is_transient_and_original_memo_unchanged(self):
+        key = b'z' * 32
+        cache = ScoreReferenceCache()
+        cache.capture(fixture(), now=PREDAY)
+        cache.capture(fixture(captured=NOW), now=NOW)
+        report = cache.read(DAY, now=NOW)
+        original = deepcopy(report)
+        memo = seal_score_memo(report, key)
+        self.assertEqual(report, original)
+        self.assertNotIn("factorPoints", memo["payload"])
+        self.assertEqual(json.loads(memo["payload"]), memo_only(report))
+        self.assertEqual(memo, seal_score_memo(memo_only(report), key))
+        # Restore a saved receipt in the same process: live data is retained.
+        self.assertEqual(cache.restore(memo, key, DAY, now=NOW), report)
+        fresh = ScoreReferenceCache()
+        self.assertEqual(fresh.restore(memo, key, DAY, now=NOW), memo_only(report))
+        self.assertFalse(fresh.read(DAY, now=AFTER)["available"])
 
     def test_material_coverage_aggregates_without_changing_scores(self):
         src = fixture()
@@ -82,7 +123,7 @@ class OwnerScoreReferenceTests(unittest.TestCase):
         report = cache.read(DAY, now=NOW)
         secret = b"m" * 32
         self.assertEqual(ScoreReferenceCache().restore(
-            seal_score_memo(report, secret), secret, DAY, now=NOW), report)
+            seal_score_memo(report, secret), secret, DAY, now=NOW), memo_only(report))
         for invalid in (None, {"pedigree": True, "draw_weight": 3},
                         {"pedigree": 5, "draw_weight": 3},
                         {"pedigree": 2, "draw_weight": 3, "body_condition": 4}):
@@ -146,7 +187,7 @@ class OwnerScoreReferenceTests(unittest.TestCase):
         report = old.read(DAY, now=NOW)
         memo = seal_score_memo(report, key)
         fresh = ScoreReferenceCache()
-        self.assertEqual(fresh.restore(memo, key, DAY, now=NOW), report)
+        self.assertEqual(fresh.restore(memo, key, DAY, now=NOW), memo_only(report))
         modified = dict(memo, payload=memo["payload"].replace("61.9", "99.9"))
         with self.assertRaises(ValueError):
             fresh.restore(modified, key, DAY, now=NOW)
@@ -185,7 +226,7 @@ class OwnerScoreReferenceTests(unittest.TestCase):
             self.assertEqual(good["status"], "200 OK")
             recovered = json.loads(good["body"])
             recovered.pop("memo")
-            self.assertEqual(recovered, body)
+            self.assertEqual(recovered, memo_only(body))
             args["memo"]["signature"] = "0" * 64
             self.assertEqual(call(fresh, path, method="POST", data=args)["status"], "400 Bad Request")
             provider.assert_not_called()
