@@ -20,6 +20,11 @@ VERSION = 'owner-automatic-factor-scores-3'
 FACTORS = ('pace', 'jockey_stable', 'rotation', 'course_distance', 'ground')
 JST = timezone(timedelta(hours=9))
 
+PACE_VALUES = {'fast': {'1': 40, '2': 55, '3': 85, '4': 75, '5': 80, '6': 75},
+               'slow': {'1': 85, '2': 80, '3': 55, '4': 40, '5': 70, '6': 75},
+               'balanced': {'1': 60, '2': 70, '3': 70, '4': 60, '5': 75, '6': 75}}
+PACE_SCENARIOS = {'H': 'fast', 'M': 'balanced', 'S': 'slow'}
+
 
 def _number(value):
     if type(value) not in (str, int, float) or len(str(value)) > 24:
@@ -61,9 +66,7 @@ def _pace_research(race, active, field_size):
     styles = [e.get('foottype_cd') for e in active]
     valid_styles = ('1', '2', '3', '4', '5', '6')
     # Retain the primary, existing complete-style hypothesis unchanged.
-    pace_values = {'fast': {'1': 40, '2': 55, '3': 85, '4': 75, '5': 80, '6': 75},
-                   'slow': {'1': 85, '2': 80, '3': 55, '4': 40, '5': 70, '6': 75},
-                   'balanced': {'1': 60, '2': 70, '3': 70, '4': 60, '5': 75, '6': 75}}
+    pace_values = PACE_VALUES
     if all(type(s) is str and s in valid_styles for s in styles):
         front_fraction = sum(s in ('1', '2') for s in styles) / len(active)
         scenario = 'fast' if front_fraction >= .5 else 'slow' if front_fraction <= .25 else 'balanced'
@@ -75,7 +78,7 @@ def _pace_research(race, active, field_size):
            for s in styles):
         return missing, 'styles_missing'
     pace_codes = [e.get('est_pace') for e in active]
-    scenarios = {'H': 'fast', 'M': 'balanced', 'S': 'slow'}
+    scenarios = PACE_SCENARIOS
     if (any(type(p) is not str or p not in scenarios for p in pace_codes)
             or len(set(pace_codes)) != 1):
         return missing, 'styles_missing'
@@ -103,6 +106,42 @@ def _pace_research(race, active, field_size):
                     + late_weight * _percentile(b, late)) / (early_weight + late_weight)
         values.append(low + (high - low) * strength / 100)
     return values, 'pace_rank_fallback_' + scenario
+
+
+def _pace_scenario_study(active, pace_reason):
+    """Separate counterfactual scores from the existing complete-style rule.
+
+    The three scenarios are hypotheses, not a prediction or confidence
+    interval. A provider pace is shown only when every active entry agrees.
+    No raw provider fields are emitted and no original points are changed.
+    """
+    if pace_reason not in ('pace_fast', 'pace_balanced', 'pace_slow'):
+        return None
+    styles = [e.get('foottype_cd') for e in active]
+    if not all(type(s) is str and s in PACE_VALUES['fast'] for s in styles):
+        return None
+    codes = [e.get('est_pace') for e in active]
+    provider = (PACE_SCENARIOS[codes[0]]
+                if all(type(c) is str and c in PACE_SCENARIOS and c == codes[0]
+                       for c in codes) else None)
+    weight = OWNER_FORMAL_FACTORS['pace']
+    return {
+        'version': 'owner-pace-scenario-sensitivity-1',
+        'primaryScenario': pace_reason.removeprefix('pace_'),
+        'providerScenario': provider,
+        'runnerCount': len(active), 'weight': weight,
+        'researchOnly': True, 'modelCalibrated': False,
+        'officialJraVerified': False, 'predictionReady': False,
+        'changesExistingScores': False, 'changesExistingReceipts': False,
+        'ticketsIssued': 0, 'newProviderRequests': 0,
+        'horses': [
+            {'number': int(e['horse_number']),
+             'fastPoints': round(PACE_VALUES['fast'][s] * weight / 100, 4),
+             'balancedPoints': round(PACE_VALUES['balanced'][s] * weight / 100, 4),
+             'slowPoints': round(PACE_VALUES['slow'][s] * weight / 100, 4)}
+            for e, s in zip(active, styles)
+        ],
+    }
 
 
 def _distance_aptitude_only(race, entry):
@@ -275,6 +314,9 @@ def automatic_factor_scores(programme, entries, recent, day, *, now, race_contex
             races.append(result)
             continue
         pace_scores, pace_reason = _pace_research(race, active, len(rows))
+        pace_study = _pace_scenario_study(active, pace_reason)
+        if pace_study is not None:
+            result['paceScenarioStudy'] = pace_study
         jockeys = [_number(e.get('jockey_index')) for e in active]
         stables = [_number(e.get('stable_index')) for e in active]
         staff_complete = None not in jockeys and None not in stables

@@ -362,6 +362,78 @@ class AutomaticFactorTests(unittest.TestCase):
             data[1][0]['foottype_cd'] = style
             self.assertIsNotNone(self.score(data)['races'][0]['horses'][0]['factors']['pace']['points'])
 
+    def test_pace_scenario_study_compares_existing_rules_without_changing_points(self):
+        data = fixture()
+        original = self.score(data)['races'][0]
+        for row in data[1]:
+            row['est_pace'] = 'S'
+        before = copy.deepcopy(data)
+        result = self.score(data)['races'][0]
+        study = result['paceScenarioStudy']
+        self.assertEqual(result['horses'], original['horses'])
+        self.assertEqual(study['primaryScenario'], 'fast')
+        self.assertEqual(study['providerScenario'], 'slow')
+        self.assertEqual(study['runnerCount'], 4)
+        self.assertEqual(study['weight'], 17)
+        expected = [(6.8, 10.2, 14.45), (9.35, 11.9, 13.6),
+                    (14.45, 11.9, 9.35), (12.75, 10.2, 6.8)]
+        self.assertEqual([(h['fastPoints'], h['balancedPoints'], h['slowPoints'])
+                          for h in study['horses']], expected)
+        self.assertEqual([h['fastPoints'] for h in study['horses']],
+                         [h['factors']['pace']['points'] for h in result['horses']])
+        self.assertEqual(data, before)
+        self.assertEqual(study['newProviderRequests'], 0)
+        self.assertEqual(study['ticketsIssued'], 0)
+        for flag in ('modelCalibrated', 'officialJraVerified', 'predictionReady',
+                     'changesExistingScores', 'changesExistingReceipts'):
+            self.assertFalse(study[flag])
+        for raw in ('horse_id', 'racekey', 'foottype_cd', 'est_pace'):
+            self.assertNotIn(raw, json.dumps(study))
+        # A conflicting or missing provider pace does not assert consensus.
+        for value in ('H', None, 'h', [], True):
+            new = copy.deepcopy(data)
+            new[1][0]['est_pace'] = value
+            self.assertIsNone(self.score(new)['races'][0]['paceScenarioStudy']['providerScenario'])
+        # Coverage and expiry gates remain unchanged.
+        for value in (None, '', 'bad'):
+            new = copy.deepcopy(data)
+            new[1][0]['foottype_cd'] = value
+            self.assertNotIn('paceScenarioStudy', self.score(new)['races'][0])
+        for context in ({'turn': '直線'}, {'surface': '障害'}, {'turn': None}):
+            new = copy.deepcopy(data)
+            new[0][0].update(context)
+            self.assertNotIn('paceScenarioStudy', self.score(new)['races'][0])
+        self.assertNotIn('paceScenarioStudy', self.score(
+            data, now=datetime.fromisoformat('2026-11-21T10:00:00+09:00'))['races'][0])
+        # Withdrawal is excluded from the active cohort; same-style ties stay tied.
+        data[0][0]['headcount'] = 5
+        data[1].append({**data[1][0], 'horse_number': '05',
+                        'horse_id': '000000000005', 'withdrawn_flag': '1', 'est_pace': 'H'})
+        data[1][1]['foottype_cd'] = '1'
+        same = self.score(data)['races'][0]['paceScenarioStudy']
+        self.assertEqual(same['runnerCount'], 4)
+        self.assertEqual(same['providerScenario'], 'slow')
+        self.assertEqual({k:v for k,v in same['horses'][0].items() if k!='number'},
+                         {k:v for k,v in same['horses'][1].items() if k!='number'})
+
+    def test_pace_scenario_study_matches_each_primary_scenario(self):
+        for styles, scenario in ((('1','2','3','4'), 'fast'),
+                                 (('1','2','3','3','4','5'), 'balanced'),
+                                 (('3','4','5','6'), 'slow')):
+            data = fixture()
+            if len(styles) > 4:
+                data[0][0]['headcount'] = len(styles)
+                for i in (5, 6):
+                    data[1].append({**data[1][0], 'horse_number': f'{i:02d}',
+                                    'horse_id': f'{i:012d}'})
+            for row, style in zip(data[1], styles):
+                row['foottype_cd'] = style
+            result = self.score(data)['races'][0]
+            study = result['paceScenarioStudy']
+            self.assertEqual(study['primaryScenario'], scenario)
+            self.assertEqual([v[scenario+'Points'] for v in study['horses']],
+                             [h['factors']['pace']['points'] for h in result['horses']])
+
     def test_pace_rank_fallback_uses_complete_consensus_and_preserves_primary(self):
         data = fixture()
         primary = self.score(data)['races'][0]['horses']
