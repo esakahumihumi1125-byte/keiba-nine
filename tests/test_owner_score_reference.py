@@ -51,6 +51,54 @@ class OwnerScoreReferenceTests(unittest.TestCase):
         self.assertEqual(row["horses"][0]["points"], 73.33)
         self.assertIn("ground", row["factors"])
 
+    def test_material_coverage_aggregates_without_changing_scores(self):
+        src = fixture()
+        original = build_score_snapshot(src, now=PREDAY)["races"][0]
+        self.assertNotIn("materialCoverage", original)
+        keys = ["pedigree", "draw_weight", "jockey_stable", "rotation", "past_corner"]
+        evidence = {
+            "version": "owner-runner-source-hints-1",
+            "researchOnly": True, "privateOwnerOnly": True,
+            "officialJraVerified": False, "overallPredictionReady": False,
+            "bettingReady": False, "verifiedNewFactorCount": 0,
+            "newProviderRequests": 0, "rawSourceRowsIncluded": False,
+            "factorFields": keys, "raceCount": 2,
+            "races": [
+                {"track": "東京", "race": 1, "status": "observed", "runners": [
+                    {"number": n, "verifiedFactorCount": 0, "observed": {
+                        "pedigree": n % 2 == 1, "draw_weight": n != 1,
+                        "jockey_stable": True, "rotation": True, "past_corner": False}}
+                    for n in (4, 2, 1, 3)]},
+                {"track": "京都", "race": 2, "status": "held", "runners": []},
+            ]}
+        src["runnerSourceEvidence"] = evidence
+        copy = deepcopy(src)
+        row = build_score_snapshot(src, now=PREDAY)["races"][0]
+        self.assertEqual(src, copy)
+        self.assertEqual(row.pop("materialCoverage"), {"pedigree": 2, "draw_weight": 3})
+        self.assertEqual(row, original)
+        cache = ScoreReferenceCache()
+        cache.capture(src, now=PREDAY)
+        report = cache.read(DAY, now=NOW)
+        secret = b"m" * 32
+        self.assertEqual(ScoreReferenceCache().restore(
+            seal_score_memo(report, secret), secret, DAY, now=NOW), report)
+        for invalid in (None, {"pedigree": True, "draw_weight": 3},
+                        {"pedigree": 5, "draw_weight": 3},
+                        {"pedigree": 2, "draw_weight": 3, "body_condition": 4}):
+            altered = deepcopy(report)
+            altered["preday"]["races"][0]["materialCoverage"] = invalid
+            with self.assertRaises(ValueError):
+                ScoreReferenceCache().restore(seal_score_memo(altered, secret),
+                                              secret, DAY, now=NOW)
+        # An unchecked roster is not a zero-count roster.
+        evidence["races"][0]["runners"][0]["number"] = 8
+        self.assertNotIn("materialCoverage", build_score_snapshot(src, now=PREDAY)["races"][0])
+        evidence["races"][0]["runners"][0]["number"] = 4
+        for h in evidence["races"][0]["runners"]:
+            h["observed"]["pedigree"] = False
+        self.assertEqual(build_score_snapshot(src, now=PREDAY)["races"][0]["materialCoverage"]["pedigree"], 0)
+
     def test_only_common_factors_same_numbered_roster(self):
         src = fixture()
         add_ground(src, numbers=(1, 2, 3))

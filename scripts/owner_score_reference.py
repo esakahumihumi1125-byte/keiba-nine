@@ -24,6 +24,7 @@ TTL = timedelta(hours=36)
 MEMO_MAX_BYTES = 100000
 MEMO_DOMAIN = b'arc-owner-score-reference-memo-v1\x00'
 KEYS = tuple(k for k in OWNER_APPROVED_RAW_FACTORS if k in (*CORE, *OPTIONAL))
+MATERIAL_KEYS = ("pedigree", "draw_weight")
 CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
 
@@ -50,6 +51,27 @@ def _off(day, value):
 
 def _index(rows):
     return {(r["track"], r["race"]): r for r in rows}
+
+
+def _material_coverage(roster):
+    """Return anonymous field-presence counts, only for a fully checked roster.
+
+    An unchecked source audit must remain absent, not zero.  This is not
+    empirical evidence of performance; never feed it into the score.
+    """
+    counts = {}
+    for k in MATERIAL_KEYS:
+        states = [h.get("remainingMaterialReadiness", {}).get(k)
+                  for h in roster.values()]
+        if any(state not in ("fields_observed", "fields_missing") for state in states):
+            return None
+        counts[k] = states.count("fields_observed")
+    return counts
+
+
+def _valid_material_coverage(value, field):
+    return (isinstance(value, dict) and set(value) == set(MATERIAL_KEYS)
+            and all(type(v) is int and 0 <= v <= field for v in value.values()))
 
 
 def build_score_snapshot(report, *, now):
@@ -103,9 +125,13 @@ def build_score_snapshot(report, *, now):
                          for k in common)
             scores.append({"number": n, "points": round(
                 100 * earned / OWNER_APPROVED_RAW_TOTAL, 2)})
-        races.append({"track": key[0], "race": key[1], "time": time,
-                      "field": field, "factors": common,
-                      "maximum": maximum, "horses": scores})
+        race = {"track": key[0], "race": key[1], "time": time,
+                "field": field, "factors": common,
+                "maximum": maximum, "horses": scores}
+        materials = _material_coverage(roster)
+        if materials is not None:
+            race["materialCoverage"] = materials
+        races.append(race)
     if len(races) > 36:
         raise ValueError("Too many score reference races")
     return {"date": day, "capturedAt": observed.isoformat(),
@@ -168,13 +194,17 @@ def _open_score_memo(memo, key, day, now):
             continue
         valid, seen = [], set()
         for r in item["races"]:
-            if (not isinstance(r, dict) or set(r) != {"track", "race", "time", "field", "factors", "maximum", "horses"}
+            base_fields = {"track", "race", "time", "field", "factors", "maximum", "horses"}
+            if (not isinstance(r, dict) or set(r) not in (base_fields, base_fields | {"materialCoverage"})
                     or r["track"] not in TRACKS.values() or type(r["race"]) is not int or not 1 <= r["race"] <= 12
                     or type(r["field"]) is not int or not 4 <= r["field"] <= 18
                     or not isinstance(r["factors"], list) or not r["factors"]
                     or any(k not in KEYS for k in r["factors"])
                     or len(set(r["factors"])) != len(r["factors"])):
                 raise ValueError("Invalid score memo race")
+            if ("materialCoverage" in r
+                    and not _valid_material_coverage(r["materialCoverage"], r["field"])):
+                raise ValueError("Invalid score memo material coverage")
             coord = (r["track"], r["race"])
             if coord in seen:
                 raise ValueError("Duplicate score memo race")

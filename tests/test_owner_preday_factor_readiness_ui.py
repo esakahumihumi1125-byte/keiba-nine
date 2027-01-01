@@ -16,6 +16,7 @@ class FactorReadinessTests(unittest.TestCase):
         self.assertIn('20270101-opponent-folder-factor-readiness', HTML)
         self.assertEqual(JS.count('paintFactorReadiness(day);'), 2)
         self.assertIn('appendFactorBounds(details,active,frameField);', JS)
+        self.assertIn('appendFactorMaterials(details,info);', JS)
         for forbidden in ('fetch(', 'localStorage', 'sessionStorage', 'XMLHttpRequest', 'sendBeacon'):
             self.assertNotIn(forbidden, JS_BLOCK)
 
@@ -50,11 +51,17 @@ const race=(track,race,time,field,factors,maximum)=>({track,race,time,field,fact
 const pre= [race('中山',1,'12:00',4,['training','recent'],31.43),
  race('中山',2,'12:30',4,['training'],28.57),
  race('京都',1,'09:50',4,['training'],28.57)];
+pre[0].materialCoverage={pedigree:4,draw_weight:2};
 const doc={version:'owner-score-reference-1',policyVersion:SCORE_POLICY,date:day,
  researchOnly:true,formalScoreReady:false,officialJraVerified:false,actualPurchase:false,
  newProviderRequests:0,available:true,
  preday:{capturedAt:'2027-01-02T10:00:00Z',races:pre},
  daytime:{capturedAt:'2027-01-03T00:00:00Z',races:[race('中山',1,'12:00',4,['training','ground'],42.86)]}};
+doc.daytime.races[0].materialCoverage={pedigree:0,draw_weight:4};
+for(const bad of [null,{pedigree:5,draw_weight:0},{pedigree:true,draw_weight:0},{pedigree:0,draw_weight:0,extra:3}]){
+ const invalid=JSON.parse(JSON.stringify(doc));invalid.preday.races[0].materialCoverage=bad;
+ assert.throws(()=>validateScoreReference(invalid,day));
+}
 scoreReport=validateScoreReference(doc,day);
 const original=JSON.stringify(scoreReport);
 const check=()=>factorDayCoverage(day);
@@ -64,9 +71,12 @@ assert.deepEqual(check().counts.training,{preday:1,daytime:1});
 assert.deepEqual(check().counts.recent,{preday:1,daytime:0});
 assert.deepEqual(check().counts.ground,{preday:0,daytime:1});
 assert.deepEqual(check().counts.pedigree,{preday:0,daytime:0});
+assert.deepEqual(check().materials.pedigree.preday,{races:1,complete:1,observed:4,field:4});
+assert.deepEqual(check().materials.pedigree.daytime,{races:1,complete:0,observed:0,field:4});
 paintFactorReadiness(day);
 assert.match($('fpFactorReadinessSummary').textContent,/1Rに参考点/);
 assert.deepEqual($('fpFactorReadinessBody').children[1].rows.find(r=>r[0]==='血統'),['血統','5.71','資料未対応','資料未対応']);
+assert.deepEqual($('fpFactorReadinessBody').children[4].rows[0],['血統','1/1R・4/4頭','0/1R・0/4頭']);
 assert.equal(JSON.stringify(scoreReport),original);
 assert.equal(factorDayCoverage('2027-01-02').matched,0);
 markState='stale';assert.equal(check().matched,0);assert.equal(check().eligible,0);
@@ -81,6 +91,8 @@ const host=element('div');
 appendFactorBounds(host,doc.daytime.races[0],4);
 assert.equal(host.children[0].children[1].rows.length,4);
 assert.match(host.children[0].children[0].textContent,/57.14点分/);
+appendFactorMaterials(host,{preday:doc.preday.races[0],daytime:doc.daytime.races[0]});
+assert.deepEqual(host.children[2].rows[0],['血統','4/4頭','0/4頭']);
 """
         result = subprocess.run(
             ["node", "-e", prefix + weights + audit + JS_BLOCK + assertions],

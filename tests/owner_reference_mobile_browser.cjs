@@ -139,13 +139,13 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode(),l
       await markPage.goto('https://arc-owner-fixture.invalid/owner-preday-forecast?date='+day);
       await markPage.addStyleTag({content:css});
       const scoredRace={track:'東京',race:11,time:'12:00',field:9,factors:['training','pace'],
-        maximum:44.76,horses:Array.from({length:9},(_,i)=>({number:i+1,points:10+i}))};
+        maximum:44.76,materialCoverage:{pedigree:9,draw_weight:7},horses:Array.from({length:9},(_,i)=>({number:i+1,points:10+i}))};
       const scoreDoc={version:'owner-score-reference-1',policyVersion:'owner-100-normalized-20261224-v1',
         date:day,researchOnly:true,formalScoreReady:false,officialJraVerified:false,
         actualPurchase:false,newProviderRequests:0,available:true,
         preday:{capturedAt:'2026-11-06T06:30:00.000Z',races:[scoredRace]},
         daytime:{capturedAt:'2026-11-07T00:40:00.000Z',races:[
-          {...scoredRace,horses:scoredRace.horses.map(h=>({...h,points:h.points+2}))}]}};
+          {...scoredRace,materialCoverage:{pedigree:8,draw_weight:9},horses:scoredRace.horses.map(h=>({...h,points:h.points+2}))}]}};
       await markPage.evaluate(({markData,scoreDoc})=>{
         const RealDate=Date;
         window.Date=class extends RealDate {
@@ -204,7 +204,9 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode(),l
       const readiness=markPage.locator('#fpFactorReadiness');
       assert.match(await readiness.locator('summary').textContent(),/1Rに参考点/);
       await readiness.locator('summary').click();
-      assert.equal(await readiness.locator('tbody tr').count(),10);
+      assert.equal(await readiness.locator('table').nth(0).locator('tbody tr').count(),10);
+      assert.equal(await readiness.locator('table').nth(1).locator('tbody tr').count(),3);
+      assert.match(await readiness.locator('table').nth(1).textContent(),/血統.*1\/1R・9\/9頭.*0\/1R・8\/9頭/);
       assert.match(await readiness.textContent(),/血統.*資料未対応/);
       assert.ok(await markPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'expanded readiness overflow at '+width);
       await readiness.locator('summary').click();
@@ -214,6 +216,7 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode(),l
       assert.equal(await audit.locator('table').nth(0).locator('tbody tr').count(),10);
       assert.equal(await audit.locator('table').nth(1).locator('tbody tr').count(),9);
       assert.equal(await audit.locator('table').nth(2).locator('tbody tr').count(),9,'theoretical ranges for all horses');
+      assert.match(await audit.locator('table').nth(3).textContent(),/血統.*9\/9頭.*8\/9頭/);
       assert.match(await audit.textContent(),/血統.*未評価/);
       assert.ok(await markPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'expanded score audit overflow at '+width);
       await audit.locator('summary').click();
