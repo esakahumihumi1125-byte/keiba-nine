@@ -60,6 +60,58 @@ class WorkoutOrderProviderPairTests(unittest.TestCase):
                         "withinBandRank","2328aaa95a","0.01"):
             self.assertNotIn(private,repr(result))
 
+    def test_top3_same_frozen_field_and_uniform_tie_expectation(self):
+        draft = source()
+        # Synthetic rank distinction within the A band spanning the 3rd slot.
+        r = draft["workoutIndexOrder"]["races"][0]
+        for item in r["runners"]:
+            if item["number"] == 4:
+                item["withinBandRank"] = 2
+        frozen = verify_workout_locks(
+            issue_workout_locks(draft, SECRET, BEFORE), SECRET, DAY)
+        for finishes, refined, delta, up, down in (
+            ({1: 1, 2: 2, 3: 3, 4: 4, 5: 5}, 100.0, 16.67, 1, 0),
+            ({1: 1, 2: 2, 3: 4, 4: 3, 5: 5}, 66.67, -16.67, 0, 1),
+        ):
+            result = [dict(row, order_of_finish=f"{finishes[int(row['horse_number'])]:02d}")
+                      for row in rows()]
+            top = compare_workout_order_with_provider(frozen, result, DAY, now=AFTER)["top3Research"]
+            self.assertEqual(top["comparedRaceCount"], 1)
+            self.assertEqual(top["baselineCapturePercent"], 83.33)
+            self.assertEqual(top["refinedCapturePercent"], refined)
+            self.assertEqual(top["differencePercentagePoints"], delta)
+            self.assertEqual(top["improvedRaceCount"], up)
+            self.assertEqual(top["worsenedRaceCount"], down)
+            self.assertEqual(top["unchangedRaceCount"], 0)
+            self.assertFalse(top["resultsSigned"])
+            self.assertFalse(top["modelCalibrated"])
+            self.assertEqual(top["newProviderRequests"], 0)
+
+    def test_top3_exact_tie_is_unchanged_and_pending_is_not_zero(self):
+        top = compare_workout_order_with_provider(receipts(), rows(), DAY, now=AFTER)["top3Research"]
+        self.assertEqual(top["baselineCapturePercent"], 83.33)
+        self.assertEqual(top["refinedCapturePercent"], 83.33)
+        self.assertEqual(top["differencePercentagePoints"], 0)
+        self.assertEqual(top["unchangedRaceCount"], 1)
+        top = compare_workout_order_with_provider(receipts(), rows()[:-1], DAY, now=AFTER)["top3Research"]
+        self.assertEqual(top["comparedRaceCount"], 0)
+        self.assertIsNone(top["baselineCapturePercent"])
+        self.assertIsNone(top["refinedCapturePercent"])
+        self.assertIsNone(top["differencePercentagePoints"])
+
+    def test_top3_comparison_excludes_small_field_and_exact_ties_do_not_use_number(self):
+        from owner_workout_order_provider_pairs import _top3_expected_capture
+        from fractions import Fraction
+        horses = [{"number": n, "trainingBand": "A", "withinBandRank": 1}
+                  for n in (1, 3, 5, 7, 9)]
+        for actual in ({1, 3, 5}, {5, 7, 9}):
+            self.assertEqual(_top3_expected_capture(horses, actual, refine=True), Fraction(9, 5))
+        small = receipts()[0]
+        small = {**small, "raceRunnerCount": 3, "horses": small["horses"][:3]}
+        top = compare_workout_order_with_provider([small], rows()[:3], DAY, now=AFTER)["top3Research"]
+        self.assertEqual(top["comparedRaceCount"], 0)
+        self.assertIsNone(top["baselineCapturePercent"])
+
     def test_same_study_can_be_concordant_but_is_not_a_model_score(self):
         source_rows=rows()
         source_rows[0]["order_of_finish"]="01"
@@ -134,3 +186,4 @@ class WorkoutOrderProviderPairTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
