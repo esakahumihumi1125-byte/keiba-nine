@@ -239,7 +239,7 @@ LOGIN_CSS = '''body{margin:0;background:radial-gradient(ellipse 120% 48% at 85% 
 @media(max-width:360px){.arc-brand{gap:6px;padding:13px 7px}.arc-brand-copy h1{font-size:23px}.arc-brand-owner{font-size:11px}.arc-brand-mark{width:78px}}
 
 '''
-HTML = '''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ARC RACE｜本人用ホーム</title><meta name="keiba-owner-release" content="__OWNER_RELEASE__"><meta name="theme-color" content="#09172b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="ARC RACE"><link rel="stylesheet" href="/app.css?theme=arc-blue-home-20261204"></head><body><main><header class="arc-brand" aria-label="ARC RACE アークレース">__ARC_HOME_HORSE_MARK__<div class="arc-brand-copy"><h1>ARC RACE</h1><p class="arc-brand-jp">アークレース</p><p class="arc-brand-sub">AI競馬予想・データ分析</p><p class="arc-brand-engine"><strong>OWNER</strong></p></div></header><p class="top-lead">本人用ホーム</p><div class="preview-mode"><strong>研究用の自動予想・馬券記録が使えます</strong><span>正式10項目・JRA公式結果照合・自動購入は未完成</span></div><section class="owner-quick-start" aria-label="本人用の実戦メニュー"><h2>本人用メニュー</h2><p class="muted">予想・結果・馬券記録・WIN5</p><nav class="owner-home-four" aria-label="本人用の主要4メニュー"><a class="owner-main-action" href="__OWNER_FORECAST_ROUTE__">🐎 __OWNER_FORECAST_TITLE__</a>__OWNER_RESULTS_PRIMARY__<a class="owner-main-action" href="/my-tickets">🎫 馬券・実戦記録</a><a class="owner-main-action" href="https://esakahumihumi1125-byte.github.io/keiba-nine/keiba-nine-beta51-feed-record.html#win5" rel="noopener noreferrer">🏆 WIN5（旧画面）</a></nav>__OWNER_AUTO_QUICK_LINK__<p class="muted">「結果・100円仮想収支」はJRA公式の結果照合が未完成のため、確定回収率ではありません。WIN5の購入や変更は別操作で、ここでは自動購入しません。</p><details class="owner-home-extra"><summary>その他｜補助機能・過去の研究画面を開く</summary><a class="owner-sub-action" href="/owner-preday-forecast">前日の参考予想（登録済みなら自動表示・別画面）</a><a class="owner-sub-action" href="/owner-decision-audit">買い候補・見送りの結果比較（自己入力・研究用）</a><a class="owner-sub-action" href="/my-scorecard">手動の馬番・5項目評価</a><a class="owner-sub-action" href="/jrdb-mail-local#predayPanel">JRDB前日情報の手動取り込み</a><a class="owner-sub-action" href="/owner-races">開催日の準備状況・レース選択</a><a class="owner-sub-action" href="/owner-auto-trial">JRDBの2項目研究用試算</a><a class="owner-sub-action" href="/owner-daily-review">過去の仮想振り返り</a><a class="owner-sub-action" href="/owner-review">着順別の振り返り</a><a class="owner-sub-action" href="/jrdb-mail-local">JRDB資料・馬番メモ</a><a class="owner-sub-action" href="/owner-backup">端末内12種類の記録をバックアップ・復元</a></details><p class="muted">ホーム画面から開いた場合、Safariとデータが別になることがあります。重要な記録はバックアップしてください。</p></section><details class="owner-release-panel developer-menu"><summary>最新版の配信確認（必要なときだけ）</summary><p class="muted">GitHubの最新版と、現在Renderで稼働しているコードを照合します。自動更新・デプロイは実行しません。</p><button id="deployCheck" type="button">配信中の版を照合</button><p id="deployResult" class="muted" role="status">必要なときだけ確認できます。買い目やJRDBデータは送信しません。</p><a href="/ui-version" target="_blank" rel="noopener noreferrer">配信中の版IDを見る</a></details><details class="developer-menu"><summary>旧メニュー・詳しい設定を見る</summary><nav class="jump-nav" aria-label="実戦で使うメニュー"><a href="/owner-auto-trial">JRDBから1R自動試算</a><a href="/owner-preday-forecast">前日予想を開く</a><a href="/owner-races">開催レース一覧</a><a href="/my-tickets">3連単・購入記録</a><a href="/owner-daily-review">過去の予想振り返り</a><a href="/owner-review">着順別の予想振り返り</a><a href="/my-scorecard">5項目評価と全R買い目作成</a><a href="/jrdb-mail-local">JRDB資料・馬番メモ</a><a href="/owner-backup">バックアップ・復元</a><a href="#ownerTools">接続・設定</a></nav></details><details class="developer-menu"><summary>開発用テスト・詳細画面を開く（架空データ）</summary><nav class="jump-nav" aria-label="開発用の詳細メニュー"><a href="/research-batch-demo">全36R一括テスト（架空）</a><a href="/research-validation-demo">1着候補の振り返り（架空）</a><a href="/day-pipeline">全R資料の一括準備（API待ち）</a><a href="#researchPanel">予想デモ</a><a href="#jrdbSection">レース選択</a><a href="#operatorFactorPanel">資料チェック</a></nav></details><p class="muted" id="uiVersion">画面版：iphone-login-recovery-20261105-v9</p><details class="developer-panel"><summary>架空の予想デモを表示（開発確認用）</summary><section id="researchPanel" class="research-panel"><p class="research-kicker">KEIBA NINE • OWNER TEST</p><h2>総合評価と3連単</h2>
+HTML = '''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ARC RACE｜本人用ホーム</title><meta name="keiba-owner-release" content="__OWNER_RELEASE__"><meta name="theme-color" content="#09172b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="ARC RACE"><link rel="stylesheet" href="/app.css?theme=arc-blue-home-20261204"></head><body><main><header class="arc-brand" aria-label="ARC RACE アークレース">__ARC_HOME_HORSE_MARK__<div class="arc-brand-copy"><h1>ARC RACE</h1><p class="arc-brand-jp">アークレース</p><p class="arc-brand-sub">AI競馬予想・データ分析</p><p class="arc-brand-engine"><strong>OWNER</strong></p></div></header><p class="top-lead">本人用ホーム</p><div class="preview-mode"><strong>研究用の自動予想・馬券記録が使えます</strong><span>正式10項目・JRA公式結果照合・自動購入は未完成</span></div><section class="owner-quick-start" aria-label="本人用の実戦メニュー"><h2>本人用メニュー</h2><p class="muted">予想・結果・馬券記録・WIN5</p><nav class="owner-home-four" aria-label="本人用の主要4メニュー"><a class="owner-main-action" href="__OWNER_FORECAST_ROUTE__">🐎 __OWNER_FORECAST_TITLE__</a>__OWNER_RESULTS_PRIMARY__<a class="owner-main-action" href="/my-tickets">🎫 馬券・実戦記録</a><a class="owner-main-action" href="https://esakahumihumi1125-byte.github.io/keiba-nine/keiba-nine-beta51-feed-record.html#win5" rel="noopener noreferrer">🏆 WIN5（旧画面）</a></nav><p class="muted">「結果・100円仮想収支」はJRA公式の結果照合が未完成のため、確定回収率ではありません。WIN5の購入や変更は別操作で、ここでは自動購入しません。</p><details class="owner-home-extra"><summary>その他｜補助機能・過去の研究画面を開く</summary>__OWNER_AUTO_QUICK_LINK__<a class="owner-sub-action" href="/owner-preday-forecast">前日の参考予想（登録済みなら自動表示・別画面）</a><a class="owner-sub-action" href="/owner-decision-audit">買い候補・見送りの結果比較（自己入力・研究用）</a><a class="owner-sub-action" href="/my-scorecard">手動の馬番・5項目評価</a><a class="owner-sub-action" href="/jrdb-mail-local#predayPanel">JRDB前日情報の手動取り込み</a><a class="owner-sub-action" href="/owner-races">開催日の準備状況・レース選択</a><a class="owner-sub-action" href="/owner-auto-trial">JRDBの2項目研究用試算</a><a class="owner-sub-action" href="/owner-daily-review">過去の仮想振り返り</a><a class="owner-sub-action" href="/owner-review">着順別の振り返り</a><a class="owner-sub-action" href="/jrdb-mail-local">JRDB資料・馬番メモ</a><a class="owner-sub-action" href="/owner-backup">端末内12種類の記録をバックアップ・復元</a></details><p class="muted">ホーム画面から開いた場合、Safariとデータが別になることがあります。重要な記録はバックアップしてください。</p></section><details class="owner-release-panel developer-menu"><summary>最新版の配信確認（必要なときだけ）</summary><p class="muted">GitHubの最新版と、現在Renderで稼働しているコードを照合します。自動更新・デプロイは実行しません。</p><button id="deployCheck" type="button">配信中の版を照合</button><p id="deployResult" class="muted" role="status">必要なときだけ確認できます。買い目やJRDBデータは送信しません。</p><a href="/ui-version" target="_blank" rel="noopener noreferrer">配信中の版IDを見る</a></details><details class="developer-menu"><summary>旧メニュー・詳しい設定を見る</summary><nav class="jump-nav" aria-label="実戦で使うメニュー"><a href="/owner-auto-trial">JRDBから1R自動試算</a><a href="/owner-preday-forecast">前日予想を開く</a><a href="/owner-races">開催レース一覧</a><a href="/my-tickets">3連単・購入記録</a><a href="/owner-daily-review">過去の予想振り返り</a><a href="/owner-review">着順別の予想振り返り</a><a href="/my-scorecard">5項目評価と全R買い目作成</a><a href="/jrdb-mail-local">JRDB資料・馬番メモ</a><a href="/owner-backup">バックアップ・復元</a><a href="#ownerTools">接続・設定</a></nav></details><details class="developer-menu"><summary>開発用テスト・詳細画面を開く（架空データ）</summary><nav class="jump-nav" aria-label="開発用の詳細メニュー"><a href="/research-batch-demo">全36R一括テスト（架空）</a><a href="/research-validation-demo">1着候補の振り返り（架空）</a><a href="/day-pipeline">全R資料の一括準備（API待ち）</a><a href="#researchPanel">予想デモ</a><a href="#jrdbSection">レース選択</a><a href="#operatorFactorPanel">資料チェック</a></nav></details><p class="muted" id="uiVersion">画面版：iphone-login-recovery-20261105-v9</p><details class="developer-panel"><summary>架空の予想デモを表示（開発確認用）</summary><section id="researchPanel" class="research-panel"><p class="research-kicker">KEIBA NINE • OWNER TEST</p><h2>総合評価と3連単</h2>
 <p class="research-intro">見やすい予想画面の動作確認。<strong>架空8頭のテスト専用</strong>です。実レース・JRDB有料データ・購入には使えません。</p>
 <button id="researchDemo" class="primary-run">架空8頭で予想画面を確認</button>
 <p id="researchMessage" role="status">未検証。上のボタンで架空8頭の画面を表示できます。</p>
@@ -1265,7 +1265,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 
 # Owner-only shared visual shell; never used for API, login or preview responses.
 _OWNER_NAV_PAGES = {
-    '/': 'home', '/owner-auto-forecast': 'home', '/owner-win5': 'home',
+    '/': 'home', '/owner-auto-forecast': 'settings', '/owner-win5': 'home',
     '/owner-gmail-setup': 'settings', '/owner-jvlink-compare': 'settings',
     '/owner-backup': 'settings', '/owner-races': 'forecast',
     '/my-scorecard': 'forecast', '/my-tickets': 'results',
@@ -1303,7 +1303,7 @@ body main .arc-owner-unified-nav a:nth-child(4)::before{content:'⚙'}
 """
 def _owner_visual_shell(path, html):
     active = _OWNER_NAV_PAGES[path]
-    links = (('home', '/owner-auto-forecast', 'ホーム'),
+    links = (('home', '/', 'ホーム'),
              ('forecast', '/owner-preday-forecast', '予想'),
              ('results', '/owner-100yen-review', '結果'),
              ('settings', '/owner-gmail-setup', '設定'))
@@ -1557,13 +1557,12 @@ def create_app(settings=None):
                 preday_mail_configured = private_owner and (
                     bridge_enabled(settings) or stored_preday_reference_configured(settings))
                 primary_route = ('/owner-preday-forecast'
-                                 if preday_day_label or preday_mail_configured else
-                                 '/owner-auto-forecast' if private_owner else
+                                 if private_owner else
                                  '/owner-auto-trial')
                 primary_label = (preday_day_label + 'の前日参考予想（研究用）'
                                  if preday_day_label else
                                  '全R前日・直前の参考予想' if preday_mail_configured else
-                                 'JRDB2項目の暫定研究予想を見る' if private_owner else
+                                 '予想を見る（配信状況を確認）' if private_owner else
                                  '暫定予想の研究画面（プレビュー）')
                 text = (text.replace('__OWNER_FORECAST_ROUTE__', primary_route)
                             .replace('__OWNER_FORECAST_TITLE__', primary_label)
@@ -1575,7 +1574,7 @@ def create_app(settings=None):
                             .replace('__OWNER_AUTO_QUICK_LINK__',
                                      '<p class="owner-auto-quick-access">'
                                      '<a class="owner-sub-action" href="/owner-auto-forecast">'
-                                     '🐎 JRDB2項目の全R研究予想を開く'
+                                     '研究・資料確認（必要なときだけ）'
                                      '</a></p>'
                                      if private_owner else ''))
                 if private_owner:
@@ -1585,7 +1584,7 @@ def create_app(settings=None):
                                          'JRDB β版の2項目研究用試算（本人専用）')
                                 .replace(
                                   '<a class="owner-main-action" href="/my-scorecard">',
-                                  '<a class="owner-main-action" href="/owner-auto-forecast">'
+                                  '<a class="owner-sub-action" href="/owner-auto-forecast">'
                                   '② 全場・全Rの自動暫定予想と3連単下書き</a>'
                                   '<a class="owner-sub-action" href="/owner-jrdb-day-research">'
                                   'JRDB全場・全Rの2項目暫定評価を一括表示</a>'
