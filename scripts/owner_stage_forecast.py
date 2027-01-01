@@ -156,14 +156,48 @@ def _archived_final_report(settings, day, *, now, opener):
             UnicodeError,HTTPError,URLError,OSError):
         return None
 
+def _can_use_archive_without_live_mail(stored, archived, day, now):
+    """Only skip the live scan if all known imminent early races are covered.
+
+    The early feed is a reference, NOT an official day schedule. A single
+    archived race is not evidence that other races have no new final mail.
+    Use a maximum 30-minute window, consistent with validate_stage_feed.
+    """
+    if not archived or not all("finalIndex" in r for r in archived):
+        return False
+    expected = set()
+    for r in stored["early"]:
+        off = datetime.fromisoformat(day + "T" + r["time"] + ":00+09:00")
+        if 0 < (off - now).total_seconds() <= 30 * 60:
+            expected.add((r["track"], r["race"], r["time"]))
+    captured = {(r["track"], r["race"], r["time"]) for r in archived}
+    # Equality also rejects stale scheduled times and unexpected coordinates.
+    return bool(expected) and expected == captured
+
+
 def _with_archived_final(report, archived):
-    """Prefer fixed captures for matching races, without modifying their tickets."""
-    if not archived:return report
-    final={(r["track"],r["race"]):r for r in report["final"]}
-    for r in archived:final[(r["track"],r["race"])]=r
-    if len(final)>36 or len({r["track"] for r in list(final.values())+report["early"]})>3:
+    """Keep valid first captures; withhold a conflicting current off time.
+
+    The old fixed receipt stays intact. Never display its old scheduled time
+    as a current final when a newly received edition reports a different one.
+    No ticket recalculation or storage mutation.
+    """
+    if not archived:
         return report
-    return {**report,"final":list(final.values()),"finalCount":len(final)}
+    final = {(r["track"], r["race"]): r for r in report["final"]}
+    for r in archived:
+        key = (r["track"], r["race"])
+        live = final.get(key)
+        if live is not None and live["time"] != r["time"]:
+            del final[key]
+            continue
+        final[key] = r
+    if len(final) > 36 or len({r["track"] for r in list(final.values()) + report["early"]}) > 3:
+        # Preserve the previously validated live report rather than merge
+        # unrelated/oversized material.
+        return report
+    return {**report, "final": list(final.values()), "finalCount": len(final)}
+
 
 def fetch_stage_forecasts(settings,day,*,now,opener=urlopen):
     selected=_check_preday_window(day,now,max_lead=3)
@@ -184,7 +218,7 @@ def fetch_stage_forecasts(settings,day,*,now,opener=urlopen):
         # final archive avoids waiting for an expensive live Gmail scan.
         if selected==now.astimezone(JST).date() and stored is not None:
             archived=_archived_final_report(settings,day,now=now,opener=opener)
-            if archived and all("finalIndex" in r for r in archived):
+            if _can_use_archive_without_live_mail(stored, archived, day, now):
                 return _with_archived_final(stored,archived)
         req=Request(settings[BRIDGE_URL],data=json.dumps({"action":"stage_forecasts","token":settings[BRIDGE_TOKEN],"date":day}).encode("utf-8"),
           headers={"Content-Type":"text/plain; charset=utf-8","Accept":"application/json"},method="POST")
@@ -203,3 +237,4 @@ def fetch_stage_forecasts(settings,day,*,now,opener=urlopen):
                 return _with_archived_final(base,archived)
             if stored is None:raise BridgeUnavailable("Stage mail unavailable") from None
     return stored
+
