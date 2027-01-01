@@ -1,5 +1,5 @@
 """Read-only visibility into incomplete normalized research points."""
-HTML_BLOCK = """<details class="arc-score-audit" id="fpFactorReadiness"><summary id="fpFactorReadinessSummary">10項目の採点状況</summary><div id="fpFactorReadinessBody"></div></details>"""
+HTML_BLOCK = """<details class="arc-factor-readiness" id="fpFactorReadiness"><summary id="fpFactorReadinessSummary">10項目の採点状況</summary><div id="fpFactorReadinessBody"></div></details>"""
 JS_BLOCK = r"""
 // Only count the same validated and pre-off matches used by the race audit.
 // A relative mail index or an unverified PC rank is never a factor score.
@@ -76,4 +76,6 @@ def attach_factor_readiness(html, js, css):
     js=js.replace(day_anchor,day_anchor+"\n paintFactorReadiness(day);",1)
     js=js.replace(mark_anchor,mark_anchor+"\n paintFactorReadiness(day);",1)
     js=js.replace(bounds_anchor,bounds_anchor.replace(" host.append(details);"," appendFactorBounds(details,active,frameField);\n host.append(details);"),1)
+    css=css.replace(".arc-score-audit{",".arc-score-audit,.arc-factor-readiness{",1)
+    css=css.replace(".arc-score-audit>summary{",".arc-score-audit>summary,.arc-factor-readiness>summary{",1)
     return html,js,css
