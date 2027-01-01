@@ -5891,6 +5891,62 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  await new Promise(r=>setImmediate(r));
  assert.equal(badSeverity.get('autoTkyTrainingRows').children.length,0);
  assert.equal(badSeverity.storage.has('keiba-nine-owner-real-purchases-v1'),false);
+ // Single-index research is isolated from the paired training grade and
+ // only displayed for linked, incomplete index records.
+ const singleIndex=heldReasonBreakdownFixture();
+ singleIndex.races[0].runners[4].missingReasons=['missing_training_indices'];
+ withSourcePassport(withTenPreview(singleIndex));
+ singleIndex.workoutSingleIndexComparison={
+  version:'owner-workout-single-index-comparison-1',date:day,raceCount:1,
+  studiedRaceCount:1,weight:30,researchOnly:true,privateOwnerOnly:true,
+  modelCalibrated:false,formalGradeReady:false,officialJraVerified:false,
+  sourcePublicationTimeVerified:false,predictionReady:false,bettingReady:false,
+  ticketsIssued:0,newProviderRequests:0,changesExistingReceipts:false,
+  rawIndicesIncluded:false,
+  races:[{track:'東京',race:1,postTime:singleIndex.races[0].postTime,
+   runnerCount:7,metric:'workout_only',runners:[30,25,17.5,17.5,10,5,0].map(
+    (v,i)=>({number:i+1,observedRank:[1,2,3,3,5,6,7][i],researchPoints30:v}))}]
+ };
+ const singlePanel=view=>view.get('autoRaces').children[0]?.children[0]?.children
+  .find(x=>x.className==='single-workout-index-research');
+ for(const metric of ['workout_only','finish_only']){
+  const sample=structuredClone(singleIndex);
+  sample.workoutSingleIndexComparison.races[0].metric=metric;
+  const view=boot({initialServerRaw:sample});
+  await new Promise(r=>setImmediate(r));
+  const panel=singlePanel(view);
+  assert.ok(panel);
+  assert.match(panel.children[0].textContent,metric==='workout_only'?/追切指数のみ/:/仕上指数のみ/);
+  assert.equal(panel.children[3].textContent,'3番：3位・17.50 / 30点');
+  assert.equal(panel.children[4].textContent,'4番：3位・17.50 / 30点');
+  assert.match(panel.children.at(-1).textContent,/正式調教評価・総合点・買い目・保存記録には反映しません/);
+  assert.equal(view.storage.has(STORAGE),false);
+  assert.equal(view.storage.has('keiba-nine-owner-real-purchases-v1'),false);
+ }
+ for(const change of [
+  x=>x.races[0].runners[2].researchPoints30=18,
+  x=>x.races[0].runners[2].observedRank=2,
+  x=>x.races[0].runners[0].number=2,
+  x=>x.races[0].metric='mixed',
+  x=>x.races[0].postTime='01:00',
+  x=>x.formalGradeReady=true,
+  x=>x.date='20980101'
+ ]){
+  const bad=structuredClone(singleIndex);change(bad.workoutSingleIndexComparison);
+  const view=boot({initialServerRaw:bad});
+  await new Promise(r=>setImmediate(r));
+  assert.ok(view.get('autoRaces').children.length);
+  assert.equal(singlePanel(view),undefined);
+ }
+ const noLink=structuredClone(singleIndex);
+ noLink.races[0].runners[4].missingReasons=['no_linked_training_record'];
+ withSourcePassport(withTenPreview(noLink));
+ const noLinkView=boot({initialServerRaw:noLink});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(singlePanel(noLinkView),undefined);
+ const singleAfter=boot({initialServerRaw:singleIndex,initialClock:'2099-01-01T03:00:00Z'});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(singlePanel(singleAfter),undefined);
  // Real /tcy workout-index ordering stays within the same provisional
  // S/A/B/C grade. It is NOT a new win ranking or fabricated 30-point score.
  const indexOrder=resultWith('a'.repeat(64));

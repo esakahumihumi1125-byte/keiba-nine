@@ -6,7 +6,8 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
-from owner_workout_index_order import workout_index_order, workout_numeric_comparison, unavailable
+from owner_workout_index_order import (workout_index_order, workout_numeric_comparison,
+                                       workout_single_index_comparison, unavailable)
 
 DAY = "20990101"
 BEFORE = datetime.fromisoformat("2099-01-01T09:00:00+09:00")
@@ -106,6 +107,66 @@ class WorkoutIndexOrderTests(unittest.TestCase):
             self.assertEqual(workout_numeric_comparison(pp,ee,tt,oo,DAY,now=BEFORE)
                              ["studiedRaceCount"],0)
 
+    def test_single_index_research_requires_complete_same_field_and_keeps_primary(self):
+        for absent, metric, expected in (
+            ("siagarisisu", "workout_only", [30, 22.5, 15, 7.5, 0]),
+            ("oikirisisu", "finish_only", [30, 22.5, 11.25, 11.25, 0]),
+        ):
+            p,e,t,r=data()
+            for entry in e:
+                entry["withdrawn_flag"]="0"
+            r["races"][0].update(reason="missing_factors",horseCount=5)
+            t[0][absent]=None
+            r["races"][0]["runners"][0].update(training="未評価",missingReasons=["missing_training_indices"])
+            before=copy.deepcopy((p,e,t,r))
+            out=workout_single_index_comparison(p,e,t,r,DAY,now=BEFORE)
+            self.assertEqual(out["studiedRaceCount"],1)
+            row=out["races"][0]
+            self.assertEqual(row["metric"],metric)
+            self.assertEqual([h["researchPoints30"] for h in row["runners"]],expected)
+            self.assertEqual([h["observedRank"] for h in row["runners"]],
+                             [1,2,3,4,5] if metric=="workout_only" else [1,2,3,3,5])
+            self.assertEqual((p,e,t,r),before)
+            self.assertEqual(out["newProviderRequests"],0)
+            self.assertEqual(out["ticketsIssued"],0)
+            self.assertFalse(out["formalGradeReady"])
+            self.assertFalse(out["predictionReady"])
+            for private in ("horse_id","racekey","oikirisisu","siagarisisu","PAID-NAME"):
+                self.assertNotIn(private,repr(out))
+            self.assertEqual(workout_single_index_comparison(p,e,t,r,DAY,now=AFTER)
+                             ["studiedRaceCount"],0)
+
+    def test_single_index_research_never_mixes_fields_or_rescues_bad_identity(self):
+        p,e,t,r=data()
+        for entry in e:
+            entry["withdrawn_flag"]="0"
+        r["races"][0].update(reason="missing_factors",horseCount=5)
+        t[0]["siagarisisu"]=None
+        r["races"][0]["runners"][0].update(training="未評価",missingReasons=["missing_training_indices"])
+        for mutate in (
+            lambda p,e,t,r: t[1].update(oikirisisu=None),
+            lambda p,e,t,r: t[0].update(siagarisisu="bad"),
+            lambda p,e,t,r: t[0].update(racedate="20980101"),
+            lambda p,e,t,r: t[0].update(horse_number="02"),
+            lambda p,e,t,r: t.append(copy.deepcopy(t[0])),
+            lambda p,e,t,r: t.pop(),
+            lambda p,e,t,r: e[0].update(withdrawn_flag="1"),
+            lambda p,e,t,r: e[0].pop("withdrawn_flag"),
+            lambda p,e,t,r: r["races"][0]["runners"][0].update(training="S"),
+            lambda p,e,t,r: r["races"][0]["runners"][1].update(number=18),
+            lambda p,e,t,r: r["races"][0].update(status="provisional_draft"),
+            lambda p,e,t,r: p[0].update(headcount=6),
+        ):
+            inputs=copy.deepcopy((p,e,t,r))
+            mutate(*inputs)
+            self.assertEqual(workout_single_index_comparison(*inputs,DAY,now=BEFORE)
+                             ["studiedRaceCount"],0)
+        # Both complete belongs exclusively to the original paired model.
+        t[0]["siagarisisu"]=78
+        r["races"][0]["runners"][0]["training"]="S"
+        self.assertEqual(workout_single_index_comparison(p,e,t,r,DAY,now=BEFORE)
+                         ["studiedRaceCount"],0)
+
     def test_post_time_including_boundary_never_creates_new_order(self):
         for date in (AFTER,datetime.fromisoformat("2099-01-01T12:00:00+09:00")):
             result=workout_index_order(*data(),DAY,now=date)
@@ -138,3 +199,4 @@ class WorkoutIndexOrderTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+

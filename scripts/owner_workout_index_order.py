@@ -252,3 +252,125 @@ def workout_numeric_comparison(programme, entries, training, order, day, *, now)
         "predictionReady": False, "newProviderRequests": 0,
         "changesExistingReceipts": False,
     }
+
+
+def workout_single_index_comparison(programme, entries, training, report, day, *, now):
+    """Independent 30-point research when exactly one /tcy field is complete.
+
+    Never mix different measures between horses or substitute a missing index.
+    The original paired-index grade remains unassessed. No tickets/receipts.
+    """
+    if (not isinstance(day, str) or not re.fullmatch(r"20\d{6}", day)
+            or not isinstance(now, datetime) or now.tzinfo is None
+            or now.utcoffset() is None
+            or not isinstance(programme, list) or len(programme) > 120
+            or not isinstance(entries, list) or len(entries) > 50000
+            or not isinstance(training, list) or len(training) > 50000
+            or not isinstance(report, dict)
+            or report.get("version") != "jrdb-owner-auto-draft-1"
+            or report.get("date") != day
+            or report.get("researchOnly") is not True
+            or report.get("privateOwnerOnly") is not True
+            or report.get("officialJraVerified") is not False
+            or report.get("overallPredictionReady") is not False
+            or not isinstance(report.get("races"), list)
+            or report.get("raceCount") != len(programme)
+            or len(report["races"]) != len(programme)):
+        raise CoverageError("Invalid single workout comparison input")
+    sources = {}
+    for row in programme:
+        key = row["racekey"]
+        coord = row["track"], row["race"]
+        if key in sources or row.get("racedate") != day:
+            raise CoverageError("Invalid single workout programme")
+        sources[key] = (coord, [], [])
+    drafts = {}
+    for row in report["races"]:
+        coord = row["track"], row["race"]
+        if coord in drafts:
+            raise CoverageError("Duplicate single workout draft")
+        drafts[coord] = row
+    if {s[0] for s in sources.values()} != set(drafts):
+        raise CoverageError("Single workout race set mismatch")
+    for collection, column in ((entries, 1), (training, 2)):
+        for row in collection:
+            if not isinstance(row, dict) or type(row.get("racekey")) is not str or row["racekey"] not in sources:
+                raise CoverageError("Unmatched single workout source row")
+            sources[row["racekey"]][column].append(row)
+    result = []
+    for race in programme:
+        coord, one_entries, one_training = sources[race["racekey"]]
+        draft = drafts[coord]
+        post = race.get("post_time")
+        if (draft.get("status") != "hold" or draft.get("reason") != "missing_factors"
+                or not isinstance(post, str) or not POST.fullmatch(post)
+                or draft.get("postTime") != post):
+            continue
+        try:
+            off = datetime.strptime(day + post, "%Y%m%d%H:%M").replace(tzinfo=JST)
+            if now >= off:
+                continue
+            roster = draft.get("runners")
+            if (not isinstance(roster, list) or not 4 <= len(roster) <= 18
+                    or len(roster) != len(one_entries)
+                    or race.get("headcount") != len(roster)
+                    or draft.get("horseCount") != len(roster)
+                    or any(e.get("withdrawn_flag") != "0" for e in one_entries)):
+                continue
+            expected = {}
+            for runner in roster:
+                n = runner.get("number")
+                if (type(n) is not int or not 1 <= n <= 18 or n in expected
+                        or runner.get("training") not in (*BANDS, "未評価")):
+                    raise CoverageError("Invalid single workout runner")
+                if (runner["training"] == "未評価"
+                        and (not isinstance(runner.get("missingReasons"), list)
+                             or "missing_training_indices" not in runner["missingReasons"]
+                             or "no_linked_training_record" in runner["missingReasons"])):
+                    raise CoverageError("Missing workout source not linked")
+                expected[n] = runner["training"]
+            if "未評価" not in expected.values():
+                continue
+            # Reuse the strict primary audit (date, identity, duplicates and
+            # numeric formats). A malformed source is not a missing value.
+            hints = build_training_hints([race], one_entries, one_training, day)[0]["gradesByNumber"]
+            if {int(n): g for n, g in hints.items()} != expected:
+                continue
+            by_number = {e["horse_number"]: int(e["horse_number"]) for e in one_entries}
+            by_id = {e["horse_id"]: int(e["horse_number"]) for e in one_entries if e.get("horse_id")}
+            paired = {}
+            for row in one_training:
+                n = by_id.get(row.get("horse_id")) or by_number.get(row.get("horse_number"))
+                if n is None:
+                    raise CoverageError("Unmatched single workout runner")
+                if n in paired:
+                    raise CoverageError("Duplicate single workout runner")
+                paired[n] = (_index(row.get("oikirisisu")), _index(row.get("siagarisisu")))
+            if set(paired) != set(expected):
+                continue
+            complete = [all(v[i] is not None for v in paired.values()) for i in (0, 1)]
+            if complete.count(True) != 1:
+                continue
+            i = complete.index(True)
+            sorted_values = sorted(((n, v[i]) for n, v in paired.items()), key=lambda item: (-item[1], item[0]))
+            runners = []
+            for n, value in sorted_values:
+                above = sum(other > value for _, other in sorted_values)
+                equal = sum(other == value for _, other in sorted_values)
+                below = len(sorted_values) - above - equal
+                points = round(30 * (2 * below + equal - 1) / (2 * (len(sorted_values) - 1)), 4)
+                runners.append({"number": n, "observedRank": above + 1, "researchPoints30": points})
+            result.append({"track": coord[0], "race": coord[1], "postTime": post,
+                           "runnerCount": len(runners), "metric": ("workout_only", "finish_only")[i],
+                           "runners": runners})
+        except (CoverageError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+            continue
+    return {"version": "owner-workout-single-index-comparison-1", "date": day,
+            "raceCount": len(programme), "studiedRaceCount": len(result), "races": result,
+            "weight": 30, "researchOnly": True, "privateOwnerOnly": True,
+            "modelCalibrated": False, "formalGradeReady": False,
+            "officialJraVerified": False, "sourcePublicationTimeVerified": False,
+            "predictionReady": False, "bettingReady": False, "ticketsIssued": 0,
+            "newProviderRequests": 0, "changesExistingReceipts": False,
+            "rawIndicesIncluded": False}
+
