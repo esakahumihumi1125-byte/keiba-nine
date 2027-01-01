@@ -287,6 +287,73 @@ class FiveCoreProviderReviewTests(unittest.TestCase):
                 self.assertIsNone(metric["withPacePercent"])
                 self.assertIsNone(metric["differencePercentagePoints"])
 
+    def test_ground_fixed_zero_twelve_fifteen_sensitivity(self):
+        originals, _ = signed()
+        from owner_five_core_receipts import WEIGHTS, POINTS
+        snap = copy.deepcopy(originals[0])
+        snap["raceRunnerCount"] = snap["observedRunnerCount"] = 4
+        rows = [row(horse=f"{n:02d}", finish=f"{n:02d}") for n in range(1, 5)]
+        # Ground A vs B, other four favor horse 4 by exactly 14 points
+        # in third-point units: 17 pace minus 3 recent. 12 does not
+        # reverse the ordering; 15 does. No learned or postrace weights.
+        b = dict.fromkeys(WEIGHTS, "B")
+        low = {**b, "recent": "A", "ground": "A"}
+        high = {**b, "pace": "A"}
+        top = dict.fromkeys(WEIGHTS, "S")
+        cases = (
+            ([low, top, top, high], (66.67, 66.67, 100.0), (0.0, 0.0, 100.0),
+             (0, 1, 0), (1, 0, 0)),
+            ([high, top, top, low], (100.0, 100.0, 66.67), (100.0, 100.0, 0.0),
+             (0, 1, 0), (0, 0, 1)),
+            ([{**b, "ground": "S"}] * 3 + [{**b, "ground": "C"}],
+             (75.0, 100.0, 100.0), (75.0, 100.0, 100.0), (1, 0, 0), (0, 1, 0)),
+            ([b] * 4, (75.0, 75.0, 75.0), (75.0, 75.0, 75.0), (0, 1, 0), (0, 1, 0)),
+        )
+        for bands, podium_rates, winner_rates, reference_counts, approved_counts in cases:
+            with self.subTest(podium_rates=podium_rates):
+                snap["horses"] = [
+                    {"number": n, "bands": dict(grades),
+                     "rawThirdPoints": sum(WEIGHTS[k] * POINTS[grades[k]] for k in WEIGHTS)}
+                    for n, grades in enumerate(bands, 1)
+                ]
+                before = copy.deepcopy(snap)
+                result = compare_five_core_provider_results([snap], rows[::-1], DAY, now=AFTER)
+                study = result["groundTop3Research"]
+                self.assertEqual(snap, before)
+                self.assertEqual(study["comparedRaceCount"], 1)
+                self.assertEqual(study["referenceGroundWeight"], 12)
+                self.assertEqual(study["approvedRawGroundWeight"], 15)
+                self.assertFalse(study["actualGoingVerified"])
+                self.assertFalse(study["changesExistingReceipts"])
+                self.assertEqual(study["newProviderRequests"], 0)
+                for metric, rates in (("podiumCapture", podium_rates),
+                                      ("winnerInTop3", winner_rates)):
+                    report = study[metric]
+                    self.assertEqual(tuple(report[k] for k in (
+                        "withoutGroundPercent", "reference12Percent", "approvedRaw15Percent")), rates)
+                    self.assertEqual(report["reference12Percent"],
+                                     result["paceTop3Research"][metric]["withPacePercent"])
+                    for key, counts in (("referenceVsWithout", reference_counts),
+                                        ("approvedVsReference", approved_counts)):
+                        self.assertEqual(tuple(report[key][k] for k in (
+                            "improvedRaceCount", "unchangedRaceCount", "worsenedRaceCount")), counts)
+                    self.assertAlmostEqual(report["approvedVsReference"]["differencePercentagePoints"],
+                                           rates[2] - rates[1], places=2)
+        partial = copy.deepcopy(snap)
+        partial["horses"].pop()
+        partial["observedRunnerCount"] = 3
+        three = copy.deepcopy(partial)
+        three["raceRunnerCount"] = 3
+        for snapshot, outcomes in ((snap, rows[:3]), (partial, rows), (three, rows[:3])):
+            study = compare_five_core_provider_results(
+                [snapshot], outcomes, DAY, now=AFTER)["groundTop3Research"]
+            self.assertEqual(study["comparedRaceCount"], 0)
+            for metric in ("podiumCapture", "winnerInTop3"):
+                for key in ("withoutGroundPercent", "reference12Percent", "approvedRaw15Percent"):
+                    self.assertIsNone(study[metric][key])
+                for key in ("referenceVsWithout", "approvedVsReference"):
+                    self.assertIsNone(study[metric][key]["differencePercentagePoints"])
+
     def test_invalid_identity_and_unsigned_schema_are_rejected(self):
         originals, _ = signed()
         for bad in (
@@ -357,5 +424,6 @@ class FiveCoreProviderReviewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
