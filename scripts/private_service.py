@@ -1946,7 +1946,11 @@ def create_app(settings=None):
                 expected_fields = (
                     {'date'} if path == '/api/owner-freeze-preday'
                     else {'date', 'receipts'})
-                if set(args) != expected_fields:
+                automatic_archive = (
+                    path == '/api/owner-freeze-preday'
+                    and set(args) == {'date', 'archiveRequired'}
+                    and args['archiveRequired'] is True)
+                if set(args) != expected_fields and not automatic_archive:
                     raise ValueError()
                 selected = args['date']
                 if (not isinstance(selected, str)
@@ -1957,6 +1961,16 @@ def create_app(settings=None):
             except (ValueError, TypeError, KeyError, UnicodeDecodeError):
                 return response('400 Bad Request', {'error': '日付または記録形式が不正です。'})
             if path == '/api/owner-freeze-preday':
+                # Automatic requests may never fall back to browser-only
+                # receipts. Never enable or provision storage on demand.
+                if automatic_archive:
+                    now = datetime.fromisoformat(_now_in_jst()).date()
+                    if (datetime.strptime(selected, '%Y-%m-%d').date() - now).days not in (0, 1, 2):
+                        return response('400 Bad Request', {
+                            'error': '自動固定の開催日は本日から2日以内です。'})
+                    if not archive_enabled(settings):
+                        return response('409 Conflict', {
+                            'error': 'サーバー保存が未設定のため自動固定しません。'})
                 setup = archive_setup_status(settings)
                 if setup['storageBackend'] == 'google_sheets' and setup['requiresOwnerSetup']:
                     return response('503 Service Unavailable', {
@@ -2597,6 +2611,11 @@ def create_app(settings=None):
             # This is only a date/configuration hint: no provider calls, writes,
             # approval of new paid reads, or proof of actual data publication.
             delivery = {}
+            if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
+                    and settings.get('KEIBA_RENDER_PREVIEW_ONLY') != '1'
+                    and settings.get('GITHUB_ACTIONS') != 'true'
+                    and archive_enabled(settings)):
+                delivery['autoArchiveEnabled'] = True
             if score_reference_enabled and score_reference.has_snapshot():
                 delivery['scoreReferenceEnabled'] = True
             if (settings.get('KEIBA_RENDER_PRIVATE_ONLY') == '1'
