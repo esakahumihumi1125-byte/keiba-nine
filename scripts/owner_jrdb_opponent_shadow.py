@@ -2,7 +2,8 @@
 
 Current entries and earlier archive results are joined locally. This is
 research output, never a frozen forecast, calibrated probability, or a bet.
-No raw horse IDs, network, official scoring, persistence, or purchase.
+No raw horse IDs, network, official scoring, or purchase. An explicit local
+JSON export is optional and never replaces an existing file.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -131,11 +132,22 @@ def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--folder",required=True)
     parser.add_argument("--date",required=True,help="YYYY-MM-DD")
+    parser.add_argument("--output", help="Optional new local .json file; refuses to overwrite")
     args=parser.parse_args(argv)
     try:
         day=date.fromisoformat(args.date)
         result=local_report(args.folder,day)
-        print(json.dumps(result,ensure_ascii=False,indent=2))
+        encoded = json.dumps(result,ensure_ascii=False,indent=2)
+        if args.output is None:
+            print(encoded)
+        else:
+            path = Path(args.output)
+            if "://" in args.output or path.suffix.lower() != ".json":
+                raise AuditError("output must be a new local JSON file")
+            # Exclusive creation; never overwrite a previous research export.
+            with path.open("x", encoding="utf-8") as stream:
+                stream.write(encoded + "\n")
+            print("Local research JSON created.")
         return 0
     except (AuditError,ValueError,TypeError,OSError):
         print("Local archive or date invalid; no research preview.",file=sys.stderr)
@@ -143,3 +155,4 @@ def main(argv=None):
 
 if __name__=="__main__":
     raise SystemExit(main())
+
