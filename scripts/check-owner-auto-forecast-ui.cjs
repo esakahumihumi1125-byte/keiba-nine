@@ -4,6 +4,29 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
+{
+ const sandbox={};vm.createContext(sandbox);
+ const start=js.indexOf('function workoutTop3Research(');
+ const end=js.indexOf('function validateWorkoutProviderComparison(',start);
+ assert.ok(start>0&&end>start);
+ vm.runInContext(js.slice(start,end)+'\nglobalThis.top3Check=workoutTop3Research;',sandbox);
+ const check=sandbox.top3Check;
+ const rows=[{providerStatus:'complete_provisional_order',comparedRunnerCount:7}];
+ const top3Research={method:'training-band-vs-within-band-top3-v1',comparedRaceCount:1,
+  improvedRaceCount:1,unchangedRaceCount:0,worsenedRaceCount:0,
+  baselineCapturePercent:66.67,refinedCapturePercent:83.33,differencePercentagePoints:16.67,
+  researchOnly:true,officialJraVerified:false,modelCalibrated:false,
+  resultsSigned:false,newProviderRequests:0};
+ assert.equal(check({top3Research},rows)?.comparedRaceCount,1);
+ for(const change of [{officialJraVerified:true},{modelCalibrated:true},{resultsSigned:true},
+  {comparedRaceCount:2},{improvedRaceCount:2},{differencePercentagePoints:-16.67},
+  {refinedCapturePercent:101},{baselineCapturePercent:null},{newProviderRequests:1}]){
+  assert.equal(check({top3Research:{...top3Research,...change}},rows),null);
+ }
+ assert.equal(check({},rows),null);
+ assert.equal(check({top3Research},[{providerStatus:'pending',comparedRunnerCount:0}]),null);
+}
+
 // Live 10-factor gate status is a verified, read-only progress display.
 // A fabricated pass, missing race, stale date, extra row or nonzero ticket
 // must NEVER be shown as a real formal score or JRA verification.
@@ -2114,6 +2137,13 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
     sourceReadCount:1,raceCount:races.length,races,
     studiedRaceCount:races.length,observedPairsByTrainingBand:total,
     observedCrossBandPairs:allCross,
+    top3Research:{method:'training-band-vs-within-band-top3-v1',
+     comparedRaceCount:races.filter(r=>r.comparedRunnerCount>=4).length,
+     improvedRaceCount:races.filter(r=>r.comparedRunnerCount>=4).length,
+     unchangedRaceCount:0,worsenedRaceCount:0,baselineCapturePercent:66.67,
+     refinedCapturePercent:83.33,differencePercentagePoints:16.67,
+     researchOnly:true,officialJraVerified:false,modelCalibrated:false,
+     resultsSigned:false,newProviderRequests:0},
     crossBandHypothesisOnly:true,crossBandResultsSigned:false,
     sourceReadsForCrossBand:0,
     officialJraVerified:false,accuracyVerified:false,
@@ -5948,6 +5978,8 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   /指数順と暫定着順が一致 2組／不一致 0組／元の指数同点で判定対象外 1組/);
  assert.equal(lockedView.storage.has('keiba-nine-owner-real-purchases-v1'),false);
  const aggregate=lockedView.get('autoWorkoutProviderSummary').children;
+ assert.ok(aggregate.some(x=>/調教・上位3頭捕捉率（同一1R）：S\/A\/B\/Cのみ 66\.67% → 同ランク内指数順 83\.33%/.test(x.textContent)),
+  'top3 capture comparison uses the same one already authorized result read');
  assert.ok(aggregate.some(x=>/異なる調教ランクの順序：/.test(x.textContent)),
   'cross-band comparison is available using same one result read');
  assert.ok(aggregate.some(x=>x.tag==='details'),

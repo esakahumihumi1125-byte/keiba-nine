@@ -8,6 +8,7 @@ A positive concordance is NOT a validated point rubric or win probability.
 """
 import re
 from datetime import datetime, timezone
+from fractions import Fraction
 
 from jrdb_program_preview import TRACKS
 from owner_workout_order_receipts import (
@@ -20,6 +21,52 @@ MAX_RACES = 36
 # Grade-order hypothesis to evaluate, not a proven performance ordering.
 # These have disjoint source labels from numeric within-band index ranks.
 CROSS_BAND_PAIRS = ("S>A", "S>B", "S>C", "A>B", "A>C", "B>C")
+
+
+def _top3_expected_capture(horses, actual, *, refine):
+    """Expected number of actual podium runners in a fixed 3-runner set.
+
+    Split ties at the third-place selection boundary uniformly, never by
+    horse number or the subsequently known finishing order. Preserve the
+    S>A>B>C order; the challenger only separates the original same-band
+    workout index ranks that were sealed BEFORE the race.
+    """
+    groups = {}
+    for h in horses:
+        key = (BANDS.index(h["trainingBand"]),
+               h["withinBandRank"] if refine else 0)
+        groups.setdefault(key, []).append(h["number"])
+    slots = 3
+    captured = Fraction(0)
+    for key in sorted(groups):
+        members = groups[key]
+        take = min(slots, len(members))
+        captured += Fraction(take * sum(n in actual for n in members), len(members))
+        slots -= take
+        if not slots:
+            break
+    return captured
+
+
+def _top3_summary(pairs):
+    n = len(pairs)
+    baseline = sum((x[0] for x in pairs), Fraction(0))
+    refined = sum((x[1] for x in pairs), Fraction(0))
+    def percent(value):
+        return round(float(100 * value / (3 * n)), 2) if n else None
+    return {
+        "method": "training-band-vs-within-band-top3-v1",
+        "comparedRaceCount": n,
+        "improvedRaceCount": sum(b > a for a, b in pairs),
+        "unchangedRaceCount": sum(b == a for a, b in pairs),
+        "worsenedRaceCount": sum(b < a for a, b in pairs),
+        "baselineCapturePercent": percent(baseline),
+        "refinedCapturePercent": percent(refined),
+        "differencePercentagePoints": percent(refined - baseline),
+        "researchOnly": True, "officialJraVerified": False,
+        "modelCalibrated": False, "resultsSigned": False,
+        "newProviderRequests": 0,
+    }
 
 
 def compare_workout_order_with_provider(snapshots, rows, day, *,
@@ -80,6 +127,7 @@ def compare_workout_order_with_provider(snapshots, rows, day, *,
     cross_summary = {key: {"concordant": 0, "discordant": 0}
                      for key in CROSS_BAND_PAIRS}
     output = []
+    top3_pairs = []
     for snap in frozen:
         coord = snap["track"], snap["race"]
         group = provider.get(coord)
@@ -95,6 +143,12 @@ def compare_workout_order_with_provider(snapshots, rows, day, *,
                         for key in CROSS_BAND_PAIRS}
         if good:
             finishes = {number: place for place, number in group["places"].items()}
+            if n >= 4:
+                actual = {group["places"][i] for i in (1, 2, 3)}
+                top3_pairs.append((
+                    _top3_expected_capture(snap["horses"], actual, refine=False),
+                    _top3_expected_capture(snap["horses"], actual, refine=True),
+                ))
             for grade in BANDS:
                 peers = [h for h in snap["horses"] if h["trainingBand"] == grade]
                 for index, left in enumerate(peers):
@@ -146,6 +200,7 @@ def compare_workout_order_with_provider(snapshots, rows, day, *,
             x["providerStatus"] == "complete_provisional_order" for x in output),
         "observedPairsByTrainingBand": summary,
         "observedCrossBandPairs": cross_summary,
+        "top3Research": _top3_summary(top3_pairs),
         "crossBandHypothesisOnly": True,
         "crossBandResultsSigned": False,
         "sourceReadsForCrossBand": 0,
@@ -163,3 +218,4 @@ def compare_workout_order_with_provider(snapshots, rows, day, *,
                 "未署名研究値。追加JRDB照会0回。"
                 "JRA公式結果未照合で、精度・勝率・30点の採点基準ではありません。"),
     }
+
