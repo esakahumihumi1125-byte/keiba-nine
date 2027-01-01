@@ -96,6 +96,47 @@ def _course_top3_summary(pairs):
     }
 
 
+def _pace_top3_summary(pairs):
+    """Fixed pace ablation, including how often the winner stays in the top 3.
+
+    Each tuple contains exact (podium without, podium with, winner without,
+    winner with) expectations on the same full field.
+    """
+    n = len(pairs)
+
+    def metric(index, denominator):
+        before = sum((p[index] for p in pairs), Fraction(0))
+        after = sum((p[index + 1] for p in pairs), Fraction(0))
+
+        def percent(value):
+            return round(float(100 * value / (denominator * n)), 2) if n else None
+
+        return {
+            "withoutPacePercent": percent(before),
+            "withPacePercent": percent(after),
+            "differencePercentagePoints": percent(after - before),
+            "improvedRaceCount": sum(p[index + 1] > p[index] for p in pairs),
+            "unchangedRaceCount": sum(p[index + 1] == p[index] for p in pairs),
+            "worsenedRaceCount": sum(p[index + 1] < p[index] for p in pairs),
+        }
+
+    return {
+        "version": "owner-pace-top3-ablation-1",
+        "comparedRaceCount": n,
+        "podiumCapture": metric(0, 3),
+        "winnerInTop3": metric(2, 1),
+        "paceWeight": CURRENT_WEIGHTS["pace"],
+        "tiesUniform": True,
+        "sameFullRaceSample": True,
+        "officialJraVerified": False,
+        "modelCalibrated": False,
+        "researchOnly": True,
+        "resultsSigned": False,
+        "newProviderRequests": 0,
+        "changesExistingReceipts": False,
+    }
+
+
 def compare_five_core_provider_results(snapshots, rows, day, *,
                                        now=None, source_read_count=1):
     _day(day)
@@ -162,6 +203,7 @@ def compare_five_core_provider_results(snapshots, rows, day, *,
     paired_counts = {k: dict.fromkeys(("concordant", "discordant", "tied"), 0)
                      for k in COMPARISON_MODELS}
     course_top3_pairs = []
+    pace_top3_pairs = []
     band_counts = {k: {b: 0 for b in BANDS} for k in KEYS}
     exposure_counts = {k: {b: 0 for b in BANDS} for k in KEYS}
     for key in order:
@@ -203,10 +245,21 @@ def compare_five_core_provider_results(snapshots, rows, day, *,
             # exclude it rather than inflate capture in either model.
             if n >= 4:
                 actual = set(podium)
+                current_capture = _top3_capture(
+                    frozen_horses, actual, COMPARISON_MODELS["current_five"])
                 course_top3_pairs.append((
                     _top3_capture(frozen_horses, actual,
                                   COMPARISON_MODELS["without_course_distance"]),
+                    current_capture,
+                ))
+                actual_winner = {podium[0]}
+                pace_top3_pairs.append((
                     _top3_capture(frozen_horses, actual,
+                                  COMPARISON_MODELS["without_pace"]),
+                    current_capture,
+                    _top3_capture(frozen_horses, actual_winner,
+                                  COMPARISON_MODELS["without_pace"]),
+                    _top3_capture(frozen_horses, actual_winner,
                                   COMPARISON_MODELS["current_five"]),
                 ))
         winner = frozen_horses.get(podium[0]) if good else None
@@ -241,6 +294,7 @@ def compare_five_core_provider_results(snapshots, rows, day, *,
         "winnerBandCounts": band_counts,
         "observedResearchBandExposureCounts": exposure_counts,
         "courseDistanceTop3Research": _course_top3_summary(course_top3_pairs),
+        "paceTop3Research": _pace_top3_summary(pace_top3_pairs),
         "pairedFactorResearch": {
             "version": "owner-fixed-factor-pair-comparison-1",
             "raceCount": paired_races, "runnerCount": paired_runners,
@@ -271,4 +325,5 @@ def compare_five_core_provider_results(snapshots, rows, day, *,
             "公式照合・時系列検証がないため勝率や精度・回収率には算入しません。"
         ),
     }
+
 
