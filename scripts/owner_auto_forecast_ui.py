@@ -1722,6 +1722,10 @@ const AUTO_FACTOR_REASONS=Object.freeze({
  distance_only_match:'距離帯と適性コードが一致する仮説。コース実績は未反映',
  distance_only_adjacent:'隣接する距離帯の仮説。コース実績は未反映',
  distance_only_far:'距離帯に差がある仮説。コース実績は未反映',
+ distance_secondary_only_versatile:'第1距離適性が未取得のため第2距離適性（万能）で参考採点。コース実績は未反映',
+ distance_secondary_only_match:'第1距離適性が未取得のため第2距離適性の距離帯一致で参考採点。コース実績は未反映',
+ distance_secondary_only_adjacent:'第1距離適性が未取得のため第2距離適性の隣接距離帯で参考採点。コース実績は未反映',
+ distance_secondary_only_far:'第1距離適性が未取得のため第2距離適性の距離帯の差で参考採点。コース実績は未反映',
  ground_going_unknown:'開催馬場が未取得・不一致。推測で点を入れません',
  ground_source_after_cutoff:'馬場の更新時刻が予想固定後。未来の情報を参考採点に使いません',
  ground_good_not_scored:'良馬場は重馬場適性コードだけでは評価できません',
@@ -1768,7 +1772,8 @@ function automaticFactorRace(data,day,race){
  const seen=new Set();
  const scoredReasons={
   pace:['pace_fast','pace_slow','pace_balanced'],
-  course_distance:['distance_only_versatile','distance_only_match','distance_only_adjacent','distance_only_far'],
+  course_distance:['distance_only_versatile','distance_only_match','distance_only_adjacent','distance_only_far',
+   'distance_secondary_only_versatile','distance_secondary_only_match','distance_secondary_only_adjacent','distance_secondary_only_far'],
   ground:['ground_soft_mudder_1','ground_soft_mudder_2','ground_soft_mudder_3'],
   jockey_stable:['staff_relative_midrank'],
   rotation:['rotation_14_56','rotation_7_90','rotation_outside',
