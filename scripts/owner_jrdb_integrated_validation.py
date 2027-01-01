@@ -19,6 +19,7 @@ from owner_jrdb_history_candidates import (
     _course, _day, _eligible, _group, _local_sources,
 )
 from owner_jrdb_opponent_signal import _adjust, _form, _prior
+from owner_jrdb_opponent_stability import stability_report, markdown as stability_markdown
 from owner_jrdb_top3_validation import METRICS, _add, _counts, _finish, _observe
 
 OPPONENT = "opponent"
@@ -45,7 +46,7 @@ def _record(bucket, rows, n):
         _observe(bucket["common"][method],rows if complete else [],n,method)
 
 
-def _run_year(year,sources,histories,lineage,draws,weights,months=None):
+def _run_year(year,sources,histories,lineage,draws,weights,months=None,daily=None):
     groups=_group(year,sources)
     by_day=defaultdict(list)
     for identity,programme,entries,late in _eligible(groups):
@@ -56,6 +57,10 @@ def _run_year(year,sources,histories,lineage,draws,weights,months=None):
     duplicates=_duplicate_horses(groups)
     for day in sorted(by_day):
         today=_day(day)
+        if daily is not None:
+            primary=months[today.month]["available"][OPPONENT]
+            before_n=primary["compared"]
+            before_delta=primary["changed"]["top3_recall"]-primary["base"]["top3_recall"]
         pending=[]
         for identity,programme,entries,results,late in by_day[day]:
             course=_course(identity,programme)
@@ -90,6 +95,9 @@ def _run_year(year,sources,histories,lineage,draws,weights,months=None):
                                 (today,course,raw,adjusted,None,weight),residual))
             if months is not None:
                 _record(months[today.month],rows,len(field))
+        if daily is not None:
+            daily[today]=(primary["compared"]-before_n,
+                          primary["changed"]["top3_recall"]-primary["base"]["top3_recall"]-before_delta)
         # Update only after all races on the day. Same-horse records are
         # excluded in the shared rolling cohort implementation.
         for identity,horse,bk,dk,wk,record,residual in pending:
@@ -152,19 +160,34 @@ def report(factory,years=(2022,2023,2024)):
     lineage,draws,weights=(defaultdict(blood.Cohort) for _ in range(3))
     _run_year(2021,factory(2021),histories,lineage,draws,weights)
     monthly={}
+    daily={}
     for year in years:
         months=defaultdict(_new)
-        _run_year(year,factory(year),histories,lineage,draws,weights,months)
+        daily[year]={}
+        _run_year(year,factory(year),histories,lineage,draws,weights,months,daily[year])
         monthly[year]=months
     annual={y:_combine(ms.values()) for y,ms in monthly.items()}
+    for y,bucket in annual.items():
+        primary=bucket["available"][OPPONENT]
+        if (sum(n for n,_ in daily[y].values())!=primary["compared"] or
+                sum((d for _,d in daily[y].values()),Fraction(0))!=
+                primary["changed"]["top3_recall"]-primary["base"]["top3_recall"]):
+            raise AuditError("Calendar-date paired totals mismatch")
+    robust=stability_report(daily)
     earlier={y:monthly[y] for y in (2022,2023,2024)}
+    month_screen=_primary_screen(monthly)
+    combined_screen=("独立検証へ進む研究候補" if
+                     month_screen["screen"]=="次段階の研究候補" and
+                     robust["screen"]=="独立検証へ進む研究候補"
+                     else "独立検証候補の判定保留")
     return {
         "schema":"arc-jrdb-integrated-validation-v1","years":list(years),
         "annual":{y:_summary(b) for y,b in annual.items()},
         "reference_2022_2024":_summary(_combine(annual[y] for y in earlier)),
         "pooled":_summary(_combine(annual.values())),
         "primary":OPPONENT,"reference_screen":_primary_screen(earlier),
-        "all_year_screen":_primary_screen(monthly),
+        "opponent_stability":robust,
+        "all_year_screen":month_screen,"opponent_combined_screen":combined_screen,
         "optional_archive_years_not_used":[y for y in (2025,2026) if y not in years],
         "strictly_earlier_dates":True,"future_holdout":False,
         "prestart_snapshot_verified":False,"jra_official_verified":False,
@@ -219,6 +242,8 @@ def markdown(r):
               "| --- | ---: | ---: | ---: | ---: |"]
     for m in METHODS:
         lines.append(_row(LABELS[m],r["pooled"]["common"][m]))
+    lines.extend(stability_markdown(r["opponent_stability"]))
+    lines.append("月次・週次の両条件による判定: "+r["opponent_combined_screen"])
     rng=r["all_year_screen"]["omitted_month_range_pp"]
     lines += ["相手補正・1か月除外差pt: "+("〜".join(_pp(v) for v in rng) if rng else "資料不足"),
               "全方式共通は各方式の効果を合算した予想ではない。小標本で優劣を確定しない。",

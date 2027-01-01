@@ -45,6 +45,17 @@ class IntegratedTests(unittest.TestCase):
                     self.assertEqual(avail[method][metric],old_d["annual"][y]["comparisons"][method][metric])
                 self.assertEqual(avail["body_weight"][metric],old_w["annual"][y][metric])
         self.assertGreater(r["pooled"]["common"][OPPONENT]["compared"],0)
+        robustness=r["opponent_stability"]
+        paired=r["pooled"]["available"][OPPONENT]
+        self.assertEqual(robustness["compared_races"],paired["compared"])
+        self.assertEqual(robustness["difference_pp"],paired["metrics"]["top3_recall"]["difference_pp"])
+        for y in (2022,2023,2024):
+            row=r["annual"][y]["available"][OPPONENT]
+            self.assertEqual(robustness["annual"][y]["compared_races"],row["compared"])
+            self.assertEqual(robustness["annual"][y]["difference_pp"],row["metrics"]["top3_recall"]["difference_pp"])
+        self.assertFalse(robustness["future_holdout"])
+        self.assertIn("相手補正・開催週単位の安定性",markdown(r))
+
         self.assertNotIn("synthetic-",str(r))
         self.assertFalse(r["future_holdout"])
         self.assertFalse(r["official_factor_weights_changed"])
