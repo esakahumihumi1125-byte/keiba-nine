@@ -38,3 +38,35 @@ def prior_result_reference_count(entry, day):
             return None
         seen.add(value)
     return len(seen)
+
+
+def ordered_prior_reference_dates(entry, day):
+    """Conservative date-only fallback for the rotation research factor.
+
+    All five /tky slots must be present, with a contiguous, strictly
+    newest-first sequence of full dated result references. A paired
+    8-digit race-key placeholder has no reliable date, even if the count
+    audit accepts it. Return None on any uncertainty, and an empty tuple
+    only for explicit empty slots. Neither is proof of a debut.
+    """
+    if not isinstance(entry, dict) or not _valid_date(day):
+        return None
+    fields = ["lastrace_resultkey" + str(i) for i in range(1, 6)]
+    if not all(field in entry for field in fields):
+        return None
+    dates, previous, empty_seen = [], day, False
+    for field in fields:
+        value = entry[field]
+        if value in (None, "", "0000000000000000", "00000000"):
+            empty_seen = True
+            continue
+        if (empty_seen or type(value) is not str
+                or not _RESULT_KEY.fullmatch(value)):
+            return None
+        date = value[-8:]
+        if not _valid_date(date) or date >= previous:
+            return None
+        dates.append(date)
+        previous = date
+    return tuple(dates)
+
