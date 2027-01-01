@@ -1868,6 +1868,63 @@ function automaticFactorRace(data,day,race){
     [...seen].some(number=>!sourceNumbers.has(number)))return null;
  return row;
 }
+// Scenario sensitivity is optional and cannot invalidate the base score panel.
+// Only the six existing style-rule triples are eligible. The selected scenario
+// and each point must agree with the validated primary pace slot.
+function paceScenarioStudy(row){
+ const s=row.paceScenarioStudy;
+ if(!s||s.version!=='owner-pace-scenario-sensitivity-1'||s.weight!==17||
+    s.researchOnly!==true||s.modelCalibrated!==false||s.officialJraVerified!==false||
+    s.predictionReady!==false||s.changesExistingScores!==false||
+    s.changesExistingReceipts!==false||s.newProviderRequests!==0||s.ticketsIssued!==0||
+    !['fast','balanced','slow'].includes(s.primaryScenario)||
+    ![null,'fast','balanced','slow'].includes(s.providerScenario)||
+    !Array.isArray(s.horses)||s.runnerCount!==row.horses.length||
+    s.horses.length!==row.horses.length)return null;
+ const expected=new Map(row.horses.map(h=>[h.number,h.factors.pace]));
+ const types=[[6.8,10.2,14.45],[9.35,11.9,13.6],[14.45,11.9,9.35],
+  [12.75,10.2,6.8],[13.6,12.75,11.9],[12.75,12.75,12.75]];
+ const keys=['fastPoints','balancedPoints','slowPoints'];
+ const primaryIndex=['fast','balanced','slow'].indexOf(s.primaryScenario);
+ let front=0;
+ const seen=new Set(),items=[];
+ for(const h of s.horses){
+  if(!h||!Number.isInteger(h.number)||!expected.has(h.number)||seen.has(h.number))return null;
+  const points=keys.map(k=>h[k]);
+  if(points.some(v=>!Number.isFinite(v)))return null;
+  const matched=types.findIndex(t=>t.every((v,i)=>Math.abs(v-points[i])<.000051));
+  if(matched<0)return null;
+  const slot=expected.get(h.number);
+  if(slot.reason!=='pace_'+s.primaryScenario||!Number.isFinite(slot.points)||
+     Math.abs(slot.points-points[primaryIndex])>.000051)return null;
+  if(matched<2)front++;
+  seen.add(h.number);
+  items.push({number:h.number,points});
+ }
+ const fraction=front/items.length;
+ const selected=fraction>=.5?'fast':fraction<=.25?'slow':'balanced';
+ if(seen.size!==expected.size||selected!==s.primaryScenario)return null;
+ return {primaryScenario:s.primaryScenario,providerScenario:s.providerScenario,items};
+}
+function renderPaceScenarioStudy(row){
+ const study=paceScenarioStudy(row);
+ if(!study)return null;
+ const label={fast:'ハイ',balanced:'平均',slow:'スロー'};
+ const panel=dom('details',undefined,'pace-scenario-study');
+ panel.append(dom('summary','展開3パターンの参考比較（各17点）'));
+ const provider=study.providerScenario===null?'全頭一致の予想ペースは未確認':
+  label[study.providerScenario]+(study.providerScenario===study.primaryScenario?'（仮説と一致）':'（仮説と異なる）');
+ panel.append(dom('p','脚質割合の仮説：'+label[study.primaryScenario]+
+  '／JRDB予想ペース：'+provider,'muted'));
+ panel.append(dom('p','ハイ・平均・スローを仮定した点差。点差が大きいほど展開の仮定に敏感です。実際のペースや精度は未検証。正式点・総合点・買い目には反映しません。','muted'));
+ for(const h of study.items){
+  const spread=Math.max(...h.points)-Math.min(...h.points);
+  panel.append(dom('p',h.number+'番｜ハイ '+h.points[0].toFixed(2)+
+   '／平均 '+h.points[1].toFixed(2)+'／スロー '+h.points[2].toFixed(2)+
+   '｜差 '+spread.toFixed(2)+'点','muted'));
+ }
+ return panel;
+}
 function renderAutomaticFactors(row){
  const panel=dom('details',undefined,'automatic-factors');
  const factors=[['course_distance','距離'],['pace','展開'],['ground','馬場'],['jockey_stable','騎手厩舎'],['rotation','ローテ']];
@@ -1893,6 +1950,8 @@ function renderAutomaticFactors(row){
   }
   panel.append(horse);
  }
+ const scenarioPanel=renderPaceScenarioStudy(row);
+ if(scenarioPanel)panel.append(scenarioPanel);
  return panel;
 }
 function eligibleResearchFactorPanel(automatic,day,race,elapsed,changedLock){
