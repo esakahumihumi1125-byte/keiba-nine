@@ -149,6 +149,21 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
    {score:null,points:null,grade:'未評価',weight:17,reason};
   assert.equal(check(secondary),null);
  }
+ for(const [scenario,score,points,grade] of [
+  ['fast',55,9.35,'B'],['slow',70,11.9,'A'],['balanced',67.5,11.475,'B']
+ ]){
+  const fallback=structuredClone(data);
+  const reason='pace_rank_fallback_'+scenario;
+  for(const h of fallback.automaticFactorScores.races[0].horses)
+   h.factors.pace={score,points,grade,weight:17,reason};
+  assert.equal(check(fallback).horses[0].factors.pace.reason,reason);
+  const mixed=structuredClone(fallback);
+  mixed.automaticFactorScores.races[0].horses[0].factors.pace.reason='pace_balanced';
+  assert.equal(check(mixed),null);
+  for(const h of fallback.automaticFactorScores.races[0].horses)
+   h.factors.pace={score:null,points:null,grade:'未評価',weight:17,reason};
+  assert.equal(check(fallback),null);
+ }
  const missing=structuredClone(data);
  missing.automaticFactorScores.races[0].horses[0].factors.rotation=
   {score:null,points:null,grade:'未評価',weight:1,reason:'previous_date_missing'};

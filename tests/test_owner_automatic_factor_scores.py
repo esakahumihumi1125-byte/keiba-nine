@@ -362,6 +362,90 @@ class AutomaticFactorTests(unittest.TestCase):
             data[1][0]['foottype_cd'] = style
             self.assertIsNotNone(self.score(data)['races'][0]['horses'][0]['factors']['pace']['points'])
 
+    def test_pace_rank_fallback_uses_complete_consensus_and_preserves_primary(self):
+        data = fixture()
+        primary = self.score(data)['races'][0]['horses']
+        for i, entry in enumerate(data[1], 1):
+            entry.update(est_pace='H', est_ten_index_rank=str(i),
+                         est_agari_index_rank=str(5-i))
+        # Complete styles remain the primary model, even with provider ranks.
+        self.assertEqual(self.score(data)['races'][0]['horses'], primary)
+        data[1][0]['foottype_cd'] = None
+        for code, scenario, expected in (
+                ('H', 'fast', [55, 60, 65, 70]),
+                ('S', 'slow', [70, 65, 60, 55]),
+                ('M', 'balanced', [67.5] * 4)):
+            for entry in data[1]:
+                entry['est_pace'] = code
+            before = copy.deepcopy(data)
+            out = self.score(data)
+            horses = out['races'][0]['horses']
+            slots = [h['factors']['pace'] for h in horses]
+            self.assertEqual([v['score'] for v in slots], expected)
+            self.assertEqual([v['points'] for v in slots],
+                             [round(v * .17, 4) for v in expected])
+            self.assertTrue(all(v['reason'] == 'pace_rank_fallback_' + scenario for v in slots))
+            for original, horse in zip(primary, horses):
+                for k in ('course_distance', 'ground', 'jockey_stable', 'rotation'):
+                    self.assertEqual(horse['factors'][k], original['factors'][k])
+            self.assertEqual(data, before)
+            self.assertEqual(out['newProviderRequests'], 0)
+            self.assertFalse(out['modelCalibrated'])
+            self.assertFalse(out['overallPredictionReady'])
+            for field in ('est_pace', 'est_ten_index_rank', 'est_agari_index_rank'):
+                self.assertNotIn(field, json.dumps(out))
+        # Genuine ties remain ties and input row order cannot affect results.
+        for entry in data[1]:
+            entry.update(est_pace='H', est_ten_index_rank='1',
+                         est_agari_index_rank='1')
+        a = self.score(data)['races'][0]['horses']
+        self.assertEqual([h['factors']['pace']['score'] for h in a], [62.5] * 4)
+        data[1].reverse()
+        b = self.score(data)['races'][0]['horses']
+        self.assertEqual(sorted(a, key=lambda h: h['number']),
+                         sorted(b, key=lambda h: h['number']))
+
+    def test_pace_rank_fallback_rejects_unsuitable_or_incomplete_sources(self):
+        data = fixture()
+        for i, entry in enumerate(data[1], 1):
+            entry.update(est_pace='H', est_ten_index_rank=str(i),
+                         est_agari_index_rank=str(5-i))
+        data[1][0]['foottype_cd'] = ''
+        def assert_missing(fixture_data, reason='styles_missing'):
+            horses = self.score(fixture_data)['races'][0]['horses']
+            self.assertTrue(all(h['factors']['pace']['score'] is None and
+                                h['factors']['pace']['reason'] == reason for h in horses))
+        for field, invalid_values in (
+                ('est_pace', [None, 'S', 'h', '', [], True]),
+                ('est_ten_index_rank', [None, '0', '5', '01', ' 1', 1, [], True]),
+                ('est_agari_index_rank', [None, '0', '5', '01', ' 1', 1, [], True]),
+                ('foottype_cd', ['0', '7', ' 1', 1, [], True])):
+            for value in invalid_values:
+                bad = copy.deepcopy(data)
+                bad[1][0][field] = value
+                assert_missing(bad)
+        for context, reason in (({'turn': '直線'}, 'pace_course_unsupported'),
+                                ({'surface': '障害'}, 'pace_course_unsupported'),
+                                ({'turn': None}, 'pace_course_context_missing')):
+            bad = copy.deepcopy(data)
+            bad[0][0].update(context)
+            assert_missing(bad, reason)
+        # A withdrawn entry must not contaminate the active cohort, and the
+        # original rank scale may include it before the active reranking.
+        data[0][0]['headcount'] = 5
+        data[1].append({**data[1][0], 'horse_number': '05', 'horse_id': '000000000005',
+                        'withdrawn_flag': '1', 'est_pace': None,
+                        'est_ten_index_rank': None, 'est_agari_index_rank': None})
+        data[1][3]['est_ten_index_rank'] = '5'
+        active = self.score(data)['races'][0]['horses']
+        self.assertEqual(len(active), 4)
+        self.assertTrue(all(h['factors']['pace']['reason'] == 'pace_rank_fallback_fast'
+                            for h in active))
+        expired = self.score(data, now=datetime.fromisoformat(
+            '2026-11-21T10:00:00+09:00'))['races'][0]
+        self.assertEqual(expired['reason'], 'after_start')
+        self.assertEqual(expired['horses'], [])
+
     def test_course_specific_pace_restrictions_leave_other_observations_intact(self):
         for context in ({"surface": "障害", "turn": "右"},
                         {"surface": "芝", "turn": "直線"}):

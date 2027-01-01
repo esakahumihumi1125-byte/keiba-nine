@@ -5,6 +5,8 @@ No odds/marks, extra fetch, result data, ticket mutation, or guessed values.
 Rotation may reuse an explicit, strictly ordered /tky reference date
 when /tze supplies no dates. Distance-only research may use the second
 documented aptitude code when the first is absent. Neither is calibrated.
+Incomplete running-style cohorts may use a separate, complete race-level
+pace forecast and early/late index rank research hypothesis.
 """
 from datetime import datetime, timedelta, timezone
 import math
@@ -46,6 +48,61 @@ def _slot(key, value, reason):
     grade = 'S' if score >= 85 else 'A' if score >= 70 else 'B' if score >= 55 else 'C'
     return {'score': score, 'points': round(score * weight / 100, 4),
             'weight': weight, 'grade': grade, 'reason': reason}
+
+
+def _pace_research(race, active, field_size):
+    """One coherent research rule for every active horse; never impute styles."""
+    missing = [None] * len(active)
+    # The existing model was not designed for obstacles or straight courses.
+    if race.get('surface') == '障害' or race.get('turn') == '直線':
+        return missing, 'pace_course_unsupported'
+    if race.get('surface') not in ('芝', 'ダート') or race.get('turn') not in ('右', '左'):
+        return missing, 'pace_course_context_missing'
+    styles = [e.get('foottype_cd') for e in active]
+    valid_styles = ('1', '2', '3', '4', '5', '6')
+    # Retain the primary, existing complete-style hypothesis unchanged.
+    pace_values = {'fast': {'1': 40, '2': 55, '3': 85, '4': 75, '5': 80, '6': 75},
+                   'slow': {'1': 85, '2': 80, '3': 55, '4': 40, '5': 70, '6': 75},
+                   'balanced': {'1': 60, '2': 70, '3': 70, '4': 60, '5': 75, '6': 75}}
+    if all(type(s) is str and s in valid_styles for s in styles):
+        front_fraction = sum(s in ('1', '2') for s in styles) / len(active)
+        scenario = 'fast' if front_fraction >= .5 else 'slow' if front_fraction <= .25 else 'balanced'
+        return [pace_values[scenario][s] for s in styles], 'pace_' + scenario
+    # Do not repair a nonempty malformed style. For genuinely absent style
+    # data, the documented /tky forecast fields can form a distinct, complete
+    # cohort hypothesis. Never assign a synthetic running-style code.
+    if any(s is not None and not (type(s) is str and s in ('', *valid_styles))
+           for s in styles):
+        return missing, 'styles_missing'
+    pace_codes = [e.get('est_pace') for e in active]
+    scenarios = {'H': 'fast', 'M': 'balanced', 'S': 'slow'}
+    if (any(type(p) is not str or p not in scenarios for p in pace_codes)
+            or len(set(pace_codes)) != 1):
+        return missing, 'styles_missing'
+    # The provider documents rank fields as strings. Reject zero, malformed,
+    # out-of-field ranks and missing values. Cancelled horses need no ranks.
+    ranks = []
+    allowed = {str(n) for n in range(1, field_size + 1)}
+    for field in ('est_ten_index_rank', 'est_agari_index_rank'):
+        values = [e.get(field) for e in active]
+        if any(type(v) is not str or v not in allowed for v in values):
+            return missing, 'styles_missing'
+        ranks.append([-int(v) for v in values])  # smaller rank is better
+    early, late = ranks
+    scenario = scenarios[pace_codes[0]]
+    # Explicit, uncalibrated research rule: 2:1 late/early weighting in
+    # fast races, the reverse in slow races, equal in balanced races.
+    # Bound scores to the existing scenario's style-score range. Identical
+    # input ranks remain tied, and no raw provider rank is returned.
+    early_weight, late_weight = ((1, 2) if scenario == 'fast' else
+                                 (2, 1) if scenario == 'slow' else (1, 1))
+    low, high = min(pace_values[scenario].values()), max(pace_values[scenario].values())
+    values = []
+    for a, b in zip(early, late):
+        strength = (early_weight * _percentile(a, early)
+                    + late_weight * _percentile(b, late)) / (early_weight + late_weight)
+        values.append(low + (high - low) * strength / 100)
+    return values, 'pace_rank_fallback_' + scenario
 
 
 def _distance_aptitude_only(race, entry):
@@ -217,19 +274,7 @@ def automatic_factor_scores(programme, entries, recent, day, *, now, race_contex
         if reason:
             races.append(result)
             continue
-        styles = [e.get('foottype_cd') for e in active]
-        known_styles = all(type(s) is str and s in ('1', '2', '3', '4', '5', '6') for s in styles)
-        # The current front-pressure hypothesis was not designed for
-        # obstacles or straight courses. Do not borrow the flat-turn model.
-        unsupported_pace = race.get('surface') == '障害' or race.get('turn') == '直線'
-        pace_context_known = (race.get('surface') in ('芝', 'ダート')
-                              and race.get('turn') in ('右', '左'))
-        front_fraction = sum(s in ('1', '2') for s in styles) / len(active)
-        scenario = 'fast' if front_fraction >= .5 else 'slow' if front_fraction <= .25 else 'balanced'
-        # Transparent model assumption: more early runners increase pressure.
-        pace_values = {'fast': {'1': 40, '2': 55, '3': 85, '4': 75, '5': 80, '6': 75},
-                       'slow': {'1': 85, '2': 80, '3': 55, '4': 40, '5': 70, '6': 75},
-                       'balanced': {'1': 60, '2': 70, '3': 70, '4': 60, '5': 75, '6': 75}}
+        pace_scores, pace_reason = _pace_research(race, active, len(rows))
         jockeys = [_number(e.get('jockey_index')) for e in active]
         stables = [_number(e.get('stable_index')) for e in active]
         staff_complete = None not in jockeys and None not in stables
@@ -244,11 +289,7 @@ def automatic_factor_scores(programme, entries, recent, day, *, now, race_contex
             slots = {
                 'course_distance': _slot('course_distance', distance_score, distance_reason),
                 'ground': _slot('ground', ground_score, ground_reason),
-                'pace': _slot('pace', pace_values[scenario][styles[i]]
-                              if known_styles and pace_context_known else None,
-                              'pace_course_unsupported' if unsupported_pace else
-                              'pace_course_context_missing' if not pace_context_known else
-                              'pace_' + scenario if known_styles else 'styles_missing'),
+                'pace': _slot('pace', pace_scores[i], pace_reason),
                 'jockey_stable': _slot('jockey_stable', staff,
                                      'staff_relative_midrank' if staff_complete else 'staff_missing'),
                 'rotation': _slot('rotation', rotation, rotation_reason),

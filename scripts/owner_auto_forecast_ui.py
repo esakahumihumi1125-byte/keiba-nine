@@ -1702,6 +1702,9 @@ const AUTO_FACTOR_REASONS=Object.freeze({
  pace_fast:'先行型が半数以上：差し・好位差しを加点する仮説',
  pace_slow:'先行型が4分の1以下：前に行く馬を加点する仮説',
  pace_balanced:'先行型の割合が中間：好位・自在性を加点する仮説',
+ pace_rank_fallback_fast:'脚質不足：全頭のJRDB予想ペースがハイ。テン・上がり指数順位を1対2で参考採点（未検証）',
+ pace_rank_fallback_slow:'脚質不足：全頭のJRDB予想ペースがスロー。テン・上がり指数順位を2対1で参考採点（未検証）',
+ pace_rank_fallback_balanced:'脚質不足：全頭のJRDB予想ペースが平均。テン・上がり指数順位を等分で参考採点（未検証）',
  styles_missing:'脚質未確認の馬がいるため展開は未採点',
  pace_course_unsupported:'障害・直線コースは現在の展開モデルの対象外。展開のみ未評価',
  pace_course_context_missing:'芝・ダートや右・左回りが未確認のため、展開のみ未評価',
@@ -1771,7 +1774,8 @@ function automaticFactorRace(data,day,race){
  }
  const seen=new Set();
  const scoredReasons={
-  pace:['pace_fast','pace_slow','pace_balanced'],
+  pace:['pace_fast','pace_slow','pace_balanced',
+   'pace_rank_fallback_fast','pace_rank_fallback_slow','pace_rank_fallback_balanced'],
   course_distance:['distance_only_versatile','distance_only_match','distance_only_adjacent','distance_only_far',
    'distance_secondary_only_versatile','distance_secondary_only_match','distance_secondary_only_adjacent','distance_secondary_only_far'],
   ground:['ground_soft_mudder_1','ground_soft_mudder_2','ground_soft_mudder_3'],
