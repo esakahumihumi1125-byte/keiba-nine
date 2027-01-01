@@ -1,7 +1,9 @@
 """Owner-only rule scores from the already fetched /tky and /tze snapshot.
 
 Versioned, uncalibrated model rules, NOT provider grades or win probabilities.
-No odds/marks, extra fetch, result data, ticket mutation, or missing-value fill.
+No odds/marks, extra fetch, result data, ticket mutation, or guessed values.
+Only rotation may reuse an explicit, strictly ordered /tky reference date
+when /tze supplies no dates. This is still a research observation.
 """
 from datetime import datetime, timedelta, timezone
 import math
@@ -9,6 +11,7 @@ import math
 from evaluation_policy import OWNER_FORMAL_FACTORS, OWNER_FORMAL_POLICY_VERSION
 from jrdb_coverage import CoverageError
 from jrdb_evidence_readiness import audit_evidence_coverage, _missing_previous_date
+from jrdb_prior_result_references import ordered_prior_reference_dates
 
 VERSION = 'owner-automatic-factor-scores-3'
 FACTORS = ('pace', 'jockey_stable', 'rotation', 'course_distance', 'ground')
@@ -103,21 +106,35 @@ def _ground_condition_research(race, entry, context):
     return table[going][mudder], 'ground_soft_mudder_' + mudder
 
 
-def _rotation_research(past, target):
+def _rotation_research(past, target, entry):
     # The feed's race_back_1 is supposed to be the most recent run.
     # Do not quietly choose a different date when the order is inconsistent.
     dates = [past.get(f'race_back_{i}_racedate') for i in range(1, 6)]
-    if _missing_previous_date(dates[0]):
-        return None, 'previous_date_missing'
     present = [d for d in dates if not _missing_previous_date(d)]
     if any(a <= b for a, b in zip(present, present[1:])):
         return None, 'previous_date_order_conflict'
-    gap = (target - datetime.strptime(dates[0], '%Y%m%d').date()).days
+    references = ordered_prior_reference_dates(entry, target.strftime('%Y%m%d'))
+    reference_only = False
+    if _missing_previous_date(dates[0]):
+        # Do not choose a later /tze slot as the newest run, or resolve a
+        # partially dated history by guessing that the two feeds align.
+        if present or not references:
+            return None, 'previous_date_missing'
+        day = references[0]
+        reference_only = True
+    else:
+        day = dates[0]
+        # An explicit reliable latest /tky reference disagreeing with the
+        # dated /tze record is a conflict, not a reason to pick either.
+        if references and references[0] != day:
+            return None, 'previous_date_crossfeed_conflict'
+    gap = (target - datetime.strptime(day, '%Y%m%d').date()).days
+    reason = 'rotation_reference_' if reference_only else 'rotation_'
     if 14 <= gap <= 56:
-        return 80, 'rotation_14_56'
+        return 80, reason + '14_56'
     if 7 <= gap <= 90:
-        return 65, 'rotation_7_90'
-    return 50, 'rotation_outside'
+        return 65, reason + '7_90'
+    return 50, reason + 'outside'
 
 
 def automatic_factor_scores(programme, entries, recent, day, *, now, race_context=None):
@@ -208,7 +225,7 @@ def automatic_factor_scores(programme, entries, recent, day, *, now, race_contex
         staff_complete = None not in jockeys and None not in stables
         for i, entry in enumerate(active):
             past = history.get((key, entry['horse_number']), {})
-            rotation, rotation_reason = _rotation_research(past, target)
+            rotation, rotation_reason = _rotation_research(past, target, entry)
             staff = ((_percentile(jockeys[i], jockeys) + _percentile(stables[i], stables)) / 2
                      if staff_complete else None)
             distance_score, distance_reason = _distance_aptitude_only(race, entry)
@@ -233,3 +250,4 @@ def automatic_factor_scores(programme, entries, recent, day, *, now, race_contex
             'factorKeys': list(FACTORS), 'maximumPoints': sum(OWNER_FORMAL_FACTORS[k] for k in FACTORS),
             'modelCalibrated': False, 'officialJraVerified': False,
             'overallPredictionReady': False, 'newProviderRequests': 0}
+
