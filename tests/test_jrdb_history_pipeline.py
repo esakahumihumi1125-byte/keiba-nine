@@ -84,6 +84,16 @@ class BoundedHistoryTests(unittest.TestCase):
         self.assertEqual([x["number"] for x in tokyo_runner["runners"]],[1,2])
         first=tokyo_runner["runners"][0]
         self.assertEqual(first["comparableRuns"],2)
+        condition=report["courseConditionBreakdown"]
+        self.assertEqual(condition["raceCount"],per_horse["raceCount"])
+        self.assertEqual(condition["newProviderRequests"],0)
+        self.assertFalse(condition["formalGradeReady"])
+        exact=next(r for r in condition["races"] if r["track"]=="東京")["runners"][0]
+        self.assertEqual(exact["sameVenueExact"],{"runs":1,"finishObserved":1,"topThree":1})
+        self.assertEqual(exact["sameVenueNear"],{"runs":1,"finishObserved":1,"topThree":0})
+        self.assertEqual(exact["otherComparable"]["runs"],0)
+        self.assertEqual(bundle[4].call_count,3)
+        self.assertEqual(bundle[5].call_count,2)
         self.assertEqual(first["knownGoingRuns"],2)
         self.assertEqual(first["wetGoingRuns"],2)
         self.assertEqual(first["matchingCurrentGoingRuns"],1)
