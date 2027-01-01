@@ -17,6 +17,7 @@ from jrdb_going_history import (
     build_going_history_observations, summarize_going_history_observations
 )
 from jrdb_history_evidence_quality import summarize_history_evidence_quality
+from jrdb_course_history import summarize_owner_course_condition_breakdown
 from jrdb_training_hypothesis import build_training_hints
 from jrdb_recent_hypothesis import build_recent_hints
 from jrdb_private_factor_bridge import build_private_factor_matrix
@@ -255,6 +256,12 @@ def run_bounded_history_audit(programme, entries, previous,
         runner_history = summarize_owner_runner_course_going(
             course_matrix, observations
         )
+        try:
+            course_condition_breakdown = summarize_owner_course_condition_breakdown(
+                observations, runner_history)
+        except (CoverageError, ValueError, KeyError, TypeError):
+            # Optional comparison must never block the established history audit.
+            course_condition_breakdown = None
         three_factor_source_audit = three_factor_source_gaps(
             runner_history, pace_scenarios
         )
@@ -365,6 +372,7 @@ def run_bounded_history_audit(programme, entries, previous,
         "tenFactorMaterials": materials,
         "privateHistoryFactors": history_factor_summary,
         "ownerRunnerHistory": runner_history,
+        "courseConditionBreakdown": course_condition_breakdown,
         "research6ThreeFactorSourceGaps": three_factor_source_audit,
         "historicalEvidenceBands": historical_bands,
         "paceScenarioHypotheses": pace_scenarios,
