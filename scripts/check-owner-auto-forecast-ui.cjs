@@ -1707,7 +1707,7 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   historicalTrainingResponse=trainingHistorical(),historicalTrainingOk=true,
   configured=true,connectionOK=true,connectionCount=1,
   receiptVerificationOk=true,coreVerificationOk=true,
-  coreProviderCorrupt=false,fiveExposureCorrupt=false,
+  coreProviderCorrupt=false,fiveExposureCorrupt=false,courseStudyCorrupt=false,
   archiveReady=false,archiveCorrupt=false,workoutCrossCorrupt=false,
   autoDraftOk=true,autoDraftNonJson=null,autoDraftNetworkFailure=false,
   officialPdfLinks=[{track:'東京',
@@ -2215,6 +2215,25 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
     observedRaceCount:1,observedStudiedWinnerCount:1,
     observedStudiedRunnerCount:snap.horses.length,
     winnerBandCounts:counts,observedResearchBandExposureCounts:exposures,
+    pairedFactorResearch:{
+     version:'owner-fixed-factor-pair-comparison-1',
+     raceCount:0,runnerCount:0,pairCount:0,
+     weights:{training:30,recent:3,course_distance:17,pace:17,ground:12},
+     models:Object.fromEntries(['training_only','current_five','without_training',
+      'without_recent','without_course_distance','without_pace','without_ground']
+      .map(k=>[k,{concordant:0,discordant:0,tied:0}])),
+     sameFullRaceSample:true,tiesKeptSeparate:true,officialJraVerified:false,
+     modelCalibrated:false,changesExistingReceipts:false,newProviderRequests:0
+    },
+    courseDistanceTop3Research:{
+     version:'owner-course-distance-top3-ablation-1',comparedRaceCount:0,
+     improvedRaceCount:0,unchangedRaceCount:0,worsenedRaceCount:0,
+     withoutCourseCapturePercent:courseStudyCorrupt?0:null,
+     withCourseCapturePercent:null,differencePercentagePoints:null,
+     courseWeight:17,tiesUniform:true,sameFullRaceSample:true,
+     officialJraVerified:false,modelCalibrated:false,researchOnly:true,
+     resultsSigned:false,newProviderRequests:0,changesExistingReceipts:false
+    },
     verifiedRaceCount:0,confirmedHitCount:null,
     officialJraVerified:false,jraIndependentConfirmation:false,
     officialFeedConnected:false,outcomeCalibrationReady:false,
@@ -2309,6 +2328,7 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   setCoreVerificationOk:x=>coreVerificationOk=x,
   setCoreProviderCorrupt:x=>coreProviderCorrupt=x,
   setFiveExposureCorrupt:x=>fiveExposureCorrupt=x,
+  setCourseStudyCorrupt:x=>courseStudyCorrupt=x,
   setArchiveReady:x=>archiveReady=x,
   setArchiveCorrupt:x=>archiveCorrupt=x,
   setWorkoutCrossCorrupt:x=>workoutCrossCorrupt=x,
@@ -7001,7 +7021,10 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.match(coreView.get('autoFiveProviderStatus').textContent,/回収率は未確認/);
  assert.match(coreView.get('autoFiveProviderRaces').children[0]
   .children[2].textContent,/58.00\/85/);
- assert.equal(coreView.get('autoFiveProviderRaces').children.length,2);
+ assert.equal(coreView.get('autoFiveProviderRaces').children.length,4);
+ const courseDetail=coreView.get('autoFiveProviderRaces').children[3];
+ assert.match(courseDetail.children[0].textContent,/コース距離17点の上位3頭比較/);
+ assert.match(courseDetail.children[2].textContent,/捕捉率は未集計/);
  const bandsDetail=coreView.get('autoFiveProviderRaces').children[1];
  assert.match(bandsDetail.children[0].textContent,/研究母数と暫定勝ち馬/);
  assert.match(bandsDetail.children[1].textContent,/研究帯を持っていた1頭が母数/);
@@ -7015,6 +7038,12 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.equal(coreView.get('autoFiveProviderRaces').children.length,0);
  assert.equal(coreView.storage.get(FIVE_STORAGE),originalFive);
  coreView.setFiveExposureCorrupt(false);
+ coreView.setCourseStudyCorrupt(true);
+ await coreView.get('autoFiveProviderCheck').onclick();
+ assert.match(coreView.get('autoFiveProviderStatus').textContent,/安全に比較できませんでした/);
+ assert.equal(coreView.get('autoFiveProviderRaces').children.length,0);
+ assert.equal(coreView.storage.get(FIVE_STORAGE),originalFive);
+ coreView.setCourseStudyCorrupt(false);
  coreView.setCoreProviderCorrupt(true);
  await coreView.get('autoFiveProviderCheck').onclick();
  assert.match(coreView.get('autoFiveProviderStatus').textContent,

@@ -6,6 +6,7 @@ The caller verifies each server HMAC before passing snapshots here.
 """
 import re
 from datetime import datetime, timezone
+from fractions import Fraction
 
 from jrdb_program_preview import TRACKS
 from evaluation_policy import OWNER_FORMAL_FACTORS, POINTS
@@ -45,6 +46,54 @@ def _pair_counts(horses, finish_by_number):
                     counts["discordant"] += 1
         result[label] = counts
     return result
+
+
+def _top3_capture(horses, actual, factors):
+    """Expected captured podium horses, sharing a tied boundary uniformly."""
+    groups = {}
+    for number, horse in horses.items():
+        score = sum(CURRENT_WEIGHTS[k] * POINTS[horse["bands"][k]]
+                    for k in factors)
+        groups.setdefault(score, []).append(number)
+    slots, captured = 3, Fraction(0)
+    for score in sorted(groups, reverse=True):
+        members = groups[score]
+        take = min(slots, len(members))
+        captured += Fraction(take * sum(n in actual for n in members), len(members))
+        slots -= take
+        if not slots:
+            break
+    return captured
+
+
+def _course_top3_summary(pairs):
+    """Fixed ablation: identical races, signed bands and other four weights."""
+    n = len(pairs)
+    baseline = sum((a for a, _ in pairs), Fraction(0))
+    included = sum((b for _, b in pairs), Fraction(0))
+
+    def percent(value):
+        return round(float(100 * value / (3 * n)), 2) if n else None
+
+    return {
+        "version": "owner-course-distance-top3-ablation-1",
+        "comparedRaceCount": n,
+        "improvedRaceCount": sum(b > a for a, b in pairs),
+        "unchangedRaceCount": sum(b == a for a, b in pairs),
+        "worsenedRaceCount": sum(b < a for a, b in pairs),
+        "withoutCourseCapturePercent": percent(baseline),
+        "withCourseCapturePercent": percent(included),
+        "differencePercentagePoints": percent(included - baseline),
+        "courseWeight": CURRENT_WEIGHTS["course_distance"],
+        "tiesUniform": True,
+        "sameFullRaceSample": True,
+        "officialJraVerified": False,
+        "modelCalibrated": False,
+        "researchOnly": True,
+        "resultsSigned": False,
+        "newProviderRequests": 0,
+        "changesExistingReceipts": False,
+    }
 
 
 def compare_five_core_provider_results(snapshots, rows, day, *,
@@ -112,6 +161,7 @@ def compare_five_core_provider_results(snapshots, rows, day, *,
     paired_races, paired_runners, pair_total = 0, 0, 0
     paired_counts = {k: dict.fromkeys(("concordant", "discordant", "tied"), 0)
                      for k in COMPARISON_MODELS}
+    course_top3_pairs = []
     band_counts = {k: {b: 0 for b in BANDS} for k in KEYS}
     exposure_counts = {k: {b: 0 for b in BANDS} for k in KEYS}
     for key in order:
@@ -149,6 +199,16 @@ def compare_five_core_provider_results(snapshots, rows, day, *,
             for model, counts in _pair_counts(frozen_horses, group["fullPlaces"]).items():
                 for label, count in counts.items():
                     paired_counts[model][label] += count
+            # A three-runner field always contains the entire podium;
+            # exclude it rather than inflate capture in either model.
+            if n >= 4:
+                actual = set(podium)
+                course_top3_pairs.append((
+                    _top3_capture(frozen_horses, actual,
+                                  COMPARISON_MODELS["without_course_distance"]),
+                    _top3_capture(frozen_horses, actual,
+                                  COMPARISON_MODELS["current_five"]),
+                ))
         winner = frozen_horses.get(podium[0]) if good else None
         if winner is not None:
             winner_count += 1
@@ -180,6 +240,7 @@ def compare_five_core_provider_results(snapshots, rows, day, *,
         "observedStudiedRunnerCount": eligible_count,
         "winnerBandCounts": band_counts,
         "observedResearchBandExposureCounts": exposure_counts,
+        "courseDistanceTop3Research": _course_top3_summary(course_top3_pairs),
         "pairedFactorResearch": {
             "version": "owner-fixed-factor-pair-comparison-1",
             "raceCount": paired_races, "runnerCount": paired_runners,
@@ -210,3 +271,4 @@ def compare_five_core_provider_results(snapshots, rows, day, *,
             "公式照合・時系列検証がないため勝率や精度・回収率には算入しません。"
         ),
     }
+

@@ -11063,6 +11063,38 @@ $('autoFiveProviderCheck').onclick=async()=>{
     +'JRDB暫定結果のみで、正式予想精度・回収率の証明ではありません。','muted'));
    cards.push(detail);
   }
+  // Course/distance contribution to the podium, not a new prediction.
+  const course=result.courseDistanceTop3Research;
+  if(course!==undefined){
+   const n=course?.comparedRaceCount;
+   const counts=[course?.improvedRaceCount,course?.unchangedRaceCount,
+    course?.worsenedRaceCount];
+   const rates=[course?.withoutCourseCapturePercent,course?.withCourseCapturePercent];
+   const diff=course?.differencePercentagePoints;
+   if(!course||course.version!=='owner-course-distance-top3-ablation-1'||
+      !paired||!Number.isInteger(n)||n<0||n>paired.raceCount||
+      counts.some(v=>!Number.isInteger(v)||v<0)||counts.reduce((a,b)=>a+b,0)!==n||
+      course.courseWeight!==17||course.tiesUniform!==true||
+      course.sameFullRaceSample!==true||course.officialJraVerified!==false||
+      course.modelCalibrated!==false||course.researchOnly!==true||
+      course.resultsSigned!==false||course.newProviderRequests!==0||
+      course.changesExistingReceipts!==false||
+      (n===0?rates.some(v=>v!==null)||diff!==null:
+        rates.some(v=>!Number.isFinite(v)||v<0||v>100)||
+        !Number.isFinite(diff)||Math.abs(diff)>100||
+        Math.abs(rates[1]-rates[0]-diff)>0.011))
+     throw Error('コース距離の上位3頭比較の集計不一致');
+   const detail=dom('details');
+   detail.append(dom('summary','コース距離17点の上位3頭比較（研究用）'));
+   detail.append(dom('p','全頭の発走前評価・暫定全着順が揃った4頭以上の同一レース '+n+'R。','muted'));
+   if(n){
+    detail.append(dom('p','17点なし '+rates[0].toFixed(2)+'% → あり '+
+     rates[1].toFixed(2)+'%｜差 '+(diff>0?'+':'')+diff.toFixed(2)+'pt','muted'));
+    detail.append(dom('p','改善 '+counts[0]+'R／同じ '+counts[1]+'R／悪化 '+counts[2]+'R','muted'));
+   }else detail.append(dom('p','比較可能な全頭資料はまだありません。捕捉率は未集計。','muted'));
+   detail.append(dom('p','同点境界は均等選択の期待値。旧署名記録の評価帯を使用し、他4項目は固定。JRDB暫定結果のみで正式採点・予想精度・収益の証明ではありません。','muted'));
+   cards.push(detail);
+  }
   $('autoFiveProviderRaces').replaceChildren(...cards);
   $('autoFiveProviderStatus').textContent=
    'JRDB暫定着順を観測 '+result.observedRaceCount+'/'+result.raceCount+
