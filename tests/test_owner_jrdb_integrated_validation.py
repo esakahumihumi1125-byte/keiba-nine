@@ -55,6 +55,14 @@ class IntegratedTests(unittest.TestCase):
             self.assertEqual(robustness["annual"][y]["difference_pp"],row["metrics"]["top3_recall"]["difference_pp"])
         self.assertFalse(robustness["future_holdout"])
         self.assertIn("相手補正・開催週単位の安定性",markdown(r))
+        diagnostics = r["condition_diagnostics"]
+        for items in diagnostics["dimensions"].values():
+            self.assertEqual(sum(row["eligible"] for row in items), paired["eligible"])
+            for m in METHODS[1:]:
+                self.assertEqual(sum(row["methods"][m]["compared"] for row in items),
+                                 r["pooled"]["available"][m]["compared"])
+        self.assertFalse(diagnostics["formal_score_ready"])
+        self.assertIn("未採用補正・条件別の追加効果",markdown(r))
 
         self.assertNotIn("synthetic-",str(r))
         self.assertFalse(r["future_holdout"])
