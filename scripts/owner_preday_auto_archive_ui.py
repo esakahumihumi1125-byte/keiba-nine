@@ -1,0 +1,107 @@
+"""Automatically preserve existing server-authored research, only on a verified archive.
+
+No forecast creation, provider reads, new storage, device writes or purchase.
+The protected server endpoint rechecks its own clock and first-write semantics.
+"""
+HTML_BLOCK = '<p class="hint" id="fpAutoArchiveStatus" role="status" hidden></p>'
+
+JS_BLOCK = r"""
+const AUTO_ARCHIVE_RETRY_MS=300000;
+let autoArchiveEnabled=false,autoArchiveBusy=false,autoArchiveAttemptDay='',autoArchiveRetryAt=0;
+function autoArchivePlan(day,forecast,covered,now,today){
+ if(!forecast||forecast.date!==day||!validDate(day)||!validDate(today)||
+    ![0,1,2].includes((Date.parse(day)-Date.parse(today))/86400000)||
+    !Number.isFinite(now)||!(covered instanceof Set))return [];
+ return forecast.races.filter(r=>r.status==='買い候補'&&
+   !covered.has(r.track+'|'+r.race)&&
+   now<Date.parse(day+'T'+r.time+':00+09:00')).map(r=>r.track+'|'+r.race);
+}
+function autoArchiveStatus(day,message){
+ const node=$('fpAutoArchiveStatus');
+ if(!node)return;
+ node.hidden=false;
+ node.textContent=day+'｜'+message;
+}
+function clearAutoArchiveStatus(){
+ const node=$('fpAutoArchiveStatus');
+ if(node){node.hidden=true;node.textContent='';}
+}
+function autoArchiveResult(data,day){
+ if(!data||data.schema!=='keiba-nine-owner-server-receipt-v1'||data.archiveEnabled!==true||
+    data.actualPurchase!==false||data.officialScheduleVerified!==false||
+    typeof data.available!=='boolean'||!Number.isInteger(data.archiveRecordCount)||
+    data.archiveRecordCount<0||data.archiveRecordCount>36||
+    !Array.isArray(data.receipts)||data.receipts.length!==data.archiveRecordCount||
+    data.available!==(data.receipts.length>0))throw Error('archive write result');
+ const seen=new Set();
+ for(const item of data.receipts){
+  const p=item?.snapshot,k=p?.track+'|'+p?.race;
+  if(!p||p.date!==day||!TRACKS.includes(p.track)||!Number.isInteger(p.race)||p.race<1||p.race>12||
+     seen.has(k)||p.sourceKind!=='prestart-locked'||p.actualPurchase!==false||
+     p.scheduleVerified!==false||p.predictionVerified!==false||
+     !/^[0-9a-f]{64}$/.test(item.signature||'')||
+     !Number.isFinite(Date.parse(p.lockedAt))||!Number.isFinite(Date.parse(p.scheduledOffAt))||
+     Date.parse(p.lockedAt)>=Date.parse(p.scheduledOffAt))throw Error('archive receipt');
+  seen.add(k);
+ }
+ return seen;
+}
+async function maybeAutoArchivePreday(day,data,covered){
+ const forecast=serverForecast;
+ if(!autoArchiveEnabled||!forecast||current!==forecast||!hasDisplayForecast()||readOnlySelection()||
+    (typeof document!=='undefined'&&document.visibilityState==='hidden')){
+  clearAutoArchiveStatus();return;
+ }
+ if(data.archiveEnabled!==true||data.persistentStorageReady!==true){
+  autoArchiveStatus(day,'自動固定は保留（サーバー保存未確認）。端末保存への切替はしません。');return;
+ }
+ const pending=autoArchivePlan(day,forecast,covered,Date.now(),todayJst());
+ if(!pending.length){
+  autoArchiveStatus(day,'発走前の未固定買い候補はありません。確認済み固定記録 '+covered.size+'R（研究用）。');return;
+ }
+ if(autoArchiveBusy|| (autoArchiveAttemptDay===day&&Date.now()<autoArchiveRetryAt))return;
+ autoArchiveBusy=true;
+ autoArchiveAttemptDay=day;autoArchiveRetryAt=Date.now()+AUTO_ARCHIVE_RETRY_MS;
+ autoArchiveStatus(day,'登録済み参考予想の未固定 '+pending.length+'Rを自動固定中。');
+ try{
+  const response=await fetch('/api/owner-freeze-preday',{
+   method:'POST',credentials:'same-origin',cache:'no-store',
+   headers:{'X-Keiba-Request':'private','Content-Type':'application/json','Accept':'application/json'},
+   body:JSON.stringify({date:day,archiveRequired:true})});
+  if(!response.ok)throw Error('archive save unavailable');
+  const saved=autoArchiveResult(await response.json(),day);
+  if(current!==forecast)return;
+  const confirmed=pending.filter(key=>saved.has(key)).length;
+  autoArchiveStatus(day,'自動固定を確認 '+confirmed+'/'+pending.length+'R・固定記録 '+saved.size+
+   'R（研究用、公式時刻未照合）。初回記録は上書きなし。実購入なし。');
+ }catch(_){
+  if(current===forecast)autoArchiveStatus(day,'自動固定は未確認。既存記録は維持し、次の確認時に再試行します。');
+ }finally{autoArchiveBusy=false;}
+}
+"""
+
+
+def attach_auto_archive(html, js, css):
+    html_anchor = '<button id="fpRefresh" type="button">'
+    fn_anchor = 'async function loadArchiveFallback(autoRouteDay=null,calendar=null){'
+    skip_anchor = (' if(hasDisplayForecast()&&current.races.length>=36){\n'
+                   '  renderArchiveSelection();return;\n }\n')
+    entry_anchor = '  basicReadVerified=true;\n'
+    error_anchor = " }catch(_){archiveNotesSlots=[];archiveCards=[];host.replaceChildren();status.textContent=day+'の固定記録は未確認。';}"
+    capability_anchor = "  setPrestartMaterialReport(result?.prestartMaterialReference);"
+    reset_anchor = "  serverForecast=null;chatAlpha=null;chatAlphaDay='';chatAlphaNext=0;++chatAlphaSeq;"
+    if html.count(html_anchor)!=1 or any(js.count(a)!=1 for a in
+            (fn_anchor,skip_anchor,entry_anchor,error_anchor,capability_anchor,reset_anchor)):
+        raise ValueError("auto archive integration anchors changed")
+    html=html.replace(html_anchor,HTML_BLOCK+html_anchor,1)
+    # Same archive read even if all 36 live rows exist; missing archived rows
+    # must not be inferred from a live/current forecast.
+    js=js.replace(fn_anchor,JS_BLOCK+"\n"+fn_anchor,1)
+    js=js.replace(skip_anchor,skip_anchor.replace("if(hasDisplayForecast()", "if(!autoArchiveEnabled&&hasDisplayForecast()"),1)
+    js=js.replace(capability_anchor,capability_anchor+"\n  autoArchiveEnabled=result?.autoArchiveEnabled===true; if(!autoArchiveEnabled)clearAutoArchiveStatus();",1)
+    js=js.replace(reset_anchor,reset_anchor+"\n  autoArchiveEnabled=false;clearAutoArchiveStatus();",1)
+    js=js.replace(entry_anchor,entry_anchor+"  await maybeAutoArchivePreday(day,data,seen);\n",1)
+    js=js.replace(error_anchor,error_anchor.replace("status.textContent=", "clearAutoArchiveStatus();status.textContent="),1)
+    html=html.replace("20270101-opponent-folder-factor-readiness-materials-prestart-breakdown",
+                      "20270101-opponent-folder-factor-readiness-materials-prestart-breakdown-auto-archive")
+    return html,js,css

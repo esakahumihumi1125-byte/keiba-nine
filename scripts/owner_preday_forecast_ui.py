@@ -290,3 +290,10 @@ try:
 except ImportError:
     from owner_preday_factor_readiness_ui import attach_factor_readiness
 HTML, JS, CSS = attach_factor_readiness(HTML, JS, CSS)
+
+# Use the existing signed and first-write archive; no new data acquisition.
+try:
+    from .owner_preday_auto_archive_ui import attach_auto_archive
+except ImportError:
+    from owner_preday_auto_archive_ui import attach_auto_archive
+HTML, JS, CSS = attach_auto_archive(HTML, JS, CSS)
