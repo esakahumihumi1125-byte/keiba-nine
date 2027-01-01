@@ -153,7 +153,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 </details>
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
-</details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/owner-auto-forecast">ホーム</a><a id="arcResultForecastLink" href="/owner-preday-forecast">予想</a><a id="arcResultCurrentLink" href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
+</details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/">ホーム</a><a id="arcResultForecastLink" href="/owner-preday-forecast">予想</a><a id="arcResultCurrentLink" href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
 </main><script src="/owner-100yen-review.js?v=20261225-owner-layout" defer></script></body></html>"""
 
 HTML = HTML.replace("__ARC_OWNER_HORSE_MARK__", horse_mark("arc-horse-mark"))

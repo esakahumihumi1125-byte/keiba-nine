@@ -35,7 +35,7 @@ class OwnerHomePredayNavigationTests(unittest.TestCase):
             '<a class="owner-main-action" href="/owner-auto-forecast">', html)
         self.assertIn(
             '<a class="owner-sub-action" href="/owner-auto-forecast">'
-            '🐎 JRDB2項目の全R研究予想を開く</a>',
+            '研究・資料確認（必要なときだけ）</a>',
             html)
         self.assertIn("正式10項目", html)
         self.assertNotIn("NOT_TO_EXPOSE", html)
@@ -58,7 +58,7 @@ class OwnerHomePredayNavigationTests(unittest.TestCase):
             '<a class="owner-sub-action" href="/owner-auto-forecast">',
             html)
 
-    def test_old_or_untrusted_snapshot_cannot_override_primary(self):
+    def test_old_or_untrusted_snapshot_keeps_normal_forecast_primary(self):
         original = forecast()
         for raw in (
             json.dumps(original, ensure_ascii=False),
@@ -71,8 +71,8 @@ class OwnerHomePredayNavigationTests(unittest.TestCase):
                     "KEIBA_OWNER_FORECAST_JSON": raw,
                 }, day="2026-11-21")
                 self.assertIn(
-                    '<a class="owner-main-action" href="/owner-auto-forecast">'
-                    '🐎 JRDB2項目の暫定研究予想を見る</a>', html)
+                    '<a class="owner-main-action" href="/owner-preday-forecast">'
+                    '🐎 予想を見る（配信状況を確認）</a>', html)
 
     def test_private_mail_route_does_not_need_a_saved_authored_forecast(self):
         from owner_mail_bridge import BRIDGE_URL, BRIDGE_TOKEN, PREDAY_STORED_REFERENCE_PREFIX

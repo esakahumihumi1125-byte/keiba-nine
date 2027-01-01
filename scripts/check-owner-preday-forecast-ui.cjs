@@ -200,17 +200,18 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
    sourceKind:'prestart-locked',actualPurchase:false,scheduleVerified:false,predictionVerified:false,
    lockedAt:'2026-11-07T09:00:00+09:00',scheduledOffAt:'2026-11-07T12:00:00+09:00',
    trifectaTickets:[[1,2,3]],trioTickets:[]}}]};
- // Same-day default entry reuses the existing auto screen exactly once.
+ // Same-day default entry shows the missing-data notice but stays on the normal screen.
  // No direct JRDB requests or prediction/receipt writes on this page.
  const today='2026-11-07',marker='arc-owner-preday-auto-route-day-v1';
  const missing=boot(false,null,data(),null,null,null,null,today);await tick();
- assert.deepEqual(missing.navigations,['/owner-auto-forecast']);
+ assert.deepEqual(missing.navigations,[]);
  assert.deepEqual(missing.writes,[marker]);
+ assert.match(missing.$('fpCloudStatus').textContent,/この画面で配信・固定記録を表示/);
  assert.equal(missing.store.get(marker),today);
  assert.equal(missing.store.get('other'),'preserved');
  assert.ok(!missing.calls.some(x=>x.url.startsWith('/api/jrdb/')));
  for(let i=0;i<7;i++){missing.poll();await tick();}
- assert.deepEqual(missing.navigations,['/owner-auto-forecast'],'never repeat automatically');
+ assert.deepEqual(missing.navigations,[],'never repeat automatically');
  const reopenedMissing=boot(false,null,data(),null,null,null,null,today,today);await tick();
  assert.deepEqual(reopenedMissing.navigations,[]);
  assert.equal(reopenedMissing.writes.length,0);
@@ -225,7 +226,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  const preserved=boot(false,JSON.stringify(data()),data(),null,null,null,null,today);await tick();
  assert.deepEqual(preserved.navigations,[],'preserve same-day editorial even when local only');
  const archiveOnly=boot(false,null,data(),archive,null,null,null,today);await tick();
- assert.deepEqual(archiveOnly.navigations,['/owner-auto-forecast'],'partial fixed archive plus verified public schedule can hand off');
+ assert.deepEqual(archiveOnly.navigations,[],'partial fixed archive plus verified public schedule shows a notice without navigation');
  assert.equal(archiveOnly.calls.filter(x=>x.url.startsWith('/api/jra/advance-programme?')).length,1);
  assert.equal(archiveOnly.$('arcArchiveRaces').children.length,1,'fixed record is not removed');
  const malformed=boot(false,null,data(),{...archive,raceCount:2},null,null,null,today);await tick();
@@ -234,7 +235,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.deepEqual(malformed79.navigations,[],'unverified 79-point store is not empty');
  const staleForRoute=data();staleForRoute.date='2026-11-06';
  const staleRoute=boot(true,null,staleForRoute,null,null,null,null,today);await tick();
- assert.deepEqual(staleRoute.navigations,['/owner-auto-forecast']);
+ assert.deepEqual(staleRoute.navigations,[]);
  const mailCalendar={available:true,configured:true,calendar:{
   schema:'arc-owner-preday-mail-calendar-v1',date:'2026-11-07',
   sourceKind:'owner-private-preday-mail-calendar',officialJraVerified:false,
@@ -260,22 +261,22 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   ...mailCalendar,available:false,calendar:{...mailCalendar.calendar,raceCount:0,venueCount:0,available:false,races:[]}});
  await tick();assert.match(emptyMail.$('fpPredayRecordCoverage').textContent,/受信確認0R。開催全体の受信・出走状況は未確認/);
  assert.equal(badMail.$('fpRaces').children.length,0);
- // A verified partial schedule can trigger the existing route once.
+ // A verified partial schedule can surface a missing-data notice once.
  // The forecast and both signed archive projections remain immutable.
  const partialToday=data();partialToday.races=partialToday.races.filter(r=>r.track==='東京');
  const partialCache=JSON.stringify(partialToday);
  const partialWithMail=boot(true,partialCache,partialToday,null,null,null,null,today,null,mailCalendar);
  await tick();
- assert.deepEqual(partialWithMail.navigations,['/owner-auto-forecast'],
-  'a positively identified missing upcoming race triggers the existing handoff');
+ assert.deepEqual(partialWithMail.navigations,[],
+  'a positively identified missing upcoming race shows the missing-data notice without navigation');
  assert.equal(partialWithMail.store.get(KEY),partialCache);
  assert.deepEqual(partialWithMail.writes,[marker]);
  assert.ok(!partialWithMail.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
  partialWithMail.poll();await tick();
- assert.deepEqual(partialWithMail.navigations,['/owner-auto-forecast'],'no repeat handoff');
+ assert.deepEqual(partialWithMail.navigations,[],'no automatic handoff');
  const partialArchiveWithMail=boot(false,null,data(),archive,null,null,null,today,null,mailCalendar);
  await tick();
- assert.deepEqual(partialArchiveWithMail.navigations,['/owner-auto-forecast'],
+ assert.deepEqual(partialArchiveWithMail.navigations,[],
   'a partial signed archive no longer masks a known missing upcoming race');
  assert.equal(partialArchiveWithMail.$('arcArchiveRaces').children.length,1,
   'existing fixed record stays intact');
@@ -346,7 +347,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.deepEqual(startedMissing.navigations,[],'started missing race never triggers handoff');
  const unknownMissing=boot(true,null,partialToday,null,null,null,null,today,null,{
   ...mailCalendar,calendar:{...mailCalendar.calendar,predictionReady:true}});await tick();
- assert.deepEqual(unknownMissing.navigations,['/owner-auto-forecast'],'invalid mail falls back to validated JRA schedule only');
+ assert.deepEqual(unknownMissing.navigations,[],'invalid mail falls back to validated JRA schedule only');
  const selectedPartial=boot(true,null,partialToday,null,null,null,today,today,null,mailCalendar);await tick();
  assert.deepEqual(selectedPartial.navigations,[],'explicit historical or date selection remains read-only');
  const reopenedPartial=boot(true,null,partialToday,null,null,null,null,today,today,mailCalendar);await tick();
@@ -363,13 +364,13 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  const publicReads=v=>v.calls.filter(x=>x.url.startsWith('/api/jra/advance-programme?')).length;
  const publicFallback=boot(true,partialCache,partialToday,null,null,null,null,today,null,null,publicSchedule);
  await tick();
- assert.deepEqual(publicFallback.navigations,['/owner-auto-forecast']);
+ assert.deepEqual(publicFallback.navigations,[]);
  assert.match(publicFallback.$('fpCloudStatus').textContent,/JRA事前番組/);
  assert.equal(publicFallback.store.get(KEY),partialCache);
  assert.deepEqual(publicFallback.writes,[marker]);
  for(let i=0;i<6;i++){publicFallback.poll();await tick();}
  assert.equal(publicReads(publicFallback),1,'only one public lookup per page/day');
- assert.equal(publicFallback.navigations.length,1);
+ assert.equal(publicFallback.navigations.length,0);
  assert.ok(!publicFallback.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
  assert.equal(publicReads(partialWithMail),0,'validated mail has precedence');
  assert.equal(publicReads(goodForecast),0,'36 covered races do not need a lookup');
@@ -385,14 +386,14 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   races:fullMail.calendar.races.filter(r=>r.track==='東京')}};
  const coveredOneVenue=boot(true,partialCache,partialToday,null,null,null,null,today,null,oneVenueMail,publicSchedule);
  await tick();
- assert.deepEqual(coveredOneVenue.navigations,['/owner-auto-forecast'],'covered partial mail must not hide a missing venue');
+ assert.deepEqual(coveredOneVenue.navigations,[],'covered partial mail must not hide a missing venue');
  assert.match(coveredOneVenue.$('fpCloudStatus').textContent,/JRA事前番組/);
  assert.deepEqual(coveredOneVenue.writes,[marker]);
  assert.equal(coveredOneVenue.store.get(KEY),partialCache);
  assert.ok(!coveredOneVenue.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
  for(let i=0;i<6;i++){coveredOneVenue.poll();await tick();}
  assert.equal(publicReads(coveredOneVenue),1);
- assert.equal(coveredOneVenue.navigations.length,1);
+ assert.equal(coveredOneVenue.navigations.length,0);
  const mailAndPublicComplete=boot(true,null,fullTwoVenues,null,null,null,null,today,null,fullMail,publicSchedule);
  await tick();assert.deepEqual(mailAndPublicComplete.navigations,[]);
  assert.equal(mailAndPublicComplete.writes.length,0);
@@ -879,7 +880,7 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.match(markPartDefault.$('fpPredayRecordCoverage').textContent,/別枠の前日印参考表示 12R/);
  // If the mark endpoint fails the old route still runs, without changing records.
  const markOldRoute=boot(false,null,data(),null,null,null,null,today,null,fullMail,null,{testHttpError:true});
- await tick();assert.deepEqual(markOldRoute.navigations,['/owner-auto-forecast']);
+ await tick();assert.deepEqual(markOldRoute.navigations,[]);
  assert.deepEqual(markOldRoute.writes,[marker]);
  const markPartial=boot(true,partialCache,partialToday,null,null,null,null,null,null,fullMail,null,markData);
  await tick();
