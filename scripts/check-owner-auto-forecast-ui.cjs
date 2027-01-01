@@ -137,6 +137,18 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
    x=>x.races[0].horses[0].factors.ground.reason='fake',
    x=>x.factorKeys.push('invalid'),
  ]){const bad=structuredClone(data);mutate(bad.automaticFactorScores);assert.equal(check(bad),null);}
+ for(const [suffix,score,points,grade] of [
+  ['match',85,14.45,'S'],['adjacent',65,11.05,'B'],
+  ['far',40,6.8,'C'],['versatile',75,12.75,'A']
+ ]){
+  const secondary=structuredClone(data);
+  const reason='distance_secondary_only_'+suffix;
+  secondary.automaticFactorScores.races[0].horses[0].factors.course_distance={score,points,grade,weight:17,reason};
+  assert.equal(check(secondary).horses[0].factors.course_distance.reason,reason);
+  secondary.automaticFactorScores.races[0].horses[0].factors.course_distance=
+   {score:null,points:null,grade:'未評価',weight:17,reason};
+  assert.equal(check(secondary),null);
+ }
  const missing=structuredClone(data);
  missing.automaticFactorScores.races[0].horses[0].factors.rotation=
   {score:null,points:null,grade:'未評価',weight:1,reason:'previous_date_missing'};

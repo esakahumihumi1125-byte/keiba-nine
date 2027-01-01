@@ -71,6 +71,62 @@ class AutomaticFactorTests(unittest.TestCase):
         self.assertTrue(all(h['factors']['course_distance']['points'] is None
                             for h in self.score(data)['races'][0]['horses']))
 
+    def test_distance_uses_documented_secondary_only_when_primary_is_absent(self):
+        data = fixture()
+        data[0][0].update(surface='芝', distance_m=1600)
+        for row, code in zip(data[1], ('5', '1', '3', '6')):
+            row.update(distance_aptitude_cd1=None, distance_aptitude_cd2=code)
+        original = copy.deepcopy(data)
+        out = self.score(data)
+        got = [h['factors']['course_distance'] for h in out['races'][0]['horses']]
+        self.assertEqual([x['points'] for x in got], [14.45, 11.05, 6.8, 12.75])
+        self.assertEqual([x['reason'] for x in got], [
+            'distance_secondary_only_match', 'distance_secondary_only_adjacent',
+            'distance_secondary_only_far', 'distance_secondary_only_versatile'])
+        self.assertEqual(data, original)
+        self.assertEqual(out['newProviderRequests'], 0)
+        self.assertFalse(out['modelCalibrated'])
+        self.assertFalse(out['officialJraVerified'])
+        self.assertFalse(out['overallPredictionReady'])
+        self.assertNotIn('distance_aptitude_cd2', json.dumps(out))
+        # Never replace an existing primary with a more favourable secondary.
+        data[1][0]['distance_aptitude_cd1'] = '3'
+        data[1][1]['distance_aptitude_cd1'] = ''
+        data[1][2].pop('distance_aptitude_cd1')
+        got = [h['factors']['course_distance'] for h in self.score(data)['races'][0]['horses']]
+        self.assertEqual(got[0]['points'], 6.8)
+        self.assertEqual(got[0]['reason'], 'distance_only_far')
+        self.assertEqual(got[1]['reason'], 'distance_secondary_only_adjacent')
+        self.assertEqual(got[2]['reason'], 'distance_secondary_only_far')
+
+    def test_distance_secondary_does_not_repair_invalid_codes_or_context(self):
+        data = fixture()
+        data[0][0].update(surface='ダート', distance_m=1800)
+        row = data[1][0]
+        row['distance_aptitude_cd2'] = '5'
+        for invalid in ('0', '4', ' 5', 5, True, [], {}):
+            row['distance_aptitude_cd1'] = invalid
+            slot = self.score(data)['races'][0]['horses'][0]['factors']['course_distance']
+            self.assertIsNone(slot['points'])
+            self.assertEqual(slot['reason'], 'distance_code_missing')
+        row['distance_aptitude_cd1'] = None
+        for invalid in (None, '', '0', '4', ' 5', 5, True, [], {}):
+            row['distance_aptitude_cd2'] = invalid
+            self.assertIsNone(self.score(data)['races'][0]['horses'][0]
+                              ['factors']['course_distance']['points'])
+        row['distance_aptitude_cd2'] = '5'
+        for surface, distance in (('障害', 1600), ('芝', 4000), ('芝', None)):
+            data[0][0].update(surface=surface, distance_m=distance)
+            slot = self.score(data)['races'][0]['horses'][0]['factors']['course_distance']
+            self.assertIsNone(slot['points'])
+            self.assertEqual(slot['reason'], 'course_context_missing')
+        # A valid secondary cannot make a post-start race eligible.
+        data[0][0].update(surface='芝', distance_m=1600)
+        race = self.score(data, now=datetime.fromisoformat(
+            '2026-11-21T10:00:00+09:00'))['races'][0]
+        self.assertEqual(race['reason'], 'after_start')
+        self.assertEqual(race['horses'], [])
+
     def test_muddy_going_only_from_existing_verified_context(self):
         data = fixture()
         data[0][0].update(surface='芝', distance_m=1600)

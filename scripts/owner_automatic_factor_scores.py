@@ -2,8 +2,9 @@
 
 Versioned, uncalibrated model rules, NOT provider grades or win probabilities.
 No odds/marks, extra fetch, result data, ticket mutation, or guessed values.
-Only rotation may reuse an explicit, strictly ordered /tky reference date
-when /tze supplies no dates. This is still a research observation.
+Rotation may reuse an explicit, strictly ordered /tky reference date
+when /tze supplies no dates. Distance-only research may use the second
+documented aptitude code when the first is absent. Neither is calibrated.
 """
 from datetime import datetime, timedelta, timezone
 import math
@@ -55,16 +56,25 @@ def _distance_aptitude_only(race, entry):
         return None, 'course_context_missing'
     code = entry.get('distance_aptitude_cd1')
     bands = ('1', '5', '2', '3')
+    reason = 'distance_only_'
+    # JRDB /tky documents two distance aptitude code fields, both optional.
+    # Keep all existing primary-code grades unchanged, even when the second
+    # code looks more favourable. Use a valid secondary observation only
+    # when the primary is absent, never to repair a malformed primary.
+    # Same provisional distance bands; no claim of course or surface fit.
+    if code is None or (type(code) is str and code == ''):
+        code = entry.get('distance_aptitude_cd2')
+        reason = 'distance_secondary_only_'
     if type(code) is not str or code not in (*bands, '6'):
         return None, 'distance_code_missing'
     if code == '6':
-        return 75, 'distance_only_versatile'
+        return 75, reason + 'versatile'
     target = ('1' if distance <= 1400 else '5' if distance <= 1800 else
               '2' if distance <= 2400 else '3')
     gap = abs(bands.index(code) - bands.index(target))
-    return ((85, 'distance_only_match') if gap == 0 else
-            (65, 'distance_only_adjacent') if gap == 1 else
-            (40, 'distance_only_far'))
+    return ((85, reason + 'match') if gap == 0 else
+            (65, reason + 'adjacent') if gap == 1 else
+            (40, reason + 'far'))
 
 
 def _ground_condition_research(race, entry, context):
