@@ -117,17 +117,24 @@ def build_score_snapshot(report, *, now):
         core = {h["number"]: h["grades"] for h in ten[key]["horses"]}
         extra = {h["number"]: h["factors"] for h in optional[key]["horses"]}
         maximum = round(100 * raw_weight / OWNER_APPROVED_RAW_TOTAL, 2)
-        scores = []
+        scores, factor_points = [], []
         for n in sorted(roster):
-            earned = sum(OWNER_APPROVED_RAW_FACTORS[k] *
-                         (GRADES[core[n][k]] / 3 if k in CORE
-                          else extra[n][k]["score"] / 100)
-                         for k in common)
+            contributions = [OWNER_APPROVED_RAW_FACTORS[k] *
+                             (GRADES[core[n][k]] / 3 if k in CORE
+                              else extra[n][k]["score"] / 100)
+                             for k in common]
+            earned = sum(contributions)
             scores.append({"number": n, "points": round(
                 100 * earned / OWNER_APPROVED_RAW_TOTAL, 2)})
+            # In-memory only, derived normalized point hundredths. No raw
+            # grade, source index, or evidence strings. Same exact common
+            # factor order and same ascending numbers as the subtotal.
+            factor_points.append([round(10000 * v / OWNER_APPROVED_RAW_TOTAL)
+                                  for v in contributions])
         race = {"track": key[0], "race": key[1], "time": time,
                 "field": field, "factors": common,
-                "maximum": maximum, "horses": scores}
+                "maximum": maximum, "horses": scores,
+                "factorPoints": factor_points}
         materials = _material_coverage(roster)
         if materials is not None:
             race["materialCoverage"] = materials
@@ -149,7 +156,17 @@ def seal_score_memo(reference, key):
     """A display-only receipt, never a bearer credential or forecast record."""
     if not reference["available"]:
         return None
-    raw = json.dumps(reference, ensure_ascii=False, separators=(",", ":"),
+    # Maintain the pre-existing device receipt schema and size limit.
+    # The new factor-level contributions are live-only, never written to
+    # localStorage, restored from a signed memo, or sent to an external store.
+    memo_reference = dict(reference)
+    for stage in ("preday", "daytime"):
+        item = reference[stage]
+        if item is not None:
+            memo_reference[stage] = {**item, "races": [
+                {k: v for k, v in race.items() if k != "factorPoints"}
+                for race in item["races"]]}
+    raw = json.dumps(memo_reference, ensure_ascii=False, separators=(",", ":"),
                      sort_keys=True, allow_nan=False)
     data = raw.encode("utf-8")
     if len(data) > MEMO_MAX_BYTES:
