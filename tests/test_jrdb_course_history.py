@@ -6,7 +6,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from jrdb_course_history import (
-    build_course_history_observations, summarize_course_history_observations
+    build_course_history_observations, summarize_course_history_observations,
+    summarize_owner_course_condition_breakdown
 )
 from jrdb_coverage import CoverageError
 from test_jrdb_evidence_readiness import sample
@@ -63,6 +64,64 @@ class CourseHistoryTests(unittest.TestCase):
         self.assertEqual(second["sameSurfaceNearDistanceRuns"], 0)
         self.assertEqual(rows[1]["byNumber"]["01"]["datedRuns"], 0)
         self.assertFalse(rows[0]["courseSuitabilityAssessed"])
+
+    def test_disjoint_condition_groups_and_unobserved_finishes(self):
+        p,e,z,h = fixture()
+        first = self.run_audit((p,e,z,h))[0]["byNumber"]["01"]
+        self.assertEqual((first["sameVenueExactRuns"],first["sameVenueExactFinishObserved"],
+                          first["sameVenueExactTopThree"]), (1,1,1))
+        self.assertEqual((first["sameVenueNearRuns"],first["sameVenueNearFinishObserved"],
+                          first["sameVenueNearTopThree"]), (1,1,0))
+        self.assertEqual(first["otherComparableRuns"],0)
+        # Different venue, or unknown/different turn, is not exact course.
+        for mode in ("venue", "turn", "unknown_turn"):
+            p,e,z,h=fixture()
+            if mode=="venue":
+                z[0]["race_back_1_racekey"]="06264a01"
+                h[0]["racekey"]="06264a01"
+            else:
+                h[0]["turn_cd"]="1" if mode=="turn" else None
+            z[0]["race_back_1_order_of_finish"]=0
+            first=self.run_audit((p,e,z,h))[0]["byNumber"]["01"]
+            self.assertEqual(first["sameVenueExactRuns"],0)
+            self.assertEqual(first["sameVenueNearRuns"],1)
+            self.assertEqual((first["otherComparableRuns"],first["otherComparableFinishObserved"],
+                              first["otherComparableTopThree"]),(1,0,0))
+            self.assertEqual(first["sameSurfaceNearDistanceRuns"],2)
+        p,e,z,h=fixture()
+        h.pop(0)
+        first=self.run_audit((p,e,z,h))[0]["byNumber"]["01"]
+        self.assertEqual(first["missingPastProgrammes"],1)
+        self.assertEqual(first["sameVenueExactRuns"],0)
+        self.assertEqual(first["sameVenueNearRuns"],1)
+
+    def test_condition_summary_reconciles_legacy_counts_and_rejects_tampering(self):
+        rows=self.run_audit()
+        history={"version":"owner-runner-course-going-observation-2",
+                 "officialJraVerified":False,"gradeReady":False,"predictionReady":False,
+                 "raceCount":len(rows),"races":[
+                    {"track":r["track"],"race":r["race"],"runnerCount":len(r["byNumber"]),
+                     "runners":[{"number":int(n),"comparableRuns":v["sameSurfaceNearDistanceRuns"],
+                                 "comparableTopThreeRuns":v["topThreeComparableRuns"]}
+                                for n,v in r["byNumber"].items()]} for r in rows]}
+        before=copy.deepcopy((rows,history))
+        out=summarize_owner_course_condition_breakdown(rows,history)
+        first=out["races"][0]["runners"][0]
+        self.assertEqual(first["sameVenueExact"],{"runs":1,"finishObserved":1,"topThree":1})
+        self.assertEqual(first["sameVenueNear"],{"runs":1,"finishObserved":1,"topThree":0})
+        self.assertEqual(first["otherComparable"],{"runs":0,"finishObserved":0,"topThree":0})
+        self.assertEqual(out["newProviderRequests"],0)
+        self.assertFalse(out["formalGradeReady"])
+        self.assertFalse(out["changesExistingScores"])
+        self.assertEqual((rows,history),before)
+        for secret in ("racekey","horse_id","PRIVATE-HORSE","05264a01"):
+            self.assertNotIn(secret,repr(out))
+        for field,value in (("sameVenueExactRuns",2),("sameVenueExactFinishObserved",0),
+                            ("sameVenueExactTopThree",True),("otherComparableRuns",-1)):
+            bad=copy.deepcopy(rows)
+            bad[0]["byNumber"]["01"][field]=value
+            with self.assertRaises(CoverageError):
+                summarize_owner_course_condition_breakdown(bad,history)
 
     def test_only_redacted_aggregates_cross_boundary(self):
         report = summarize_course_history_observations(self.run_audit())

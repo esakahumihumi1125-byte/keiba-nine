@@ -17,6 +17,9 @@ from jrdb_recent_hypothesis import _place
 VERSION = "course-history-evidence-1"
 MAX_HISTORIC_PROGRAMMES = 600
 DISTANCE_WINDOW_METRES = 200
+COURSE_GROUPS = ("sameVenueExact", "sameVenueNear", "otherComparable")
+COURSE_GROUP_COUNTERS = tuple(group + suffix for group in COURSE_GROUPS
+                              for suffix in ("Runs", "FinishObserved", "TopThree"))
 
 
 def _historical_index(history, requested_date):
@@ -75,6 +78,7 @@ def build_course_history_observations(programme, entries, previous, historical, 
             "sameSurfaceRuns": 0, "nearDistanceRuns": 0, "sameTrackRuns": 0,
             "sameTurnRuns": 0, "sameSurfaceNearDistanceRuns": 0,
             "topThreeComparableRuns": 0,
+            **dict.fromkeys(COURSE_GROUP_COUNTERS, 0),
         }
         target = current[key]
         for i in range(1, 6):
@@ -121,6 +125,19 @@ def build_course_history_observations(programme, entries, previous, historical, 
                 placing = _place(row.get(prefix + "order_of_finish"), "finish")
                 if placing is not None and placing <= 3:
                     stats["topThreeComparableRuns"] += 1
+                # Keep the old broad cohort intact; partition it into three
+                # disjoint, increasingly relaxed observed-condition groups.
+                same_venue_turn = (past["track"] == target["track"]
+                                   and target.get("turn") in ("右", "左", "直線")
+                                   and past.get("turn") == target["turn"])
+                group = ("sameVenueExact" if same_venue_turn and
+                         past["distance_m"] == target["distance_m"] else
+                         "sameVenueNear" if same_venue_turn else "otherComparable")
+                stats[group + "Runs"] += 1
+                if placing is not None:
+                    stats[group + "FinishObserved"] += 1
+                    if placing <= 3:
+                        stats[group + "TopThree"] += 1
         observed[identity] = stats
     if set(past_index) - referenced:
         raise CoverageError("Unexpected historical programme rows outside referenced history")
@@ -134,6 +151,7 @@ def build_course_history_observations(programme, entries, previous, historical, 
                 "sameSurfaceRuns": 0, "nearDistanceRuns": 0, "sameTrackRuns": 0,
                 "sameTurnRuns": 0, "sameSurfaceNearDistanceRuns": 0,
                 "topThreeComparableRuns": 0,
+                **dict.fromkeys(COURSE_GROUP_COUNTERS, 0),
             })
         all_races.append({
             "racekey": key, "track": race["track"], "race": race["race"],
@@ -190,3 +208,68 @@ def summarize_course_history_observations(races):
                  "適性の優劣、馬場適性、クラス水準、コース内外、勝率を推測せず、"
                  "総合評価・買い目は出しません。")
     }
+
+
+def summarize_owner_course_condition_breakdown(observations, runner_history):
+    """Partition previously joined counts, without grading or new source reads.
+
+    Same venue/turn and exact distance is a closer match, not verified course
+    layout (e.g. inner/outer). Missing finishes are excluded from known counts.
+    Bind to the existing redacted owner history, preserving all its scores.
+    """
+    if (not isinstance(observations, list) or len(observations) > 120
+            or not isinstance(runner_history, dict)
+            or runner_history.get("version") != "owner-runner-course-going-observation-2"
+            or runner_history.get("officialJraVerified") is not False
+            or runner_history.get("gradeReady") is not False
+            or runner_history.get("predictionReady") is not False
+            or not isinstance(runner_history.get("races"), list)
+            or runner_history.get("raceCount") != len(observations)
+            or len(runner_history["races"]) != len(observations)):
+        raise CoverageError("Invalid course condition study inputs")
+    output, source = [], {}
+    for r in runner_history["races"]:
+        coord = (r["track"], r["race"])
+        if coord in source or r.get("runnerCount") != len(r["runners"]):
+            raise CoverageError("Invalid course condition race roster")
+        horses = {}
+        for h in r["runners"]:
+            number = h.get("number")
+            if type(number) is not int or not 1 <= number <= 18 or number in horses:
+                raise CoverageError("Invalid course condition runner")
+            horses[number] = h
+        source[coord] = horses
+    for race in observations:
+        coord = (race["track"], race["race"])
+        expected = source.pop(coord, None)
+        raw = race["byNumber"]
+        if (expected is None or not isinstance(raw, dict) or len(raw) != len(expected)
+                or any(type(k) is not str or not NUMBER.fullmatch(k) or int(k) not in expected
+                       for k in raw)):
+            raise CoverageError("Course condition roster mismatch")
+        runners = []
+        for number, stats in sorted(raw.items()):
+            h = expected[int(number)]
+            groups = {}
+            for group in COURSE_GROUPS:
+                counts = [stats.get(group + s) for s in ("Runs", "FinishObserved", "TopThree")]
+                if (any(type(v) is not int or not 0 <= v <= 5 for v in counts)
+                        or not counts[2] <= counts[1] <= counts[0]):
+                    raise CoverageError("Invalid course condition counts")
+                groups[group] = dict(zip(("runs", "finishObserved", "topThree"), counts))
+            if (sum(g["runs"] for g in groups.values()) != h["comparableRuns"]
+                    or sum(g["topThree"] for g in groups.values()) != h["comparableTopThreeRuns"]
+                    or stats["sameSurfaceNearDistanceRuns"] != h["comparableRuns"]
+                    or stats["topThreeComparableRuns"] != h["comparableTopThreeRuns"]):
+                raise CoverageError("Course condition counts do not reconcile")
+            runners.append({"number": int(number), **groups})
+        output.append({"track": coord[0], "race": coord[1],
+                       "runnerCount": len(runners), "runners": runners})
+    if source:
+        raise CoverageError("Missing course condition races")
+    return {"version": "owner-course-condition-breakdown-1",
+            "raceCount": len(output), "distanceWindowM": DISTANCE_WINDOW_METRES,
+            "races": output, "researchOnly": True, "privateOwnerOnly": True,
+            "officialJraVerified": False, "formalGradeReady": False,
+            "predictionReady": False, "changesExistingScores": False,
+            "changesExistingReceipts": False, "newProviderRequests": 0}

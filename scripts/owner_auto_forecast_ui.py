@@ -7613,6 +7613,52 @@ function saveReboundWatch(receipts){
  return '発走前の巻き返し候補を署名検証して固定：新規 '+added+
   'R／既存 '+unchanged+'R。端末保存のためSafariとホーム画面で別の場合があります。';
 }
+// Validate the optional finer condition counts against the already checked
+// owner history. A bad or old supplementary response does not disturb scores.
+function validateCourseConditionBreakdown(h,perRace){
+ const s=h.courseConditionBreakdown;
+ const out=new Map(),keys=['sameVenueExact','sameVenueNear','otherComparable'];
+ if(!s||s.version!=='owner-course-condition-breakdown-1'||s.distanceWindowM!==200||
+    s.researchOnly!==true||s.privateOwnerOnly!==true||
+    s.officialJraVerified!==false||s.formalGradeReady!==false||
+    s.predictionReady!==false||s.changesExistingScores!==false||
+    s.changesExistingReceipts!==false||s.newProviderRequests!==0||
+    !Array.isArray(s.races)||s.raceCount!==perRace.size||
+    s.races.length!==perRace.size)return out;
+ const source=new Map(h.ownerRunnerHistory.races.map(r=>[r.track+'|'+r.race,r]));
+ const seen=new Set();
+ for(const r of s.races){
+  if(!r||typeof r.track!=='string'||!Number.isInteger(r.race))return new Map();
+  const id=r.track+'|'+r.race,base=source.get(id);
+  if(!base||seen.has(id)||r.runnerCount!==base.runnerCount||
+     !Array.isArray(r.runners)||r.runners.length!==base.runnerCount)return new Map();
+  seen.add(id);
+  const expected=new Map(base.runners.map(x=>[x.number,x])),runners=new Map();
+  for(const x of r.runners){
+   if(!x||!Number.isInteger(x.number)||!expected.has(x.number)||runners.has(x.number))
+    return new Map();
+   let runs=0,top=0;
+   for(const key of keys){
+    const g=x[key];
+    if(!g||![g.runs,g.finishObserved,g.topThree].every(n=>Number.isInteger(n)&&n>=0&&n<=5)||
+       g.topThree>g.finishObserved||g.finishObserved>g.runs)return new Map();
+    runs+=g.runs;top+=g.topThree;
+   }
+   const old=expected.get(x.number);
+   if(runs!==old.comparableRuns||top!==old.comparableTopThreeRuns)return new Map();
+   runners.set(x.number,x);
+  }
+  if(runners.size!==expected.size)return new Map();
+  if(perRace.get(id)?.rosterVerified)out.set(id,runners);
+ }
+ return out;
+}
+function courseConditionLine(row){
+ const show=g=>g.runs+'走（着順確認 '+g.finishObserved+'走／3着以内 '+g.topThree+'回）';
+ return '同場・同距離・同回り '+show(row.sameVenueExact)+
+  '｜同場・同回りの近い距離 '+show(row.sameVenueNear)+
+  '｜その他の同芝ダート・±200m '+show(row.otherComparable);
+}
 function validateHistory(h){
  if(!h||h.version!=='bounded-history-1'||h.date!==historyDay||
     h.predictionReady!==false||h.goingSuitabilityAssessed!==false||
@@ -7754,6 +7800,8 @@ function validateHistory(h){
   perRace.set(id,{...item,runners:rosterVerified?item.runners:[],
    rosterVerified:!!rosterVerified});
  }
+ const conditionBreakdown=validateCourseConditionBreakdown(h,perRace);
+ for(const [id,rows] of conditionBreakdown)perRace.get(id).conditionBreakdown=rows;
  // Independently recompute descriptive bands from checked 0..5 counts.
  // They do not create real suitability grades or 3連単 candidates.
  function expectedBand(n,hits,complete){
@@ -12437,6 +12485,7 @@ $('autoHistoryAudit').onclick=async()=>{
    if(details.rosterVerified){
     const panel=dom('details');
     panel.append(dom('summary','馬番ごとの同条件実績を見る（参考資料）'));
+    if(details.conditionBreakdown)panel.append(dom('p','同じ芝ダートの前後200m内を、場・距離・回りで区分。内外回り等のコース形状は未照合。取得できた履歴のみで、着順不明は失敗扱いせず、正式17点・買い目には反映しません。','muted'));
     const watch=historyReboundWatch.get(row.track+'|'+row.race)||new Set();
     for(const h of details.runners){
      const line=dom('p',h.number+'番｜同条件 '+h.comparableRuns+
@@ -12451,6 +12500,8 @@ $('autoHistoryAudit').onclick=async()=>{
        details.paceByNumber.get(h.number).scenarioFitBand+
        '（過去4角の仮説・実際の展開は未予測、総合点と買い目には不反映）。','muted');
      panel.append(line);
+     const finer=details.conditionBreakdown?.get(h.number);
+     if(finer)panel.append(dom('p',h.number+'番｜'+courseConditionLine(finer),'muted'));
     }
     card.append(panel);
    }else{
