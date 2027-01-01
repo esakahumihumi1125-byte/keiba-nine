@@ -2,13 +2,17 @@
 
 The imported report is held only in browser memory. It is never passed into
 formal score, candidate, receipt, result, network, or storage code.
+Only an explicitly granted read-only folder handle may be remembered locally.
 """
 HTML_BLOCK = """<details id="fpOpponentLocalPanel" class="arc-opponent-local">
 <summary>対戦相手補正・PC参考順位</summary>
-<p class="hint">開催日が一致する本人PCの相手補正JSONを選択。端末内だけで表示します。ファイルの送信・保存や正式採点への反映はしません。</p>
+<p class="hint">開催日に一致するPCの相手補正JSONだけを自動表示。相手補正JSON専用フォルダを指定してください。フォルダ許可のみ端末に記憶し、JSON本体の送信・保存や正式採点への反映はしません。</p>
+<button id="fpOpponentFolderConnect" type="button">自動読み込みフォルダを指定</button>
+<button id="fpOpponentFolderForget" type="button" disabled>自動読み込みを解除</button>
+<p class="hint" id="fpOpponentFolderStatus" role="status">フォルダ未設定</p>
 <label for="fpOpponentLocalFile">相手補正JSON</label>
 <input id="fpOpponentLocalFile" type="file" accept=".json,application/json">
-<button id="fpOpponentLocalClear" type="button" disabled>参考資料を閉じる</button>
+<button id="fpOpponentLocalClear" type="button" disabled>参考資料を閉じる（当日停止）</button>
 <p class="hint" id="fpOpponentLocalStatus" role="status">資料未選択</p>
 <label for="fpOpponentLocalRace">資料内のレース</label>
 <select id="fpOpponentLocalRace" disabled></select>
@@ -133,7 +137,7 @@ function opponentRankTable(race,comp=null){
  return auditTable(headers,rows);
 }
 let opponentLocalDay='',opponentLocalReport=null,opponentLocalChoice='',opponentLocalGeneration=0,
- opponentLocalMessage='';
+ opponentLocalMessage='',opponentLocalSource='',opponentPausedDay='';
 function paintOpponentLocal(){
  const status=$('fpOpponentLocalStatus'),selector=$('fpOpponentLocalRace'),
   preview=$('fpOpponentLocalPreview'),clear=$('fpOpponentLocalClear');
@@ -144,7 +148,7 @@ function paintOpponentLocal(){
   selector.disabled=true;status.textContent=opponentLocalMessage||opponentLocalDay+'｜資料未選択。開催日が一致するJSONを選んでください。';return;
  }
  const report=opponentLocalReport;
- status.textContent=report.date+'｜資料 '+report.races.length+'R、全頭評価 '+report.full+'R。ARCの照合済みレース数ではありません。';
+ status.textContent=report.date+'｜'+(opponentLocalSource==='auto'?'自動読込':'手動読込')+'｜資料 '+report.races.length+'R、全頭評価 '+report.full+'R。ARCの照合済みレース数ではありません。';
  selector.disabled=false;
  if(!report.races.some(r=>r.key===opponentLocalChoice))
   opponentLocalChoice=(report.races.find(r=>r.status==='research_full_field')||report.races[0]).key;
@@ -160,36 +164,161 @@ function paintOpponentLocal(){
  preview.append(element('p','PC資料単独の参考順位。ARCの出走・馬の同一性・発走前取得時刻は未照合。'),
                 opponentRankTable(race));
 }
+// Only the consented handle is persisted. Never persist JSON, quotes, ranks, or paths.
+const OPPONENT_FOLDER_DB='arc-owner-opponent-folder-v1';
+let opponentFolder=null,opponentFolderEpoch=0,opponentFolderStarted=false,
+ opponentFolderBusy=null,opponentFolderFingerprint='',opponentFolderMessage='フォルダ未設定',
+ opponentFolderRemember=Promise.resolve(),opponentFolderRememberFailed=false;
+function opponentFolderSupported(){
+ return typeof window!=='undefined'&&typeof window.showDirectoryPicker==='function';
+}
+function opponentFolderStore(action,handle){
+ return new Promise((resolve,reject)=>{
+  if(typeof indexedDB==='undefined'){reject(Error('storage unavailable'));return;}
+  const open=indexedDB.open(OPPONENT_FOLDER_DB,1);
+  open.onupgradeneeded=()=>open.result.createObjectStore('permission');
+  open.onerror=()=>reject(open.error);
+  open.onsuccess=()=>{
+   const db=open.result;
+   let tx,request;
+   try{
+    tx=db.transaction('permission',action==='get'?'readonly':'readwrite');
+    const store=tx.objectStore('permission');
+    request=action==='get'?store.get('folder'):action==='put'?store.put(handle,'folder'):store.delete('folder');
+   }catch(e){db.close();reject(e);return;}
+   tx.oncomplete=()=>{db.close();resolve(request.result);};
+   tx.onabort=tx.onerror=()=>{db.close();reject(tx.error||Error('storage failed'));};
+  };
+ });
+}
+function rememberOpponentFolder(action,handle){
+ // Serialize user decisions so a delayed write cannot undo an explicit disconnect.
+ opponentFolderRemember=opponentFolderRemember.catch(()=>{}).then(()=>opponentFolderStore(action,handle));
+ return opponentFolderRemember;
+}
+function paintOpponentFolder(){
+ const connect=$('fpOpponentFolderConnect'),forget=$('fpOpponentFolderForget'),status=$('fpOpponentFolderStatus');
+ if(!connect||!forget||!status)return;
+ connect.disabled=!opponentFolderSupported();
+ connect.textContent=opponentFolder?'アクセスを再許可・再読込':'自動読み込みフォルダを指定';
+ forget.disabled=!opponentFolder;
+ status.textContent=opponentFolderSupported()?opponentFolderMessage+(opponentFolderRememberFailed?'｜フォルダ記憶不可・この画面中のみ':'')+'｜開催日一致のJSONのみ。未作成の資料は自動生成されません。':'このブラウザはフォルダ自動読込に非対応。下のファイル選択を使用してください。';
+}
+async function readOpponentFile(selected,day){
+ if(!selected||selected.size<1||selected.size>OPPONENT_LOCAL_LIMIT)throw Error('size');
+ const text=await selected.text();
+ if(text.length>OPPONENT_LOCAL_LIMIT)throw Error('size');
+ return validateOpponentLocalReport(JSON.parse(text),day);
+}
+async function checkOpponentFolder(day){
+ if(!opponentFolder||!validDate(day)||opponentLocalDay!==day||
+    opponentPausedDay===day||opponentLocalSource==='manual')return;
+ const generation=opponentLocalGeneration,epoch=opponentFolderEpoch,folder=opponentFolder;
+ if(opponentFolderBusy?.generation===generation&&opponentFolderBusy?.epoch===epoch)return;
+ const job={generation,epoch};opponentFolderBusy=job;
+ const current=()=>opponentFolderEpoch===epoch&&opponentLocalGeneration===generation&&opponentLocalDay===day;
+ const finish=(message,report=null,fingerprint='')=>{
+  if(!current())return;
+  const changed=opponentFolderMessage!==message||opponentLocalReport!==report;
+  opponentFolderMessage=message;opponentFolderFingerprint=fingerprint;
+  opponentLocalReport=report;opponentLocalSource=report?'auto':'';
+  if(!report)opponentLocalChoice='';
+  if(changed)render();else paintOpponentFolder();
+ };
+ try{
+  const permission=await folder.queryPermission({mode:'read'});
+  if(!current())return;
+  if(permission!=='granted'){finish('フォルダアクセスの再許可が必要です');return;}
+  const handle=await folder.getFileHandle('ARC_RACE_OPPONENT_'+day+'.json',{create:false});
+  if(!current())return;
+  const selected=await handle.getFile();
+  if(!current())return;
+  const fingerprint=day+'|'+selected.size+'|'+selected.lastModified;
+  if(opponentLocalSource==='auto'&&opponentFolderFingerprint===fingerprint)return;
+  const report=await readOpponentFile(selected,day);
+  finish(day+'｜自動読込済み',report,fingerprint);
+ }catch(e){
+  finish(e?.name==='NotFoundError'?day+'｜該当JSON待ち（古い資料は使用しません）':
+      day+'｜フォルダ・資料を確認してください。自動表示なし');
+ }finally{if(opponentFolderBusy===job)opponentFolderBusy=null;}
+}
+function resetOpponentDocument(){
+ ++opponentLocalGeneration;opponentLocalReport=null;opponentLocalChoice='';
+ opponentLocalMessage='';opponentLocalSource='';opponentFolderFingerprint='';
+ const file=$('fpOpponentLocalFile');if(file)file.value='';
+}
+function setupOpponentFolder(day){
+ const connect=$('fpOpponentFolderConnect'),forget=$('fpOpponentFolderForget');
+ if(!connect||!forget||!opponentFolderSupported()){paintOpponentFolder();return;}
+ connect.onclick=async()=>{
+  const epoch=++opponentFolderEpoch;const previous=opponentFolder;
+  try{
+   // The picker/request is invoked directly from this user gesture.
+   const selected=previous||await window.showDirectoryPicker({mode:'read',id:'arc-opponent-folder'});
+   const permission=previous?await previous.requestPermission({mode:'read'}):await selected.queryPermission({mode:'read'});
+   if(epoch!==opponentFolderEpoch)return;
+   opponentFolder=selected;opponentFolderRememberFailed=false;opponentPausedDay='';resetOpponentDocument();
+   opponentFolderMessage=permission==='granted'?'指定フォルダを確認中':'アクセス再許可が必要です';
+   render();
+   // File contents never enter this store.
+   checkOpponentFolder(opponentLocalDay);
+   try{await rememberOpponentFolder('put',selected);}catch(_){
+    if(epoch===opponentFolderEpoch){opponentFolderRememberFailed=true;paintOpponentFolder();}
+   }
+  }catch(_){
+   if(epoch===opponentFolderEpoch){
+    opponentFolderMessage='フォルダが選択されていません。必要なら再度指定してください';paintOpponentFolder();
+   }
+  }
+ };
+ forget.onclick=async()=>{
+  const epoch=++opponentFolderEpoch;opponentFolder=null;opponentFolderRememberFailed=false;opponentPausedDay='';
+  resetOpponentDocument();opponentFolderMessage='自動読み込み解除済み';render();
+  try{await rememberOpponentFolder('delete');}
+  catch(_){if(epoch===opponentFolderEpoch){opponentFolderMessage='この画面では解除済み。記憶削除に失敗したためブラウザのサイトデータも消してください';paintOpponentFolder();}}
+ };
+ if(!opponentFolderStarted){
+  opponentFolderStarted=true;
+  const epoch=opponentFolderEpoch;
+  opponentFolderStore('get').then(handle=>{
+   if(epoch!==opponentFolderEpoch||!handle||handle.kind!=='directory')return;
+   opponentFolder=handle;opponentFolderMessage='記憶済みフォルダを確認中';paintOpponentFolder();
+   checkOpponentFolder(opponentLocalDay);
+  }).catch(()=>{});
+  window.addEventListener('focus',()=>checkOpponentFolder(opponentLocalDay));
+  window.setInterval(()=>{if(!document.hidden)checkOpponentFolder(opponentLocalDay);},60000);
+ }
+ paintOpponentFolder();
+}
 function syncOpponentLocal(day){
  const file=$('fpOpponentLocalFile'),clear=$('fpOpponentLocalClear'),selector=$('fpOpponentLocalRace');
  if(!file||!clear||!selector||!$('fpOpponentLocalStatus')||!$('fpOpponentLocalPreview'))return;
- if(opponentLocalDay!==day){
-  ++opponentLocalGeneration;opponentLocalDay=day;opponentLocalReport=null;
-  opponentLocalChoice='';opponentLocalMessage='';file.value='';
+ const changedDay=opponentLocalDay!==day;
+ if(changedDay){
+  resetOpponentDocument();opponentLocalDay=day;opponentPausedDay='';
+  if(opponentFolder)opponentFolderMessage=day+'｜該当資料を確認中';
  }
  selector.onchange=()=>{opponentLocalChoice=selector.value;paintOpponentLocal();};
  clear.onclick=()=>{
-  ++opponentLocalGeneration;opponentLocalReport=null;opponentLocalChoice='';
-  opponentLocalMessage='';file.value='';render();
+  resetOpponentDocument();opponentPausedDay=day;opponentLocalMessage='当日の参考資料を閉じました。再開するにはフォルダを再読込してください。';render();
  };
  file.onchange=async()=>{
-  const generation=++opponentLocalGeneration,selected=file.files?.[0];
-  opponentLocalReport=null;opponentLocalChoice='';opponentLocalMessage='読み込み中…';
+  const selected=file.files?.[0],generation=++opponentLocalGeneration;
+  opponentLocalReport=null;opponentLocalChoice='';opponentLocalSource='manual';opponentLocalMessage='読み込み中…';
   render();
   try{
-   if(!selected||selected.size<1||selected.size>OPPONENT_LOCAL_LIMIT)throw Error('size');
-   const text=await selected.text();
+   const report=await readOpponentFile(selected,day);
    if(generation!==opponentLocalGeneration||opponentLocalDay!==day)return;
-   if(text.length>OPPONENT_LOCAL_LIMIT)throw Error('size');
-   opponentLocalReport=validateOpponentLocalReport(JSON.parse(text),day);
-   opponentLocalMessage='';
+   opponentLocalReport=report;opponentLocalMessage='';
   }catch(_){
    if(generation!==opponentLocalGeneration||opponentLocalDay!==day)return;
    opponentLocalReport=null;opponentLocalMessage='資料を表示できません。開催日・形式・500KB以内のJSONを確認してください。';
   }
   if(generation===opponentLocalGeneration&&opponentLocalDay===day)render();
  };
+ setupOpponentFolder(day);
  paintOpponentLocal();
+ if(changedDay)checkOpponentFolder(day);
 }
 function appendOpponentRaceReference(host,day,row,field,candidates){
  const comp=opponentRaceComparison(opponentLocalReport,day,row,field,candidates);
@@ -217,7 +346,7 @@ def attach_opponent_local(html, js, css):
             (js_anchor,day_anchor,main_anchor,mark_anchor)):
         raise ValueError("owner opponent integration anchors changed")
     html=html.replace(html_anchor,'</section>'+HTML_BLOCK+'<details class="arc-admin" id="arcResearchSettings">',1)
-    html=html.replace('20270101-score-audit','20270101-opponent-local')
+    html=html.replace('20270101-score-audit','20270101-opponent-folder')
     js=js.replace(js_anchor,JS_BLOCK+"\n"+js_anchor,1)
     js=js.replace(day_anchor,day_anchor+"\n syncOpponentLocal(day);",1)
     js=js.replace(main_anchor,main_anchor+"\n  appendOpponentRaceReference(card,current.date,r,frameField,stageCandidateOrder(latestStage?.formation||r));",1)

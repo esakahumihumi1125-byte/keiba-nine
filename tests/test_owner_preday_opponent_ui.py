@@ -13,11 +13,13 @@ from owner_preday_forecast_ui import HTML, JS, CSS
 class PredayOpponentUITests(unittest.TestCase):
     def test_real_route_attached(self):
         self.assertEqual(HTML.count('id="fpOpponentLocalPanel"'), 1)
-        self.assertIn('20270101-opponent-local', HTML)
+        self.assertIn('20270101-opponent-folder', HTML)
         self.assertIn('syncOpponentLocal(day);', JS)
         self.assertIn('appendOpponentRaceReference(card,current.date,r,frameField,', JS)
         self.assertIn('appendOpponentRaceReference(body,day,row,frameField,', JS)
         self.assertIn('.arc-opponent-local', CSS)
+        self.assertIn('fpOpponentFolderConnect', HTML)
+        self.assertIn('fpOpponentFolderForget', HTML)
         for forbidden in ('fetch(', 'localStorage', 'sessionStorage', 'XMLHttpRequest', 'sendBeacon'):
             self.assertNotIn(forbidden, JS_BLOCK)
 
@@ -82,6 +84,49 @@ const pending=file.onchange();
 day='2024-12-29';render();finish(old);await pending;
 assert.equal(opponentLocalReport,null);
 assert.equal(file.value,'');
+// Automatically load only the exact name for the requested date.
+let requests=[],folderDay='2024-12-28',permission='granted',exists=true,mtime=1,delayed=null;
+const folder={kind:'directory',queryPermission:async o=>{assert.equal(o.mode,'read');return permission;},
+ requestPermission:async o=>{assert.equal(o.mode,'read');return permission;},
+ getFileHandle:async(name,options)=>{
+  requests.push(name);assert.equal(options.create,false);
+  if(!exists||name!=='ARC_RACE_OPPONENT_'+folderDay+'.json')throw Object.assign(Error('missing'),{name:'NotFoundError'});
+  return {getFile:async()=>({size:old.length,lastModified:mtime,text:()=>delayed?delayed:Promise.resolve(old)})};
+ }};
+opponentFolder=folder;
+day='2024-12-28';render();await new Promise(r=>setImmediate(r));
+assert.equal(opponentLocalSource,'auto');assert.equal(opponentLocalReport.date,day);
+assert.deepEqual(requests,['ARC_RACE_OPPONENT_2024-12-28.json']);
+const cached=opponentLocalReport;await checkOpponentFolder(day);assert.equal(cached,opponentLocalReport);
+exists=false;await checkOpponentFolder(day);assert.equal(opponentLocalReport,null);
+assert.match(opponentFolderMessage,/JSON待ち/);
+exists=true;await checkOpponentFolder(day);assert.equal(opponentLocalReport.full,1);
+permission='prompt';await checkOpponentFolder(day);assert.equal(opponentLocalReport,null);
+assert.match(opponentFolderMessage,/再許可/);
+permission='granted';await checkOpponentFolder(day);
+file.files=[upload()];await file.onchange();assert.equal(opponentLocalSource,'manual');
+const count=requests.length;await checkOpponentFolder(day);assert.equal(requests.length,count);
+$('fpOpponentLocalClear').onclick();await checkOpponentFolder(day);assert.equal(requests.length,count);
+day='2024-12-29';render();await new Promise(r=>setImmediate(r));
+assert.equal(opponentLocalReport,null);assert.equal(requests.at(-1),'ARC_RACE_OPPONENT_2024-12-29.json');
+// A slow auto read cannot display a stale previous day.
+day='2024-12-28';mtime++;let release;delayed=new Promise(resolve=>{release=resolve});render();
+await new Promise(r=>setImmediate(r));day='2024-12-29';render();release(old);
+await new Promise(r=>setImmediate(r));assert.equal(opponentLocalReport,null);
+delayed=null;
+// Test one-time chooser, remembered handle restoration, reconnect and explicit forgetting.
+let stored=folder,storeOps=[];
+opponentFolderStore=async(action,value)=>{storeOps.push(action);if(action==='get')return stored;if(action==='put')stored=value;if(action==='delete')stored=null;};
+global.window={showDirectoryPicker:async opts=>{assert.equal(opts.mode,'read');return folder;},addEventListener(){},setInterval(){}};
+opponentFolder=null;opponentFolderStarted=false;day='2024-12-28';render();
+await new Promise(r=>setImmediate(r));
+assert.equal(opponentFolder,folder);assert.equal(opponentLocalReport.full,1);
+await $('fpOpponentFolderForget').onclick();
+assert.equal(stored,null);assert.equal(opponentLocalReport,null);
+assert.equal(opponentFolder,null);
+await $('fpOpponentFolderConnect').onclick();await new Promise(r=>setImmediate(r));
+assert.equal(stored,folder);assert.equal(opponentLocalReport.full,1);
+assert.deepEqual(storeOps,['get','delete','put']);
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """
         proc = subprocess.run(["node", "-e", prefix + JS_BLOCK + code],
