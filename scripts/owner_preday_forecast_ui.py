@@ -275,3 +275,10 @@ JS = JS.replace('__ARC_OWNER_AUDIT_WEIGHTS__', json.dumps(OWNER_APPROVED_RAW_FAC
 CSS += "\n.arc-adaptive-formation{border-color:#53c1ff!important}.arc-adaptive-formation .arc-adaptive-mode{font-size:12px;font-weight:800;color:#9ddeff;margin:0 0 7px}.arc-original-mail-formation{margin:8px 0;color:#b8d5e9}.arc-original-mail-formation>summary{padding:9px 5px;font-size:12px;cursor:pointer}.arc-original-mail-formation .bet{margin-top:6px}"
 
 CSS += "\n.arc-score-audit{border:1px solid #436784;border-radius:9px;padding:6px;margin:8px 0;background:#10263b;color:#e2edf7;min-width:0}.arc-score-audit>summary{padding:8px 4px;color:#9edaff;font-weight:750;cursor:pointer;font-size:13px}.arc-score-audit-note{font-size:11px;line-height:1.5;color:#c3d9e9;margin:7px 0;overflow-wrap:anywhere}.arc-score-audit-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:clamp(10px,2.8vw,13px);text-align:center;font-variant-numeric:tabular-nums}.arc-score-audit-table th,.arc-score-audit-table td{padding:5px 1px;border-bottom:1px solid #37546d;overflow-wrap:anywhere}.arc-score-audit-table th{color:#cbddeb;background:#1b3043}.arc-score-audit-table td:first-child{color:#e7f3ff}.arc-score-audit-table td .arc-horse-number{max-width:100%;min-width:0}\n"
+
+# Optional, ephemeral PC reference on the actual owner prediction route.
+try:
+    from .owner_preday_opponent_ui import attach_opponent_local
+except ImportError:
+    from owner_preday_opponent_ui import attach_opponent_local
+HTML, JS, CSS = attach_opponent_local(HTML, JS, CSS)
