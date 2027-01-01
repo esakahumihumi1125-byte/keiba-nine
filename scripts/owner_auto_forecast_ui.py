@@ -10664,6 +10664,26 @@ function verifyFiveProviderReport(result,receipts,day){
  }
  return {rows:verified,exposure,tally};
 }
+// Optional read-only top3 experiment; malformed or older responses never
+// replace the previously validated signed pair/cross-band study.
+function workoutTop3Research(value,rows){
+ const t=value?.top3Research;
+ if(!t||t.method!=='training-band-vs-within-band-top3-v1'||
+    t.researchOnly!==true||t.officialJraVerified!==false||
+    t.modelCalibrated!==false||t.resultsSigned!==false||
+    t.newProviderRequests!==0)return null;
+ const n=rows.filter(r=>r.providerStatus==='complete_provisional_order'&&
+                       r.comparedRunnerCount>=4).length;
+ if(t.comparedRaceCount!==n||n===0)return null;
+ const counts=[t.improvedRaceCount,t.unchangedRaceCount,t.worsenedRaceCount];
+ if(counts.some(v=>!Number.isInteger(v)||v<0||v>n)||
+    counts.reduce((a,b)=>a+b,0)!==n)return null;
+ const a=t.baselineCapturePercent,b=t.refinedCapturePercent,d=t.differencePercentagePoints;
+ if(![a,b,d].every(Number.isFinite)||a<0||a>100||b<0||b>100||
+    d< -100||d>100||Math.abs((b-a)-d)>0.021||
+    (t.improvedRaceCount===0&&d>0)||(t.worsenedRaceCount===0&&d<0))return null;
+ return t;
+}
 function validateWorkoutProviderComparison(value,receipts,day){
  if(!value||value.version!=='owner-workout-order-provider-pairs-1'||
     value.date!==day||value.sourceKind!=='jrdb-tse-provisional-workout-order-pair-review'||
@@ -10824,6 +10844,16 @@ $('autoWorkoutProviderCheck').onclick=async()=>{
      crossTotals[key].concordant+'組／逆転 '+
      crossTotals[key].discordant+'組','muted'));
    cards.push(details);
+  }
+  const top3=workoutTop3Research(result,rows);
+  if(top3){
+   const d=top3.differencePercentagePoints;
+   cards.push(dom('p','調教・上位3頭捕捉率（同一'+top3.comparedRaceCount+'R）：'+
+    'S/A/B/Cのみ '+top3.baselineCapturePercent.toFixed(2)+'% → 同ランク内指数順 '+
+    top3.refinedCapturePercent.toFixed(2)+'%（'+(d>0?'+':'')+d.toFixed(2)+'pt）。'+
+    '改善 '+top3.improvedRaceCount+'R／同じ '+top3.unchangedRaceCount+'R／低下 '+
+    top3.worsenedRaceCount+'R。同点は均等選択期待値。JRDB暫定着順・今回限りの未署名研究。'+
+    '正式採点・勝率・買い目・回収率には反映しません。','muted'));
   }
   $('autoWorkoutProviderSummary').replaceChildren(...cards);
   $('autoWorkoutProviderStatus').textContent=
