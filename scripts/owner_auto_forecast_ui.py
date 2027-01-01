@@ -11133,6 +11133,48 @@ $('autoFiveProviderCheck').onclick=async()=>{
    detail.append(dom('p','同点境界は均等選択の期待値。旧署名記録の評価帯から他4項目を固定して検証するもので、実際の展開や脚質の因果効果・正式予想精度を証明するものではありません。JRDB暫定結果のみ。','muted'));
    cards.push(detail);
   }
+  // Study the approved raw 15-point ground proposal against legacy 12 and zero.
+  const ground=result.groundTop3Research;
+  if(ground!==undefined){
+   const n=ground?.comparedRaceCount;
+   if(!ground||ground.version!=='owner-ground-top3-sensitivity-1'||
+      !paired||!course||!pace||!Number.isInteger(n)||n<0||n>paired.raceCount||
+      n!==course.comparedRaceCount||n!==pace.comparedRaceCount||
+      ground.referenceGroundWeight!==12||ground.approvedRawGroundWeight!==15||
+      ground.tiesUniform!==true||ground.sameFullRaceSample!==true||
+      ground.officialJraVerified!==false||ground.modelCalibrated!==false||
+      ground.researchOnly!==true||ground.resultsSigned!==false||
+      ground.newProviderRequests!==0||ground.changesExistingReceipts!==false||
+      ground.actualGoingVerified!==false)
+     throw Error('馬場適性の比較母数不一致');
+   const detail=dom('details');
+   detail.append(dom('summary','馬場適性の配点比較（なし・12点・15点）'));
+   detail.append(dom('p','コース距離・展開比較と同じ発走前評価と暫定全着順が揃った '+n+'R。','muted'));
+   for(const [key,label] of [['podiumCapture','実上位3頭の平均捕捉率'],
+                             ['winnerInTop3','実1着を上位3頭に含む割合']]){
+    const m=ground[key];
+    const rates=[m?.withoutGroundPercent,m?.reference12Percent,m?.approvedRaw15Percent];
+    if(!m||rates[1]!==pace[key].withPacePercent||
+       (n===0?rates.some(v=>v!==null):rates.some(v=>!Number.isFinite(v)||v<0||v>100)))
+     throw Error('馬場適性の捕捉率不一致');
+    if(n)detail.append(dom('p',label+'｜なし '+rates[0].toFixed(2)+'% → 12点 '+
+      rates[1].toFixed(2)+'% → 15点 '+rates[2].toFixed(2)+'%','muted'));
+    else detail.append(dom('p',label+'：比較可能な全頭資料なし・未集計。','muted'));
+    for(const [comparison,name,a,b] of [['referenceVsWithout','なし→12点',0,1],
+                                        ['approvedVsReference','12点→15点',1,2]]){
+     const c=m[comparison],diff=c?.differencePercentagePoints;
+     const counts=[c?.improvedRaceCount,c?.unchangedRaceCount,c?.worsenedRaceCount];
+     if(!c||counts.some(v=>!Number.isInteger(v)||v<0)||counts.reduce((x,y)=>x+y,0)!==n||
+        (n===0?diff!==null:!Number.isFinite(diff)||Math.abs(diff)>100||
+          Math.abs(rates[b]-rates[a]-diff)>0.011))
+       throw Error('馬場適性の配点差不一致');
+     if(n)detail.append(dom('p',name+'｜差 '+(diff>0?'+':'')+diff.toFixed(2)+
+      'pt／改善 '+counts[0]+'R・同じ '+counts[1]+'R・悪化 '+counts[2]+'R','muted'));
+    }
+   }
+   detail.append(dom('p','15点は承認済みの105点原配点を使った5項目内の比較案。正式100点採点は変更しません。同点境界は均等選択の期待値。実際の当日馬場・JRA公式結果・精度は未確認です。','muted'));
+   cards.push(detail);
+  }
   $('autoFiveProviderRaces').replaceChildren(...cards);
   $('autoFiveProviderStatus').textContent=
    'JRDB暫定着順を観測 '+result.observedRaceCount+'/'+result.raceCount+
