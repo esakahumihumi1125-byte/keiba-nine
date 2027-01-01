@@ -117,6 +117,63 @@ class StageTests(unittest.TestCase):
         checked=fetch_stage_forecasts(settings,DAY,now=NOW,opener=opener)
         self.assertEqual(checked["finalCount"],0)
 
+    def test_partial_archive_does_not_hide_new_final_mail(self):
+        from owner_mail_bridge import BRIDGE_URL, BRIDGE_TOKEN
+        early=sample();early["final"]=[]
+        early["early"].append({**early["early"][0],"race":2,"time":"12:15"})
+        settings={**SETTINGS,"KEIBA_RENDER_PRIVATE_ONLY":"1",KEY:json.dumps(early),
+                  BRIDGE_URL:"https://script.google.com/macros/s/AKfycABCDEFGHIJKLMNOPQRSTUVWXYabcdefghijklmno/exec",
+                  BRIDGE_TOKEN:"synthetic-token-0123456789ABCDEFG"}
+        feed=sample()
+        first=validate_stage_feed(feed,DAY,now=NOW)["final"][0]
+        archived={**first,"finalIndex":{"method":"final-total-midrank-percentile-v1",
+            "field":9,"receivedAt":first["receivedAt"],"horses":[
+                {"number":n,"index":v} for n,v in [(1,50),(2,88),(3,88),(4,100),(5,25),(6,0)]]}}
+        feed["early"]=early["early"]
+        feed["final"]=[{**feed["final"][0],"race":2,"time":"12:15",
+                        "receivedAt":"2026-11-08T02:49:00.000Z"}]
+        calls=[]
+        class Response:
+            def __enter__(self):return self
+            def __exit__(self,*_):pass
+            def read(self,n):return json.dumps(feed).encode()
+        def opener(req,timeout):
+            calls.append(json.loads(req.data)["action"])
+            return Response()
+        with patch("owner_stage_forecast._archived_final_report",return_value=[archived]):
+            checked=fetch_stage_forecasts(settings,DAY,now=NOW,opener=opener)
+        self.assertEqual(calls,["stage_forecasts"])
+        self.assertEqual(checked["finalCount"],2)
+        actual={r["race"]:r for r in checked["final"]}
+        self.assertEqual(actual[1],archived)
+        self.assertEqual(actual[2]["observedAt"],"11:49")
+        self.assertEqual(checked["earlyCount"],2)
+        self.assertFalse(checked["formalScoreReady"])
+        self.assertEqual(checked["newJrdbApiRequests"],0)
+
+    def test_fast_path_requires_matching_imminent_coordinates(self):
+        from owner_stage_forecast import _can_use_archive_without_live_mail
+        stored=validate_stage_feed(sample(),DAY,now=NOW)
+        a={**stored["final"][0],"finalIndex":{}}
+        self.assertTrue(_can_use_archive_without_live_mail(stored,[a],DAY,NOW))
+        self.assertFalse(_can_use_archive_without_live_mail(stored,[],DAY,NOW))
+        self.assertFalse(_can_use_archive_without_live_mail(stored,[{**a,"time":"12:10"}],DAY,NOW))
+        self.assertFalse(_can_use_archive_without_live_mail(stored,[{**a,"race":2}],DAY,NOW))
+        self.assertFalse(_can_use_archive_without_live_mail(
+            stored,[a],DAY,datetime.fromisoformat(DAY+"T11:25:00+09:00")))
+
+    def test_schedule_conflict_withholds_final_not_other_races(self):
+        from owner_stage_forecast import _with_archived_final
+        report=validate_stage_feed(sample(),DAY,now=NOW)
+        fixed={**report["final"][0],"time":"12:10"}
+        untouched={**report["final"][0],"race":2}
+        report["final"].append(untouched);report["finalCount"]=2
+        checked=_with_archived_final(report,[fixed])
+        self.assertEqual(checked["final"],[untouched])
+        self.assertEqual(checked["finalCount"],1)
+        self.assertEqual(report["finalCount"],2)
+        self.assertEqual(fixed["time"],"12:10")
+
     def test_authenticated_read_only(self):
         f=sample();f["final"]=[]
         app=create_app({**SETTINGS,"KEIBA_RENDER_PRIVATE_ONLY":"1",KEY:json.dumps(f)})
@@ -129,3 +186,4 @@ class StageTests(unittest.TestCase):
             self.assertEqual(json.loads(out["body"])["stage"]["earlyCount"],1)
             self.assertTrue(json.loads(call(app,"/api/owner-preday-forecast")["body"])["stageForecastEnabled"])
 if __name__=="__main__":unittest.main()
+
