@@ -146,7 +146,12 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode(),l
         preday:{capturedAt:'2026-11-06T06:30:00.000Z',races:[scoredRace]},
         daytime:{capturedAt:'2026-11-07T00:40:00.000Z',races:[
           {...scoredRace,materialCoverage:{pedigree:8,draw_weight:9},horses:scoredRace.horses.map(h=>({...h,points:h.points+2}))}]}};
-      await markPage.evaluate(({markData,scoreDoc})=>{
+      const prestartDoc={version:'owner-prestart-material-reference-1',date:day,capturedAt:day+'T09:55:00+09:00',
+        raceCount:1,races:[{track:'東京',race:11,time:'12:00',field:9,
+          counts:{matchedRows:9,bodyWeight:9,weightChange:8,paddock:9,bodyState:0}}],
+        researchOnly:true,sourceTimestampVerified:false,officialJraVerified:false,formalScoreReady:false,
+        actualPurchase:false,newProviderRequests:0};
+      await markPage.evaluate(({markData,scoreDoc,prestartDoc})=>{
         const RealDate=Date;
         window.Date=class extends RealDate {
           constructor(...args){super(...(args.length?args:['2026-11-07T01:00:00Z']));}
@@ -165,10 +170,10 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode(),l
               displayOnly:true,officialFreshnessVerified:false,odds:[{number:2,odds:'3.2'},{number:4,odds:'12.3'}]})};
           }
           return {ok:true,json:async()=>url.startsWith('/api/owner-preday-forecast')
-          ?{available:false,forecast:null,predayMarkReferenceEnabled:true,predayMailCalendarEnabled:false,scoreReferenceEnabled:true}
+          ?{available:false,forecast:null,predayMarkReferenceEnabled:true,predayMailCalendarEnabled:false,scoreReferenceEnabled:true,prestartMaterialReference:prestartDoc}
           :url.startsWith('/api/owner-score-reference?')?scoreDoc
           :url.startsWith('/api/owner-preday-mark-reference?')?markData:{available:false}};};
-      },{markData,scoreDoc});
+      },{markData,scoreDoc,prestartDoc});
       const forecastJS=execFileSync('python',['-c','from scripts.owner_preday_forecast_ui import JS; print(JS)'],{encoding:'utf8'});
       await markPage.addScriptTag({content:forecastJS});
       await markPage.locator('.arc-mark-rank').waitFor({timeout:10000});
@@ -206,10 +211,18 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode(),l
       await readiness.locator('summary').click();
       assert.equal(await readiness.locator('table').nth(0).locator('tbody tr').count(),10);
       assert.equal(await readiness.locator('table').nth(1).locator('tbody tr').count(),3);
+      assert.equal(await readiness.locator('table').nth(2).locator('tbody tr').count(),4);
+      assert.match(await readiness.locator('table').nth(2).textContent(),/馬体重.*1\/1R・9\/9頭/);
       assert.match(await readiness.locator('table').nth(1).textContent(),/血統.*1\/1R・9\/9頭.*0\/1R・8\/9頭/);
       assert.match(await readiness.textContent(),/血統.*資料未対応/);
       assert.ok(await markPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'expanded readiness overflow at '+width);
       await readiness.locator('summary').click();
+      const prestart=markPage.locator('.arc-prestart-material');
+      assert.match(await prestart.locator('summary').textContent(),/9\/9頭/);
+      await prestart.locator('summary').click();
+      assert.match(await prestart.textContent(),/前走からの増減.*8\/9頭/);
+      assert.ok(await markPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'expanded prestart material overflow at '+width);
+      await prestart.locator('summary').click();
       const audit=markPage.locator('.arc-score-audit');
       assert.equal(await audit.getAttribute('open'),null);
       await audit.locator('summary').click();
