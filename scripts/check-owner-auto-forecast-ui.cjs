@@ -4599,15 +4599,37 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  positive.privateHistoryFactors.races[0].runnersWithKnownGoingComparable=4;
  positive.privateHistoryFactors.races[0].runnersMatchingCurrentGoing=3;
  positive.privateHistoryFactors.races[0].runnersWithWetComparable=3;
+ positive.courseConditionBreakdown={
+  version:'owner-course-condition-breakdown-1',raceCount:1,distanceWindowM:200,
+  researchOnly:true,privateOwnerOnly:true,officialJraVerified:false,
+  formalGradeReady:false,predictionReady:false,changesExistingScores:false,
+  changesExistingReceipts:false,newProviderRequests:0,
+  races:positive.ownerRunnerHistory.races.map(r=>({track:r.track,race:r.race,
+   runnerCount:r.runnerCount,runners:r.runners.map(h=>{
+    const zero={runs:0,finishObserved:0,topThree:0};
+    return {number:h.number,sameVenueExact:h.number===4?
+     {runs:1,finishObserved:1,topThree:1}:{...zero},
+     sameVenueNear:h.number===4?{runs:1,finishObserved:1,topThree:0}:{...zero},
+     otherComparable:{runs:h.number===4?1:h.comparableRuns,
+      finishObserved:h.number===4?1:h.comparableTopThreeRuns,
+      topThree:h.number===4?1:h.comparableTopThreeRuns}};
+   })}))
+ };
  populateCapture(populateReboundReview(populateHistoricalBands(positive)));
  a.setHistorical(positive);
  await a.get('autoHistoryAudit').onclick();
  const reviewed=a.get('autoHistoryAuditRaces').children[0];
  const horseRows=reviewed.children.find(x=>x.tag==='details'&&
   /馬番ごとの同条件実績/.test(x.children[0]?.textContent||''));
- assert.match(horseRows.children[4].textContent,/コース好走実績の研究目安 S/);
- assert.match(horseRows.children[4].textContent,/今回馬場の研究目安 S/);
- assert.match(horseRows.children[4].textContent,/総合点と買い目には不反映/);
+ const oldCourseLine=horseRows.children.find(x=>x.textContent?.startsWith('4番｜同条件'));
+ assert.match(oldCourseLine.textContent,/コース好走実績の研究目安 S/);
+ assert.match(oldCourseLine.textContent,/今回馬場の研究目安 S/);
+ assert.match(oldCourseLine.textContent,/総合点と買い目には不反映/);
+ const conditionLine=horseRows.children.find(x=>x.textContent?.startsWith('4番｜同場・同距離・同回り'));
+ assert.match(conditionLine.textContent,/同場・同距離・同回り 1走（着順確認 1走／3着以内 1回）/);
+ assert.match(conditionLine.textContent,/同場・同回りの近い距離 1走（着順確認 1走／3着以内 0回）/);
+ assert.match(horseRows.children.find(x=>x.textContent?.startsWith('1番｜同場・同距離・同回り')).textContent,
+  /その他の同芝ダート・±200m 1走（着順確認 0走／3着以内 0回）/);
  const correlated=reviewed.children.find(x=>x.tag==='details'&&
   /巻き返し再審査/.test(x.children[0]?.textContent||''));
  assert.match(correlated.children[1].textContent,/同一過去走に基づく材料のみ/);
@@ -4617,6 +4639,17 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.match(a.get('autoHistoryWatchSave').textContent,/既存 1R/);
  a.setHistorical(historical());
  assert.match(a.get('autoHistoryAuditRaces').children[0].children[1].textContent,/5\/7頭/);
+ assert.equal(a.storage.get(STORAGE),oldRecord);
+ // A forged supplementary count hides ONLY that comparison, not old history.
+ const suspiciousCondition=structuredClone(positive);
+ suspiciousCondition.courseConditionBreakdown.races[0].runners[3].sameVenueExact.runs=2;
+ a.setHistorical(suspiciousCondition);
+ await a.get('autoHistoryAudit').onclick();
+ const stillValid=a.get('autoHistoryAuditRaces').children[0];
+ const oldHistory=stillValid.children.find(x=>x.tag==='details'&&
+  /馬番ごとの同条件実績/.test(x.children[0]?.textContent||''));
+ assert.ok(oldHistory);
+ assert.equal(oldHistory.children.some(x=>x.textContent?.includes('同場・同距離・同回り')),false);
  assert.equal(a.storage.get(STORAGE),oldRecord);
  // Invalid observations must never render or rewrite frozen research.
  const malformed=historical();
