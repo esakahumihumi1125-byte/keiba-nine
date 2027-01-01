@@ -13919,3 +13919,8 @@ if(typeof document.querySelector==='function'){
 choose('preday',false);
 })();
 """
+
+
+# Owner-local study file comparison; never uploaded or persisted.
+from owner_opponent_comparison_ui import attach_opponent_comparison
+HTML, JS = attach_opponent_comparison(HTML, JS)
