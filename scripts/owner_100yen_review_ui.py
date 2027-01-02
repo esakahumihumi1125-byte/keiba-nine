@@ -2562,7 +2562,7 @@ function contributionContextSections(study,snaps){
    expected.set(g.key,x);
   }
   const known=[...expected.values()].reduce((n,g)=>n+g.n,0);
-  if(!d||d.dimension!==dim||d.knownRaceCount!==known||d.olderFormatRaceCount!==older||d.contextHoldCount!==eligible-older-known||
+  if(!d||d.dimension!==dim||d.knownRaceCount!==known||d.contextHoldCount!==eligible-legacy-known||
      !Array.isArray(d.groups)||d.groups.length!==expected.size)throw Error('条件別累計R数不正');
   const part=el('div',undefined,'arc-failure-row'),seen=new Set();
   part.append(el('h3',label+'｜比較 '+known+'R'),el('p','条件未確認 '+d.contextHoldCount+'R。','muted'));
@@ -2875,7 +2875,7 @@ function renderVerifiedJointContexts(study,snaps){
     t.n+=n;t.days++;flat.forEach((v,k)=>t.flat[k]+=v);expected.set(key,t);
    }
    const d=p.dimensions[j],known=[...expected.values()].reduce((n,v)=>n+v.n,0);
-   if(!d||d.dimension!==dim||d.knownRaceCount!==known||d.contextHoldCount!==eligible-legacy-known||
+   if(!d||d.dimension!==dim||d.knownRaceCount!==known||d.olderFormatRaceCount!==older||d.contextHoldCount!==eligible-older-known||
       !Array.isArray(d.groups)||d.groups.length!==expected.size)throw Error('条件累計範囲');
    const block=el('details',undefined,'arc-failure-details');
    block.append(el('summary',label+'：確認 '+known+'R／保留 '+d.contextHoldCount+'R／旧形式 '+older+'R'));
