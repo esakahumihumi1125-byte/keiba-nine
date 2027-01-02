@@ -497,6 +497,78 @@ def verify_contribution_days(records, secret):
             "providerCalls": 0, "changesExistingReceipts": False, "calibrated": False}
 
 
+# Current admitted result read only: pairwise high-grade group counts.
+# Never persist this report or include identities, finish order, raw records or odds.
+JOINT_PAIRS = ((0, 1), (2, 3), (3, 4))
+JOINT_GROUPS = ("both", "one", "neither")
+JOINT_MIN_RACES = 10
+
+
+def _joint_accumulator():
+    return [{
+        "gradeHoldCount": 0, "groupHoldCount": 0, "raceCount": 0,
+        "overlap": dict.fromkeys(("both", "left", "right", "neither"), 0),
+        "groups": {g: {"heads": 0, "wins": 0, "top3": 0,
+                       "winSum": 0., "top3Sum": 0.} for g in JOINT_GROUPS},
+    } for _ in JOINT_PAIRS]
+
+
+def _accumulate_joint(acc, original, finish):
+    # The caller has verified the prestart signature and full provisional
+    # roster/finish. Only the anonymous group counters are accumulated.
+    for indices, pair in zip(JOINT_PAIRS, acc):
+        cells = {g: {"heads": 0, "wins": 0, "top3": 0} for g in JOINT_GROUPS}
+        overlap = dict.fromkeys(pair["overlap"], 0)
+        horses = original["horses"]
+        if any(h["slots"][i][0] not in BANDS[:4] for h in horses for i in indices):
+            pair["gradeHoldCount"] += 1
+            continue
+        for h in horses:
+            left, right = (h["slots"][i][0] in ("S", "A") for i in indices)
+            key = ("both" if right else "left") if left else ("right" if right else "neither")
+            overlap[key] += 1
+            group = cells["one" if key in ("left", "right") else key]
+            place = finish[h["number"]]
+            group["heads"] += 1
+            group["wins"] += int(place == 1)
+            group["top3"] += int(place <= 3)
+        for key, count in overlap.items():
+            pair["overlap"][key] += count
+        if any(c["heads"] == 0 for c in cells.values()):
+            pair["groupHoldCount"] += 1
+            continue
+        pair["raceCount"] += 1
+        for key, cell in cells.items():
+            group = pair["groups"][key]
+            for field, count in cell.items():
+                group[field] += count
+            group["winSum"] += cell["wins"] / cell["heads"]
+            group["top3Sum"] += cell["top3"] / cell["heads"]
+
+
+def _joint_report(acc, observed_count):
+    results = []
+    for indices, pair in zip(JOINT_PAIRS, acc):
+        n = pair["raceCount"]
+        show = n >= JOINT_MIN_RACES
+        results.append({
+            "factorKeys": [FACTORS[i] for i in indices],
+            "gradeHoldCount": pair["gradeHoldCount"],
+            "groupHoldCount": pair["groupHoldCount"], "raceCount": n,
+            "overlap": dict(pair["overlap"]), "ratesShown": show,
+            "groups": {g: {"heads": v["heads"], "wins": v["wins"], "top3": v["top3"],
+                           "meanWin": round(v["winSum"] / n, 8) if show else None,
+                           "meanTop3": round(v["top3Sum"] / n, 8) if show else None}
+                       for g, v in pair["groups"].items()},
+        })
+    return {"version": "owner-factor-joint-daily-study-1",
+            "policyVersion": OWNER_FORMAL_POLICY_VERSION,
+            "observedRaceCount": observed_count, "minRaces": JOINT_MIN_RACES,
+            "pairResults": results, "sameRaceSample": True, "equalRaceWeight": True,
+            "researchOnly": True, "officialJraVerified": False, "formalScoreReady": False,
+            "actualPurchase": False, "additionalProviderReads": 0, "stored": False}
+
+
 def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count, course_context_receipts=None):
     current = _stamp(now)
     if (type(source_read_count) is not int or source_read_count not in (0,1)
@@ -506,6 +578,7 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
     groups = _provider_groups(rows, day)
     observations = []
     contribution = _contribution_accumulator()
+    joint = _joint_accumulator()
     context_acc = _context_accumulator()
     context_index = _context_index(course_context_receipts)
     pending = dict.fromkeys(PENDING_REASONS, 0)
@@ -535,6 +608,7 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
         finish = {horse: place for place,horse in group["places"].items()}
         _accumulate_contribution(contribution, original, finish, context_acc,
                                  _context_categories(original, context_index, secret))
+        _accumulate_joint(joint, original, finish)
         counts = [[[0,0,0,0] for band in BANDS] for _ in FACTORS]
         for h in original["horses"]:
             place = finish[h["number"]]
@@ -557,6 +631,7 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
         "pendingRaceCount":len(originals)-len(observations),
         "pendingReasonCounts":pending,
         "factorContributionStudy":_contribution_report(contribution, len(observations)),
+        "factorJointDailyStudy":_joint_report(joint, len(observations)),
         "factorContributionDayReceipt":_issue_contribution_day(
             contribution, day, len(originals), len(observations), pending, secret, context_acc),
         "receipts": observations, "researchOnly":True, "officialJraVerified":False,

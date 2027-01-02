@@ -12,7 +12,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#09172b">
 <title>ARC RACE｜100円仮想収支</title>
-<link rel="stylesheet" href="/owner-100yen-review.css?v=20270102-factor-joint-study"></head><body><main>
+<link rel="stylesheet" href="/owner-100yen-review.css?v=20270102-factor-joint-daily"></head><body><main>
 <header class="arc-owner-brand"><div><strong>ARC RACE</strong><small>OWNER</small></div>__ARC_OWNER_HORSE_MARK__<span>結果</span></header>
 <div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"><button id="load" type="button">表示</button><a class="arc-result-win5" href="/owner-win5">WIN5</a></div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
 <p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><p id="arcMailHeroStatus" class="muted arc-reference-hero-note" role="status"></p><section class="arc-total" id="arcReferenceHero" hidden>__ARC_OWNER_HERO_HORSE__<h2>本日の参考仮想収支</h2>
@@ -89,7 +89,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div id="factorOutcomeSelected"></div><div id="factorOutcomeAll"></div>
 <details id="factorContributionPanel" class="arc-failure-details"><summary>評価項目を1つずつ外した比較（今回照合のみ）</summary>
 <p class="muted">発走前に固定したresearch-6の研究点で、全頭評価済みの同一Rを2・5・7項目別に比較。全項目合計と単独・1項目除外を比較します。1着馬／3着内馬とその他の馬との評価順一致（各R等重み、同点は半分）。10R未満は数値保留。今回のJRDB暫定成績だけの記述比較・正式配点や最適化ではありません。旧保存成績の周辺集計から馬別結果を逆算しません。追加取得なし。この単日表示とは別に、下の匿名日別集計のみ条件を満たせば保存します。</p>
-<div id="factorContributionRows"><p class="muted">次の通常照合時に結果を表示します。</p></div></details>
+<div id="factorContributionRows"><p class="muted">次の通常照合時に結果を表示します。</p></div></details><details id="factorJointDailyPanel" class="arc-failure-details"><summary>2項目の高評価組合せ・実測成績（今回照合）</summary><p class="muted">同じJRDB暫定成績取得で、調教×近走、コース距離×展開脚質、展開脚質×馬場を集計。発走前の全頭評価があり、両方S/A・片方だけS/A・両方B/Cの3群が揃うRの実測件数と、10R以上の場合は各R等重みの割合を表示します。今回の照合分のみで将来の勝率ではありません。着順・馬名・馬番やこの集計は新規保存しません。</p><div id="factorJointDailyRows"><p class="muted">次の通常照合時に結果を表示します。</p></div></details>
 <details id="factorContributionArchivePanel" class="arc-failure-details"><summary>項目寄与の複数開催日比較（署名確認）</summary>
 <p class="muted">通常照合で対象の全固定Rが発走予定時刻を過ぎた後、比較可能な日別集計を端末に初回のみ保存。未照合・未評価のRは区別します。馬名・馬番・着順・オッズは新規保存しません。対象は保存済み固定Rで、JRA全開催とは異なります。暫定結果の訂正は自動反映しません。</p>
 <p id="factorContributionArchiveStatus" role="status" class="muted">保存記録を確認します。</p>
@@ -154,7 +154,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
 </details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/">ホーム</a><a id="arcResultForecastLink" href="/owner-preday-forecast">予想</a><a id="arcResultCurrentLink" href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
-</main><script src="/owner-100yen-review.js?v=20270102-factor-joint-study" defer></script></body></html>"""
+</main><script src="/owner-100yen-review.js?v=20270102-factor-joint-daily" defer></script></body></html>"""
 
 HTML = HTML.replace("__ARC_OWNER_HORSE_MARK__", horse_mark("arc-horse-mark"))
 HTML = HTML.replace("__ARC_OWNER_HERO_HORSE__", horse_mark("arc-hero-horse"))
@@ -2360,6 +2360,8 @@ function showFactorOutcomeHistory(day,note=''){
  renderContributionArchiveLocal();
  const contribution=$('factorContributionRows');
  if(contribution){contribution.replaceChildren();contribution.append(el('p','次の通常照合時に結果を表示します。','muted'));}
+ const joint=$('factorJointDailyRows');
+ if(joint){joint.replaceChildren();joint.append(el('p','次の通常照合時に結果を表示します。','muted'));}
  const node=$('factorOutcomeStatus');
  try{
   const prestart=factorPrestartIndex(),{rows}=factorOutcomeHistory(prestart),compact=day.replaceAll('-','');
@@ -2680,6 +2682,73 @@ function renderFactorContribution(result){
   host.append(...sections);
  }catch(_){host.replaceChildren();host.append(el('p','組合せ比較の形式を確認できません。既存記録は変更しません。','muted'));}
 }
+// The ordinary signed-outcome response contains only a day aggregate for this
+// study. Check its populations and counts against the signed prestart and
+// marginal outcome constraints before displaying it; never save the report.
+function checkedFactorJointDaily(result,prestart){
+ const v=result.factorJointDailyStudy,indicesList=[[0,1],[2,3],[3,4]],groupKeys=['both','one','neither'];
+ if(!v||v.version!=='owner-factor-joint-daily-study-1'||v.policyVersion!=='research-6'||
+    v.observedRaceCount!==result.observedRaceCount||v.observedRaceCount!==result.receipts.length||
+    v.minRaces!==10||v.sameRaceSample!==true||v.equalRaceWeight!==true||v.researchOnly!==true||
+    v.officialJraVerified!==false||v.formalScoreReady!==false||v.actualPurchase!==false||
+    v.additionalProviderReads!==0||v.stored!==false||!Array.isArray(v.pairResults)||v.pairResults.length!==3)
+  throw Error('組合せ実測集計の形式不正');
+ const int=n=>Number.isInteger(n)&&n>=0;
+ const keys=(o,expected)=>o&&Object.keys(o).sort().join(',')===expected.slice().sort().join(',');
+ for(const [i,indices] of indicesList.entries()){
+  const p=v.pairResults[i],cases=result.receipts.map(r=>factorJointCase(prestart,r,indices)),summary=factorJointSummary(cases);
+  if(summary.holds.invalid||!keys(p,['factorKeys','gradeHoldCount','groupHoldCount','raceCount','overlap','ratesShown','groups'])||
+     JSON.stringify(p.factorKeys)!==JSON.stringify(indices.map(j=>FACTOR_OUTCOME_FACTORS[j]))||
+     p.gradeHoldCount!==summary.holds.ungraded||p.groupHoldCount!==summary.valid-summary.compared||
+     p.raceCount!==summary.compared||p.ratesShown!==(p.raceCount>=10)||
+     !keys(p.overlap,['both','left','right','neither'])||
+     Object.keys(summary.heads).some(k=>p.overlap[k]!==summary.heads[k])||!keys(p.groups,groupKeys))
+   throw Error('組合せ実測集計の対象不一致');
+  const common=cases.filter(c=>!c.hold&&c.counts.both&&c.counts.left+c.counts.right&&c.counts.neither);
+  let wins=0,top3=0;
+  for(const g of groupKeys){
+   const group=p.groups[g],heads=common.reduce((n,c)=>n+(g==='one'?c.counts.left+c.counts.right:c.counts[g]),0);
+   if(!keys(group,['heads','wins','top3','meanWin','meanTop3'])||group.heads!==heads||
+      !int(group.wins)||!int(group.top3)||group.wins>group.top3||group.top3>heads)
+    throw Error('組合せ実測件数不正');
+   wins+=group.wins;top3+=group.top3;
+   for(const [event,count,mean] of [['win','wins','meanWin'],['top3','top3','meanTop3']]){
+    const bounds=common.reduce((n,c)=>n.map((x,j)=>x+c.events[event][g][j]),[0,0]);
+    if(group[count]<bounds[0]||group[count]>bounds[1])throw Error('組合せ実測の件数不整合');
+    const rateBounds=summary.rates[event].ranges[g],rate=group[mean];
+    if(p.ratesShown?(!Number.isFinite(rate)||rate<0||rate>1||rate<rateBounds[0]-1e-7||rate>rateBounds[1]+1e-7):rate!==null)
+     throw Error('組合せ実測の割合不整合');
+   }
+   if(p.ratesShown&&group.meanWin>group.meanTop3)throw Error('組合せ実測の割合不整合');
+  }
+  if(wins!==p.raceCount||top3!==3*p.raceCount)throw Error('組合せ実測の全頭件数不整合');
+ }
+ return v;
+}
+function renderFactorJointDaily(result,prestart){
+ const host=$('factorJointDailyRows');if(!host)return;
+ host.replaceChildren();
+ try{
+  if(!result.factorJointDailyStudy){host.append(el('p','旧形式の照合結果：実測の組合せ集計は未取得。','muted'));return;}
+  const v=checkedFactorJointDaily(result,prestart);
+  host.append(el('p',result.date.slice(0,4)+'/'+result.date.slice(4,6)+'/'+result.date.slice(6)+'｜今回の全頭照合 '+v.observedRaceCount+'R、追加取得なし。以前の照合分との合算はしません。','muted'));
+  const rate=n=>(100*n).toFixed(1)+'%';
+  for(const [i,p] of v.pairResults.entries()){
+   const part=el('div',undefined,'arc-failure-row');
+   part.append(el('strong',[[0,1],[2,3],[3,4]][i].map(j=>FACTOR_OUTCOME_NAMES[j]).join(' × ')),
+    el('p','全頭評価不足 '+p.gradeHoldCount+'R／3群不足 '+p.groupHoldCount+'R／3群共通 '+p.raceCount+'/'+v.observedRaceCount+'R','muted'));
+   if(p.raceCount){
+    for(const [g,label] of [['both','両方S/A'],['one','片方のみS/A'],['neither','両方B/C']]){
+     const c=p.groups[g];
+     part.append(el('p',label+'：'+c.heads+'頭／1着 '+c.wins+'頭／3着内 '+c.top3+'頭'+
+      (p.ratesShown?'（各R等重み：1着 '+rate(c.meanWin)+'／3着内 '+rate(c.meanTop3)+'）':'')));
+    }
+    if(!p.ratesShown)part.append(el('p','割合は3群共通10R以上まで保留。','muted'));
+   }else part.append(el('p','共通Rがないため成績未集計。','muted'));
+   host.append(part);
+  }
+ }catch(_){host.replaceChildren();host.append(el('p','組合せ実測の形式・件数が一致しないため表示保留。既存記録は変更しません。','muted'));}
+}
 function saveFactorOutcomeReview(result,requested,day){
  if(!requested.length)return;
  const compact=day.replaceAll('-','');
@@ -2712,6 +2781,7 @@ function saveFactorOutcomeReview(result,requested,day){
  }
  showFactorOutcomeHistory(day,' 今回新規 '+added+'R／初回維持 '+(seen.size-added)+'R／今回保留 '+result.pendingRaceCount+'R。'+pendingNote);
  renderFactorContribution(result);
+ renderFactorJointDaily(result,prestart);
  saveContributionArchiveDay(result);
 }
 
@@ -5884,3 +5954,5 @@ CSS += "\n#arcMailRows tr[hidden]{display:none!important}.arc-mail-race-link{dis
 CSS += "\n#arcFactorBandStudy summary{min-height:44px;padding:9px 0;overflow-wrap:anywhere}#arcFactorBandStudy .arc-factor-band-result{padding:3px 0 7px}#arcFactorBandStudy p{overflow-wrap:anywhere}"
 
 CSS += "\n#arcFactorJointStudy summary{min-height:44px;padding:9px 0;overflow-wrap:anywhere}#arcFactorJointStudy p{overflow-wrap:anywhere}"
+
+CSS += "\n#factorJointDailyPanel p{overflow-wrap:anywhere}#factorJointDailyPanel summary{min-height:44px;padding:9px 0}"
