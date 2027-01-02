@@ -226,8 +226,8 @@ def attach_factor_readiness(html, js, css):
     bounds_anchor = "note.className='arc-score-audit-note';details.append(note);\n host.append(details);"
     js_anchor = 'function render(){'
     validation_anchor = '   seen.add(key);\n   const weight=r.factors.reduce((n,f)=>n+SCORE_WEIGHTS[f],0);'
-    read_anchor = "  const result=await response.json();\n  const mailDay=requestedDay||"
-    mail_anchor = "  // GAS calendar and mark readers share a script lock."
+    read_anchor = "  const result=await response.json();\n  if(result&&typeof result==='object')readConfig=result;"
+    mail_anchor = "    // Preserve the existing serialized GAS reads and their independent"
     catch_anchor = "  serverForecast=null;chatAlpha=null;chatAlphaDay='';chatAlphaNext=0;++chatAlphaSeq;"
     main_race_anchor = 'appendScoreAudit(card,scoreInfo,current.date,r,frameField);'
     mark_race_anchor = 'appendScoreAudit(body,scoreInfo,day,row,frameField);'
@@ -251,8 +251,8 @@ def attach_factor_readiness(html, js, css):
     js=js.replace(day_anchor,day_anchor+"\n paintFactorReadiness(day);",1)
     js=js.replace(mark_anchor,mark_anchor+"\n paintFactorReadiness(day);",1)
     js=js.replace(bounds_anchor,bounds_anchor.replace(" host.append(details);"," appendFactorBounds(details,active,frameField);\n appendFactorMaterials(details,info);\n appendFactorPointBreakdown(details,info,frameField,key);\n host.append(details);"),1)
-    js=js.replace(read_anchor,read_anchor.replace("  const mailDay", "  setPrestartMaterialReport(result?.prestartMaterialReference);\n  const mailDay"),1)
-    js=js.replace(mail_anchor,"  paintFactorReadiness(mailDay);\n"+mail_anchor,1)
+    js=js.replace(read_anchor,read_anchor+"\n  setPrestartMaterialReport(result?.prestartMaterialReference);",1)
+    js=js.replace(mail_anchor,"    paintFactorReadiness(mailDay);\n"+mail_anchor,1)
     js=js.replace(catch_anchor,catch_anchor+"\n  if(prestartMaterialReport){setPrestartMaterialReport(null);render();renderMarkReference();}",1)
     js=js.replace(main_race_anchor,main_race_anchor+"\n  appendPrestartMaterialRace(card,current.date,r,frameField);",1)
     js=js.replace(mark_race_anchor,mark_race_anchor+"\n appendPrestartMaterialRace(body,day,row,frameField);",1)
