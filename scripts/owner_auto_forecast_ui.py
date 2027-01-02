@@ -1929,6 +1929,35 @@ function paceScenarioStudy(row){
  if(seen.size!==expected.size||selected!==s.primaryScenario)return null;
  return {primaryScenario:s.primaryScenario,providerScenario:s.providerScenario,items};
 }
+// A separate derived index view under the SAME pace scenario. Validate
+// cohort, bounds, mean and pair counts without revealing provider indexes.
+function paceIndexComparison(row,study){
+ const c=row.paceScenarioStudy?.indexComparison;
+ if(!c||c.version!=='owner-pace-style-index-comparison-1'||
+    c.scenario!==study.providerScenario||!['fast','balanced','slow'].includes(c.scenario)||
+    c.sameSource!==true||c.modelCalibrated!==false||
+    c.runnerCount!==study.items.length||!Array.isArray(c.horses)||
+    c.horses.length!==c.runnerCount)return null;
+ const n=c.runnerCount,idx=['fast','balanced','slow'].indexOf(c.scenario);
+ const lo=c.scenario==='balanced'?10.2:6.8,hi=c.scenario==='balanced'?12.75:14.45;
+ const style=new Map(study.items.map(h=>[h.number,h.points[idx]])),seen=new Set(),items=[];
+ for(const h of c.horses){
+  if(!h||Object.keys(h).length!==2||!Number.isInteger(h.number)||!style.has(h.number)||
+     seen.has(h.number)||!Number.isFinite(h.indexPoints)||
+     h.indexPoints<lo-.000051||h.indexPoints>hi+.000051)return null;
+  seen.add(h.number);items.push({number:h.number,stylePoints:style.get(h.number),indexPoints:h.indexPoints});
+ }
+ // Midrank has mean 50% even with genuine ties. The same linear
+ // translation of that midpoint must apply to the returned cohort.
+ if(Math.abs(items.reduce((sum,h)=>sum+h.indexPoints,0)-n*(lo+hi)/2)>n*.000051)return null;
+ let agreed=0,disagreed=0,tied=0;
+ for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){
+  const a=items[i].stylePoints-items[j].stylePoints,b=items[i].indexPoints-items[j].indexPoints;
+  if(a===0||b===0)tied++;else if(a*b>0)agreed++;else disagreed++;
+ }
+ if(c.agreedPairs!==agreed||c.disagreedPairs!==disagreed||c.tiedPairs!==tied)return null;
+ return {scenario:c.scenario,items,agreed,disagreed,tied};
+}
 function renderPaceScenarioStudy(row){
  const study=paceScenarioStudy(row);
  if(!study)return null;
@@ -1945,6 +1974,17 @@ function renderPaceScenarioStudy(row){
   panel.append(dom('p',h.number+'番｜ハイ '+h.points[0].toFixed(2)+
    '／平均 '+h.points[1].toFixed(2)+'／スロー '+h.points[2].toFixed(2)+
    '｜差 '+spread.toFixed(2)+'点','muted'));
+ }
+ const index=paceIndexComparison(row,study);
+ if(index){
+  const sub=dom('details',undefined,'pace-index-comparison');
+  sub.append(dom('summary','同じ想定ペースで脚質・テン上がりを比較（研究用）'));
+  sub.append(dom('p','想定 '+label[index.scenario]+'｜馬同士の比較：一致 '+index.agreed+
+   '組／不一致 '+index.disagreed+'組／同点を含む '+index.tied+'組','muted'));
+  for(const h of index.items)sub.append(dom('p',h.number+'番｜脚質 '+h.stylePoints.toFixed(2)+
+   '点／テン・上がり '+h.indexPoints.toFixed(2)+'点','muted'));
+  sub.append(dom('p','同一JRDB資料から別ルールで算出。不一致は再検証の材料で、一致は精度・好走の保証ではありません。正式点・買い目・保存記録には反映しません。','muted'));
+  panel.append(sub);
  }
  return panel;
 }
