@@ -772,6 +772,7 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
         const weights=[30,3,17,17,12,6,3,10,1,1],bands=['S','A','B','C','未評価'];
         const included=new Set([0,2,3,4]);
         const full=[[1,1,1,1],[1,0,1,1],[1,0,0,1],[1,0,0,0],[0,0,0,0]];
+        const paceFull=[full[0],full[2],full[1],full[3],full[4]];
         const ungraded=[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[4,1,2,3]];
         const pre=[],out=[];
         for(let i=0;i<11;i++){
@@ -783,11 +784,11 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
             sourceKind:'same-request-seven-factor-research',status:'partial',
             capturedAt:d+'T02:00:00Z',scheduledOffAt:d+'T04:00:00Z',
             horses:Array.from({length:4},(_,h)=>({number:h+1,slots:weights.map((w,j)=>included.has(j)?
-              [bands[h],Math.floor((3-h)*w/3)*10000]:['未評価',null])}))}});
+              [bands[j===3?[0,2,1,3][h]:h],Math.floor((3-h)*w/3)*10000]:['未評価',null])}))}});
           out.push({signature:(100+i).toString(16).padStart(64,'0'),snapshot:{...meta,
             version:'owner-factor-outcome-observation-1',sourceKind:'jrdb-tse-provisional-full-roster',
             prestartSignature:signature,observedAt:d+'T05:00:00Z',bands,
-            counts:weights.map((_,j)=>included.has(j)?full:ungraded)}});
+            counts:weights.map((_,j)=>included.has(j)?(j===3?paceFull:full):ungraded)}});
         }
         localStorage.setItem('keiba-nine-owner-factor-observations-v1',JSON.stringify(pre));
         localStorage.setItem('keiba-nine-owner-factor-outcomes-v1',JSON.stringify(out));
@@ -823,6 +824,19 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.match(await ungradedBand.textContent(),/比較 0\/10R.*全頭評価なし 10R.*割合の表示は10R・3日以上まで保留/);
       assert.equal(await page.evaluate(()=>window.bandReads),1,'band review does not make additional requests');
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'band study fits mobile');
+      await page.locator('#arcFactorJointStudy > summary').click();
+      const jointItems=page.locator('#arcFactorJointStudy > details');
+      assert.equal(await jointItems.count(),3);
+      await jointItems.nth(0).locator('summary').click();
+      assert.match(await jointItems.nth(0).textContent(),/全頭評価 0\/10R.*成績範囲は3群共通10R・3日以上まで保留/);
+      await jointItems.nth(1).locator('summary').click();
+      assert.match(await jointItems.nth(1).textContent(),/両方S\/A 10頭／片方のみ 20頭／両方B\/C 10頭/);
+      assert.match(await jointItems.nth(1).textContent(),/3群共通 10\/10R・3日/);
+      assert.match(await jointItems.nth(1).textContent(),/1着：両方 100.0%／片方 0.0%／両方B\/C 0.0%/);
+      assert.match(await jointItems.nth(1).textContent(),/3着内：両方 100.0%／片方 100.0%／両方B\/C 0.0%/);
+      assert.match(await jointItems.nth(1).textContent(),/件数が一意に定まるR 10\/10R/);
+      assert.equal(await page.evaluate(()=>window.bandReads),1,'joint study reuses verified pairs');
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'joint study fits mobile');
 
       const win5=JSON.parse(execFileSync('python',['-c','import json; from scripts.owner_win5_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'],{encoding:'utf8'}));
       const win5Page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
