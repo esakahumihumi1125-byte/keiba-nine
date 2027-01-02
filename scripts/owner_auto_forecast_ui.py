@@ -6209,12 +6209,13 @@ const FACTOR_OBS_UNMODELED=[5,6,9];
 const FACTOR_OBS_MODELED=FACTOR_OBS_KEYS.map((_,i)=>i).filter(i=>!FACTOR_OBS_UNMODELED.includes(i));
 let factorObservationSeq=0;
 function validateFactorObservation(receipt){
- const p=receipt?.snapshot;
+ const p=receipt?.snapshot,withClass=p?.version==='owner-factor-observation-lock-2';
+ const fields='actualPurchase,capturedAt,date,factorKeys,formalScoreReady,horses,officialJraVerified,policyVersion,race,researchOnly,runnerCount,scheduledOffAt,sourceKind,status,track,version'.split(',');
+ if(withClass)fields.push('raceClass');
  if(!p||Object.keys(receipt).sort().join(',')!=='signature,snapshot'||
-    Object.keys(p).sort().join(',')!==
-    'actualPurchase,capturedAt,date,factorKeys,formalScoreReady,horses,officialJraVerified,policyVersion,race,researchOnly,runnerCount,scheduledOffAt,sourceKind,status,track,version'||
+    Object.keys(p).sort().join(',')!==fields.sort().join(',')||
     !/^[a-f0-9]{64}$/.test(receipt.signature)||
-    p.version!=='owner-factor-observation-lock-1'||p.policyVersion!=='research-6'||
+    (withClass?!['新馬','未勝利','1勝クラス','2勝クラス','3勝クラス','オープン','L','G3','G2','G1'].includes(p.raceClass):p.version!=='owner-factor-observation-lock-1')||p.policyVersion!=='research-6'||
     p.sourceKind!=='same-request-seven-factor-research'||
     !['partial','partial_held'].includes(p.status)||p.researchOnly!==true||
     p.formalScoreReady!==false||p.officialJraVerified!==false||p.actualPurchase!==false||
