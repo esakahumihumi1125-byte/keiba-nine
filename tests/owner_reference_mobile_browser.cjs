@@ -296,8 +296,8 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode(),l
       await earlyPage.evaluate(({calendarData,stageData})=>{
         const RealDate=Date;
         window.Date=class extends RealDate {
-          constructor(...args){super(...(args.length?args:['2026-11-07T01:00:00Z']));}
-          static now(){return RealDate.parse('2026-11-07T01:00:00Z');}
+          constructor(...args){super(...(args.length?args:['2026-11-07T01:55:00Z']));}
+          static now(){return RealDate.parse('2026-11-07T01:55:00Z');}
         };
         window.fetch=async url=>({ok:!url.startsWith('/api/owner-preday-mark-reference?'),json:async()=>url.startsWith('/api/owner-preday-forecast')
           ?{available:false,forecast:null,predayMarkReferenceEnabled:true,sokakuCalendarEnabled:true,stageForecastEnabled:true}
@@ -307,6 +307,15 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode(),l
       await earlyPage.addScriptTag({content:forecastJS});
       await earlyPage.locator('#fpMarkRaces button').nth(4).click();
       await earlyPage.locator('.arc-stage-name-row').first().waitFor({timeout:10000});
+      const watch=earlyPage.locator('#fpDeliveryWatch');
+      await watch.locator('.arc-delivery-warning').waitFor({timeout:10000});
+      assert.match(await watch.textContent(),/前情印：想確の発走前 16Rとの現在の照合は未確認/);
+      assert.match(await watch.textContent(),/発走予定5分以内（受信番組） 2R｜直前参考あり 0R／直前参考未確認 2R：東京 5R／京都 5R/);
+      assert.ok(await watch.evaluate(el=>{
+        const box=el.getBoundingClientRect(),pageWidth=document.documentElement.clientWidth;
+        return box.left>=0&&box.right<=pageWidth+1&&el.scrollWidth<=el.clientWidth+1&&
+          [...el.querySelectorAll('p')].every(p=>p.scrollWidth<=p.clientWidth+1);
+      }),'delivery watch text fits at '+width);
       const candidateTable=earlyPage.locator('.arc-stage-rank-names');
       assert.equal(await earlyPage.locator('#fpMarkCard [class*="arc-frame-"]').count(),0);
       assert.deepEqual(await candidateTable.locator('tbody .arc-stage-name-cell').allTextContents(),earlyNames);
