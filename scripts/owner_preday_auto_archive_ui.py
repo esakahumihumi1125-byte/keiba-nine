@@ -59,6 +59,12 @@ async function maybeAutoArchivePreday(day,data,covered){
  if(!pending.length){
   autoArchiveStatus(day,'発走前の未固定買い候補はありません。確認済み固定記録 '+covered.size+'R（研究用）。');return;
  }
+ // The existing endpoint archives by date, not an individual race.
+ // Do not create a first-write receipt when a known programme discrepancy
+ // remains unresolved in this session. A failed mail refresh cannot clear it.
+ if(knownPredayConflicts(day,forecast).length){
+  autoArchiveStatus(day,'頭数・予定時刻の相違を確認。日単位の自動固定は保留（既存記録は変更しません）。');return;
+ }
  if(autoArchiveBusy|| (autoArchiveAttemptDay===day&&Date.now()<autoArchiveRetryAt))return;
  autoArchiveBusy=true;
  autoArchiveAttemptDay=day;autoArchiveRetryAt=Date.now()+AUTO_ARCHIVE_RETRY_MS;
