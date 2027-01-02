@@ -42,6 +42,17 @@ def fixture():
     return records, rows
 
 
+def signed_context(prestart, going="良", surface="芝", distance=1600):
+    from owner_draw_weight_study import LOCK, CONTRACT, _sign as sign_draw
+    p = prestart["snapshot"]
+    snap = {k: p[k] for k in ("date", "track", "race", "capturedAt", "scheduledOffAt", "runnerCount")}
+    snap.update(version=LOCK, contract=CONTRACT, surface=surface, distanceM=distance,
+                turn="右", going=going, runners=[[1,"inner","close"], [2,"middle","close"],
+                [3,"middle","close"], [4,"outer","close"]], researchOnly=True,
+                officialJraVerified=False, formalScoreReady=False, actualPurchase=False)
+    return {"snapshot": snap, "signature": sign_draw(snap, SECRET, LOCK)}
+
+
 class OwnerJointDailyTests(unittest.TestCase):
     def test_admission_exact_groups_and_no_new_storage(self):
         records, rows = fixture()
@@ -105,8 +116,9 @@ class OwnerJointDailyTests(unittest.TestCase):
             receipt = report["factorJointDayReceipt"]
             self.assertIsNotNone(receipt)
             raw = json.dumps(receipt, ensure_ascii=False)
-            for sensitive in ("阪神", "horse_number", "horses", "order_of_finish", "runnerCount"):
+            for sensitive in ('"track"', '"race"', "horse_number", "horses", "order_of_finish", "runnerCount"):
                 self.assertNotIn(sensitive, raw)
+            self.assertIn("阪神", raw)  # anonymous venue bucket only
             days.append(receipt)
         partial = verify_joint_days(days[:2], SECRET)
         self.assertFalse(partial["pairResults"][0]["ratesShown"])
@@ -134,6 +146,71 @@ class OwnerJointDailyTests(unittest.TestCase):
         no_source = issue_factor_outcomes(pre, [], SECRET, DAY, now=NOW, source_read_count=0)
         self.assertIsNone(no_source["factorJointDayReceipt"])
 
+    def test_joint_context_mixed_version_coverage_and_going(self):
+        from owner_factor_outcome_review import _joint_day_sign, JOINT_DAY_LEGACY, JOINT_DAY_VERSION
+        days = []
+        for day in ("20261219","20261220","20261226","20261227"):
+            pre, rows = fixture()
+            date = day[:4]+"-"+day[4:6]+"-"+day[6:]
+            for r in pre:
+                p = r["snapshot"]
+                p["date"] = day
+                for k in ("capturedAt","scheduledOffAt"):
+                    p[k] = date+p[k][10:]
+                r["signature"] = _sign(p,SECRET)
+            for r in rows:
+                r["racedate"] = day
+            # 4 valid芝・良, 1 unknown going with known distance, 1 bad signature,
+            # 1 duplicate coordinate, 1 validダート・重, 1 no context.
+            locks = [signed_context(p) for p in pre[:4]]
+            locks += [signed_context(pre[4],going="未確認")]
+            bad_lock = signed_context(pre[5])
+            bad_lock["signature"] = "0"*64
+            locks += [bad_lock,signed_context(pre[6]),signed_context(pre[6]),
+                      signed_context(pre[7],going="重",surface="ダート",distance=1200)]
+            report = issue_factor_outcomes(pre[:9],rows[:36],SECRET,day,now=date+"T07:00:00Z",
+                                           source_read_count=1,course_context_receipts=locks)
+            r = report["factorJointDayReceipt"]
+            self.assertEqual(r["snapshot"]["version"],JOINT_DAY_VERSION)
+            self.assertEqual(report["observedRaceCount"],9)
+            self.assertEqual(report["sourceReadCount"],1)
+            self.assertEqual(report["additionalProviderReads"],0)
+            if day=="20261227":
+                # Genuine old schema/domain: no reconstruction of missing context.
+                r["snapshot"].pop("contextPairs")
+                r["snapshot"]["version"]=JOINT_DAY_LEGACY
+                r["signature"]=_joint_day_sign(r["snapshot"],SECRET)
+            days.append(r)
+        v=verify_joint_days(days,SECRET)
+        self.assertEqual(v["pairResults"][0]["raceCount"],36)
+        study=v["contextStudy"]["pairResults"][0]
+        self.assertEqual((study["eligibleRaceCount"],study["legacyRaceCount"],study["contextDayCount"]),(36,9,3))
+        dims={d["dimension"]:d for d in study["dimensions"]}
+        self.assertEqual((dims["venue"]["knownRaceCount"],dims["venue"]["contextHoldCount"]),(27,0))
+        self.assertEqual((dims["surface"]["knownRaceCount"],dims["surface"]["contextHoldCount"]),(18,9))
+        self.assertEqual((dims["distanceBand"]["knownRaceCount"],dims["distanceBand"]["contextHoldCount"]),(18,9))
+        self.assertEqual((dims["surfaceGoing"]["knownRaceCount"],dims["surfaceGoing"]["contextHoldCount"]),(15,12))
+        going={g["key"]:g for g in dims["surfaceGoing"]["groups"]}
+        self.assertEqual((going["芝・良"]["raceCount"],going["芝・良"]["dayCount"]),(12,3))
+        self.assertTrue(going["芝・良"]["ratesShown"])
+        self.assertEqual(going["芝・良"]["groups"]["both"]["meanWin"],1.)
+        self.assertFalse(going["ダート・重"]["ratesShown"])
+        self.assertIsNone(going["ダート・重"]["groups"]["both"]["meanWin"])
+        old=verify_joint_days([days[-1]],SECRET)
+        self.assertEqual(old["contextStudy"]["pairResults"][0]["legacyRaceCount"],9)
+        self.assertEqual(old["contextStudy"]["pairResults"][0]["dimensions"][0]["knownRaceCount"],0)
+        # Even a correctly signed malformed duplicate bucket must fail closed.
+        invalid=copy.deepcopy(days)
+        bucket=invalid[0]["snapshot"]["contextPairs"][0][0]["groups"]
+        bucket.append(copy.deepcopy(bucket[0]))
+        invalid[0]["signature"]=_joint_day_sign(invalid[0]["snapshot"],SECRET)
+        with self.assertRaises(FactorCaptureError):
+            verify_joint_days(invalid,SECRET)
+        tampered=copy.deepcopy(days)
+        tampered[0]["snapshot"]["contextPairs"][0][3]["groups"][0][0]="芝・重"
+        with self.assertRaises(FactorCaptureError):
+            verify_joint_days(tampered,SECRET)
+
     def test_private_route_verifies_only_anonymous_days(self):
         from test_private_service import SETTINGS, call
         from private_service import create_app
@@ -154,7 +231,8 @@ class OwnerJointDailyTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node needed for archive UI validation")
     def test_archive_explicit_save_and_verified_render(self):
         pre, rows = fixture()
-        report = issue_factor_outcomes(pre, rows, SECRET, DAY, now=NOW, source_read_count=1)
+        report = issue_factor_outcomes(pre, rows, SECRET, DAY, now=NOW, source_read_count=1,
+                                       course_context_receipts=[signed_context(p) for p in pre])
         receipt = report["factorJointDayReceipt"]
         verified = verify_joint_days([receipt], SECRET)
         src = (Path(__file__).resolve().parents[1] / "scripts" / "owner_100yen_review_ui.py").read_text(encoding="utf8")
@@ -182,6 +260,11 @@ assert.equal(mem.get(JOINT_DAY_KEY),raw);
 renderVerifiedJointDays(verified,jointDayLocal().snaps);
 assert.match($('factorJointArchiveStatus').textContent,/署名確認済 1日/);
 assert.match(JSON.stringify($('factorJointArchiveRows')),/割合は3群共通10R・3開催日以上まで保留/);
+assert.match(JSON.stringify($('factorJointArchiveRows')),/条件別の組合せ実測成績/);
+assert.match(JSON.stringify($('factorJointArchiveRows')),/芝・良｜10R／1日/);
+const bad=JSON.parse(JSON.stringify(verified));
+bad.contextStudy.pairResults[0].dimensions[3].knownRaceCount++;
+assert.throws(()=>renderVerifiedJointDays(bad,jointDayLocal().snaps));
 verified.pairResults[0].groups.both.wins++;
 assert.throws(()=>renderVerifiedJointDays(verified,jointDayLocal().snaps));
 """
