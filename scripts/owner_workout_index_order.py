@@ -235,6 +235,9 @@ def workout_numeric_comparison(programme, entries, training, order, day, *, now)
             rows.append({
                 "track": coordinate[0], "race": coordinate[1],
                 "postTime": post, "runnerCount": len(numbers),
+                # Derived ranks only; live read-only research, never a
+                # new score, a receipt, or a claimed fitness trend.
+                "componentRanks": candidate["componentRanks"],
                 "runners": [
                     {"number": int(n), "trainingResearch30": v}
                     for n, v in sorted(candidate["researchPointsByNumber"].items(),
