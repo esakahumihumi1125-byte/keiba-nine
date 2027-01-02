@@ -1464,6 +1464,29 @@ function validateWorkoutIndexOrder(data,day){
  }
  return out;
 }
+// Optional descriptive ranks only. Reject invalid optional components
+// independently so a malformed week observation never erases main points.
+function checkedWorkoutComponentRanks(row){
+ const a=row.componentRanks,n=row.runnerCount;
+ if(!Array.isArray(a)||a.length!==n||!Array.isArray(row.runners))return null;
+ const numbers=new Set(row.runners.map(h=>h.number)), seen=new Set();
+ let weekCount=0;
+ for(const h of a){
+  if(!h||Object.keys(h).length!==4||!numbers.has(h.number)||seen.has(h.number)||
+     !Number.isInteger(h.workoutRank)||!Number.isInteger(h.finishRank)||
+     h.workoutRank<1||h.workoutRank>n||h.finishRank<1||h.finishRank>n||
+     !(h.lastWeekRank===null||(Number.isInteger(h.lastWeekRank)&&h.lastWeekRank>=1&&h.lastWeekRank<=n)))return null;
+  seen.add(h.number);if(h.lastWeekRank!==null)weekCount++;
+ }
+ if(weekCount!==0&&weekCount!==n)return null;
+ // Competition rankings: equal scores are tied and skipped ranks must
+ // be exactly explained by the size of their preceding tied group.
+ for(const k of ['workoutRank','finishRank',...(weekCount?['lastWeekRank']:[])]){
+  const ranks=a.map(h=>h[k]).sort((x,y)=>x-y);
+  for(let i=0;i<n;i++)if((i===0||ranks[i]!==ranks[i-1])&&ranks[i]!==i+1)return null;
+ }
+ return a;
+}
 // Optional 30-point relative workout research. Recompute points from
 // the independently validated same-request band ranks, including ties.
 function validateWorkoutNumericComparison(data,day,order){
@@ -2924,7 +2947,8 @@ function armAutomaticOffTimer(data,day){
    validateWorkoutIndexOrder(data,day));
   for(const race of data.races){
    const key=race.track+'|'+race.race;
-   if(numericMissingRecentReference(race,numeric.get(key)))referenced.add(key);
+   if(numericMissingRecentReference(race,numeric.get(key))||
+      (numeric.get(key)&&checkedWorkoutComponentRanks(numeric.get(key))))referenced.add(key);
   }
  }catch(_){}
  for(const race of data.races){
@@ -4472,6 +4496,18 @@ function render(input,day){
      panel.append(dom('p',h.number+'番：'+h.trainingResearch30.toFixed(2)+' / 30点','muted'));
     panel.append(dom('p','同一レース内の相対点。最高点でも勝率や正式採点ではありません。'+
      '実データによる予測性能と提供元公開時刻は未検証。既存買い目・保存記録に反映しません。','muted'));
+    const components=checkedWorkoutComponentRanks(numeric);
+    if(components){
+     const matrix=dom('details',undefined,'workout-component-ranks');
+     const hasWeek=components.every(h=>h.lastWeekRank!==null);
+     matrix.append(dom('summary','追切・仕上・1週前の相対順位（研究用）'));
+     for(const h of [...components].sort((a,b)=>a.number-b.number))
+      matrix.append(dom('p',h.number+'番：追切 '+h.workoutRank+'位／仕上 '+h.finishRank+'位'+
+       (hasWeek?'／1週前 '+h.lastWeekRank+'位':''),'muted'));
+     if(!hasWeek)matrix.append(dom('p','1週前：全頭の有効な指数が揃わず比較保留。','muted'));
+     matrix.append(dom('p','各指数は別々に全頭内で比較。同順位は同点扱い。調教コース等の差は未調整で、順位差は調子の上昇・下降や正式点を示すものではありません。','muted'));
+     panel.append(matrix);
+    }
    }
    detail.append(panel);
   }
