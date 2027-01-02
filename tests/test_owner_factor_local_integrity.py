@@ -37,6 +37,12 @@ storage.set(FACTOR_PRESTART_KEY,JSON.stringify([lock]));
 const pre=factorPrestartIndex();
 assert.equal(pre.size,1);
 assert.deepEqual(pre.values().next().value.snapshot.horses[0].slots[1],['C',0]);
+const classLock=change(x=>{x.snapshot.version='owner-factor-observation-lock-2';x.snapshot.raceClass='1勝クラス'});
+storage.set(FACTOR_PRESTART_KEY,JSON.stringify([classLock]));
+assert.equal(factorPrestartIndex().values().next().value.snapshot.raceClass,'1勝クラス');
+holdLock(change(x=>{x.snapshot.version='owner-factor-observation-lock-2';x.snapshot.raceClass='不明'}));
+holdLock(change(x=>x.snapshot.raceClass='1勝クラス'));
+holdLock(change(x=>x.snapshot.version='owner-factor-observation-lock-2'));
 for(const edit of [
  x=>x.snapshot.horses[0].slots[4][1]=0,
  x=>x.snapshot.horses[0].slots[1][1]=1,
