@@ -81,9 +81,9 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null,stage=null,scoreReference=null,scoreMemoCache=null,scoreRestore=null){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null,stage=null,scoreReference=null,scoreMemoCache=null,scoreRestore=null,initialClock=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[],navigations=[];
- let clock=TestDate.now(),interval=null;
+ let clock=initialClock?Date.parse(initialClock):TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
  if(cache!==null)store.set(KEY,cache);
  if(scoreMemoCache!==null)store.set('arc-owner-score-memo-v1',scoreMemoCache);
@@ -196,6 +196,47 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(auto.calls.length,8,'hidden page does not fetch');
  assert.equal(auto.$('arcArchiveFallback').hidden,true);
  assert.equal(auto.writes.length,0);
+ // Read-only mail projections follow the actual selected/displayed date.
+ // A stale/non-meeting server delivery must not redirect these reads.
+ const projectionRoutes=['/api/owner-chat-alpha?','/api/owner-preday-mark-reference?',
+  '/api/owner-preday-mail-calendar?','/api/owner-sokaku-calendar?',
+  '/api/owner-stage-forecast?','/api/owner-score-reference?'];
+ const onDate=(view,day)=>{
+  assert.equal(view.$('fpDay').value,day);
+  for(const route of projectionRoutes){
+   const calls=view.calls.filter(x=>x.url.startsWith(route));
+   assert.equal(calls.length,1,route);
+   assert.equal(calls[0].url,route+'date='+day,route);
+  }
+  assert.ok(view.calls.some(x=>x.url==='/api/owner-archive-read?date='+day));
+  assert.ok(!view.calls.some(x=>x.url.startsWith('/api/jrdb/')||x.options?.method==='POST'));
+  assert.equal(view.writes.length,0);
+ };
+ const dateFeed=day=>({available:true,configured:true,calendar:{
+  schema:'arc-owner-preday-mail-calendar-v1',date:day,sourceKind:'owner-private-preday-mail-calendar',
+  officialJraVerified:false,predictionReady:false,newJrdbApiRequests:0,
+  available:true,raceCount:1,venueCount:1,races:[{track:'中山',race:1,field:12,time:'10:00',
+    receivedAt:'2027-01-02T09:00:00+09:00'}]}});
+ const openClock='2027-01-02T01:00:00Z';
+ const closedServer={...data(),date:'2027-01-02'};
+ const closedView=boot(true,null,closedServer,null,null,null,null,null,null,dateFeed('2027-01-04'),
+  null,{}, {}, {}, {}, {}, null,null,openClock);
+ await tick();onDate(closedView,'2027-01-04');
+ assert.match(closedView.$('fpCloudStatus').textContent,/開催なし/);
+ assert.match(closedView.$('fpPredayMailCoverage').textContent,/2027-01-04.*1場・1R確認/);
+ assert.equal(closedView.$('fpRaces').children.length,0);
+ const localLater={...data(),date:'2027-01-05',races:data().races.filter(r=>r.track!=='福島')},serverEarlier={...data(),date:'2027-01-04'};
+ // Jan 3 is within the existing 2-day mail horizon for Jan 5.
+ const later=boot(true,JSON.stringify(localLater),serverEarlier,null,null,null,null,null,null,
+  dateFeed('2027-01-05'),null,{}, {}, {}, {}, {}, null,null,'2027-01-03T01:00:00Z');
+ await tick();onDate(later,'2027-01-05');
+ assert.match(later.$('fpCloudStatus').textContent,/端末内の2027-01-05/);
+ assert.match(later.$('fpPredayMailCoverage').textContent,/2027-01-05.*1場・1R確認/);
+ assert.equal(later.store.get(KEY),JSON.stringify(localLater));
+ const explicitDate=boot(true,null,serverEarlier,null,null,null,'2027-01-05',null,null,
+  dateFeed('2027-01-05'),null,{}, {}, {}, {}, {}, null,null,'2027-01-03T01:00:00Z');
+ await tick();onDate(explicitDate,'2027-01-05');
+ assert.match(explicitDate.$('fpPredayMailCoverage').textContent,/2027-01-05.*1場・1R確認/);
  const older=data();older.date='2026-11-04';
  const newerCache=data();newerCache.date='2026-11-06';
  const preservePast=boot(true,JSON.stringify(newerCache),older);await tick();
