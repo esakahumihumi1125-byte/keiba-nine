@@ -12,7 +12,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#09172b">
 <title>ARC RACE｜100円仮想収支</title>
-<link rel="stylesheet" href="/owner-100yen-review.css?v=20270102-stage-cause"></head><body><main>
+<link rel="stylesheet" href="/owner-100yen-review.css?v=20270102-factor-band-study"></head><body><main>
 <header class="arc-owner-brand"><div><strong>ARC RACE</strong><small>OWNER</small></div>__ARC_OWNER_HORSE_MARK__<span>結果</span></header>
 <div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"><button id="load" type="button">表示</button><a class="arc-result-win5" href="/owner-win5">WIN5</a></div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
 <p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><p id="arcMailHeroStatus" class="muted arc-reference-hero-note" role="status"></p><section class="arc-total" id="arcReferenceHero" hidden>__ARC_OWNER_HERO_HORSE__<h2>本日の参考仮想収支</h2>
@@ -154,7 +154,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
 </details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/">ホーム</a><a id="arcResultForecastLink" href="/owner-preday-forecast">予想</a><a id="arcResultCurrentLink" href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
-</main><script src="/owner-100yen-review.js?v=20270102-stage-cause" defer></script></body></html>"""
+</main><script src="/owner-100yen-review.js?v=20270102-factor-band-study" defer></script></body></html>"""
 
 HTML = HTML.replace("__ARC_OWNER_HORSE_MARK__", horse_mark("arc-horse-mark"))
 HTML = HTML.replace("__ARC_OWNER_HERO_HORSE__", horse_mark("arc-hero-horse"))
@@ -3369,6 +3369,47 @@ function checkedCalibrationBatch(report,records){
   return {item,verified:v};
  });
 }
+// Descriptive within-race group comparison. Only locally shape-validated,
+// server signature-confirmed prestart/outcome pairs reach this study.
+function factorBandCase(row,index){
+ const s=row.snapshot,cells=s.counts[index];
+ if(!Array.isArray(cells)||cells.length!==5||cells.some(c=>!Array.isArray(c)||c.length!==4||
+    c.some(n=>!Number.isInteger(n)||n<0)||c[1]>c[2]||c[2]>c[3]||c[3]>c[0])||
+    [0,1,2,3].some((j)=>cells.reduce((n,c)=>n+c[j],0)!==[s.runnerCount,1,2,3][j])||s.runnerCount<4)
+  return {hold:'invalid'};
+ if(cells[4][0]!==0)return {hold:'ungraded'};
+ const high=cells[0].map((v,j)=>v+cells[1][j]),low=cells[2].map((v,j)=>v+cells[3][j]);
+ if(!high[0]||!low[0])return {hold:'single'};
+ return {hold:null,date:s.date,high,low};
+}
+function factorBandSummary(cases){
+ const holds={invalid:0,ungraded:0,single:0},days=new Set();
+ const metrics={win:{high:0,low:0,better:0,tied:0,worse:0},top3:{high:0,low:0,better:0,tied:0,worse:0}};
+ let races=0,hiHeads=0,loHeads=0;
+ for(const c of cases){
+  if(c.hold){holds[c.hold]++;continue;}
+  const h=c.high,l=c.low;
+  races++;days.add(c.date);hiHeads+=h[0];loHeads+=l[0];
+  for(const [event,col] of [['win',1],['top3',3]]){
+   const m=metrics[event],sign=h[col]*l[0]-l[col]*h[0];
+   m.high+=h[col]/h[0];m.low+=l[col]/l[0];m[sign>0?'better':sign===0?'tied':'worse']++;
+  }
+ }
+ for(const m of Object.values(metrics)){
+  m.high=races?m.high/races:null;m.low=races?m.low/races:null;
+  m.delta=races?m.high-m.low:null;
+ }
+ return {total:cases.length,races,days:days.size,hiHeads,loHeads,holds,metrics,
+  show:races>=10&&days.size>=3};
+}
+function signedFactorBandStudy(rows){
+ const byRace=rows.map(row=>Array.from({length:10},(_,i)=>factorBandCase(row,i)));
+ const indices=[0,2,3,4];
+ const common=byRace.filter(r=>indices.every(i=>r[i].hold===null));
+ return {total:rows.length,individual:Array.from({length:10},(_,i)=>factorBandSummary(byRace.map(r=>r[i]))),
+  common:{races:common.length,days:new Set(common.map(r=>r[0].date)).size,
+   factors:indices.map(i=>({index:i,summary:factorBandSummary(common.map(r=>r[i]))}))}};
+}
 function signedCalibrationStudy(checked){
  const pre=new Map(),rows=[],refs=[],contexts=new Map();let contextMissing=0,contextInvalid=0;
  for(const {item,verified:v} of checked){
@@ -3393,7 +3434,7 @@ function signedCalibrationStudy(checked){
   return {key:scope.key,label:scope.label,all:commonFactorComparison(pre,rows,scope.indices),
    matched:commonFactorComparison(pre,rows,scope.indices,targets)};
  });
- return {pairs:rows.length,references:refs.length,common,
+ return {pairs:rows.length,references:refs.length,common,bandStudy:signedFactorBandStudy(rows),
   training:{all:trainingGradeStudy(pre,rows),matched:trainingGradeStudy(pre,rows,trainingTargets)},
   recent:{all:recentGradeStudy(pre,rows),matched:recentGradeStudy(pre,rows,recentTargets)},
   pace:{all:paceGradeStudy(pre,rows),matched:paceGradeStudy(pre,rows,paceTargets)},
@@ -3557,6 +3598,43 @@ function renderCourseGradeScope(title,s,showGroups,ground=false){
  return scope;
 }
 
+function renderFactorBandResult(s){
+ const body=el('div',undefined,'arc-factor-band-result');
+ body.append(el('p','比較 '+s.races+'/'+s.total+'R・'+s.days+'日｜S/A '+s.hiHeads+'頭・B/C '+s.loHeads+'頭','muted'));
+ if(s.holds.ungraded||s.holds.single||s.holds.invalid)
+  body.append(el('p','保留：全頭評価なし '+s.holds.ungraded+'R／片群のみ '+s.holds.single+'R／形式不整合 '+s.holds.invalid+'R','muted'));
+ if(!s.show){
+  body.append(el('p','割合の表示は10R・3日以上まで保留。','muted'));return body;
+ }
+ const fmt=v=>(100*v).toFixed(1)+'%',diff=v=>Math.abs(v)<0.0005?'0.0pt':(v>0?'+':'−')+(100*Math.abs(v)).toFixed(1)+'pt';
+ for(const [key,label] of [['win','1着'],['top3','3着内']]){
+  const m=s.metrics[key];
+  body.append(el('p',label+'：S/A '+fmt(m.high)+' ／ B/C '+fmt(m.low)+'（差 '+diff(m.delta)+'）'),
+   el('p','R別の率：S/A高 '+m.better+'R／同 '+m.tied+'R／B/C高 '+m.worse+'R','muted'));
+ }
+ return body;
+}
+function renderSignedFactorBandStudy(study){
+ const section=el('details',undefined,'arc-failure-row');section.id='arcFactorBandStudy';
+ section.append(el('summary','S/A評価とB/C評価の同一R比較'),
+  el('p','署名確認済み '+study.total+'R。各Rの両群の1着・3着内の割合を各R等重みで平均します。全頭評価かつ両群が存在するRのみ。割合は実績の記述値で、将来の勝率・因果関係・最適配点ではありません。','muted'));
+ const common=el('details');common.id='arcFactorBandCommon';
+ common.append(el('summary','調教・コース距離・展開脚質・馬場｜共通 '+study.common.races+'/'+study.total+'R・'+study.common.days+'日'),
+  el('p','4項目すべてで比較できる同じRのみ。各項目のS/A・B/Cの所属馬は異なる場合があります。','muted'));
+ for(const f of study.common.factors){
+  const item=el('details',undefined,'arc-factor-band-item');
+  item.append(el('summary',FACTOR_OUTCOME_NAMES[f.index]),renderFactorBandResult(f.summary));common.append(item);
+ }
+ section.append(common);
+ const individual=el('details');individual.id='arcFactorBandIndividual';
+ individual.append(el('summary','10項目別・各項目の比較対象'),
+  el('p','項目によって比較対象Rは異なります。まだ採点していない項目も未評価のまま表示します。','muted'));
+ for(const [i,s] of study.individual.entries()){
+  const item=el('details',undefined,'arc-factor-band-item');
+  item.append(el('summary',FACTOR_OUTCOME_NAMES[i]+'｜比較 '+s.races+'/'+s.total+'R'),renderFactorBandResult(s));individual.append(item);
+ }
+ section.append(individual);return section;
+}
 function renderSignedCalibration(checked){
  const host=$('signedCalibrationRows'),status=$('signedCalibrationStatus'),s=signedCalibrationStudy(checked);
  host.replaceChildren();
@@ -3570,7 +3648,7 @@ function renderSignedCalibration(checked){
    renderCommonFactorScope('全対象項目のJRA候補一致（事後選択）',group.matched));
   common.append(section);
  }
- host.append(common);
+ host.append(common,renderSignedFactorBandStudy(s.bandStudy));
  const training=el('details',undefined,'arc-failure-row');
  training.append(el('summary','調教評価の区別力（4段階と2段階）'),
   renderTrainingGradeScope('署名確認済み全対象',s.training.all),
@@ -5718,3 +5796,5 @@ CSS += """
 """
 
 CSS += "\n#arcMailRows tr[hidden]{display:none!important}.arc-mail-race-link{display:flex;align-items:center;min-height:44px;font-size:12px;color:#a8dfff;overflow-wrap:anywhere}.arc-failure-detail-row .arc-mail-race-link{width:max-content;max-width:100%}"
+
+CSS += "\n#arcFactorBandStudy summary{min-height:44px;padding:9px 0;overflow-wrap:anywhere}#arcFactorBandStudy .arc-factor-band-result{padding:3px 0 7px}#arcFactorBandStudy p{overflow-wrap:anywhere}"
