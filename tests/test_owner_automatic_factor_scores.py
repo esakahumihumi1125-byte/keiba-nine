@@ -139,7 +139,8 @@ class AutomaticFactorTests(unittest.TestCase):
                        'going': '重', 'goingAvailable': True,
                        'conditionSnapshotPresent': True,
                        'conditionUpdateRecorded': True,
-                       'conditionUpdateCutoffStatus': 'before_or_at_cutoff'}]}
+                       'conditionUpdateCutoffStatus': 'before_or_at_cutoff',
+                       'conditionUpdateFreshnessStatus': 'within_window'}]}
         before = copy.deepcopy(data), copy.deepcopy(context)
         out = automatic_factor_scores(*data, DAY, now=NOW, race_context=context)
         ground = [h['factors']['ground'] for h in out['races'][0]['horses']]
@@ -164,7 +165,10 @@ class AutomaticFactorTests(unittest.TestCase):
         # official or calibrated ground ability assessment.
         for timing in ({'conditionUpdateCutoffStatus': 'unknown'},
                        {'conditionUpdateCutoffStatus': None},
-                       {'conditionUpdateRecorded': False}):
+                       {'conditionUpdateRecorded': False},
+                       {'conditionUpdateFreshnessStatus': 'outside_window'},
+                       {'conditionUpdateFreshnessStatus': 'unknown'},
+                       {'conditionUpdateFreshnessStatus': None}):
             with self.subTest(timing=timing):
                 unknown = copy.deepcopy(context)
                 unknown['races'][0].update(timing)
@@ -175,6 +179,10 @@ class AutomaticFactorTests(unittest.TestCase):
                     self.assertEqual(horse['factors']['ground']['reason'],
                                      'ground_going_unknown')
                     self.assertIsNotNone(horse['factors']['pace']['points'])
+        legacy = copy.deepcopy(context)
+        legacy['races'][0].pop('conditionUpdateFreshnessStatus')
+        self.assertTrue(all(h['factors']['ground']['points'] is None for h in
+                            automatic_factor_scores(*data, DAY, now=NOW, race_context=legacy)['races'][0]['horses']))
         good = copy.deepcopy(context)
         good['races'][0]['going'] = '良'
         good_rows = automatic_factor_scores(*data, DAY, now=NOW, race_context=good)
@@ -210,6 +218,30 @@ class AutomaticFactorTests(unittest.TestCase):
                                 for h in guarded['races'][0]['horses']))
             self.assertTrue(all(h['factors']['pace']['points'] is not None
                                 for h in guarded['races'][0]['horses']))
+
+    def test_old_going_source_cannot_supply_points_through_audit(self):
+        from jrdb_race_context import audit_race_context
+        data = fixture()
+        data[0][0]['distance_m'] = 1600
+        for row in data[1]:
+            row['mudder_cd'] = '1'
+        for stamp, expected in (
+                ('2026-11-18T23:59:59+09:00', False),
+                ('2026-11-19T00:00:00+09:00', True)):
+            with self.subTest(stamp=stamp):
+                holding = [{'holdingkey': '052655', 'racedate': DAY,
+                            'turf_condition_cd': '3', 'dirt_condition_cd': '1',
+                            'updated_at': stamp}]
+                context = audit_race_context(data[0], holding, DAY, assessment_cutoff=NOW)
+                context['conditionProviderFetchStatus'] = 'received'
+                result = automatic_factor_scores(*data, DAY, now=NOW, race_context=context)
+                for horse in result['races'][0]['horses']:
+                    factors = horse['factors']
+                    self.assertEqual(factors['ground']['points'] is not None, expected)
+                    self.assertIsNotNone(factors['pace']['points'])
+                    self.assertIsNotNone(factors['rotation']['points'])
+                self.assertEqual(result['newProviderRequests'], 0)
+                self.assertFalse(result['overallPredictionReady'])
 
     def test_malformed_going_coordinates_do_not_erase_other_scores(self):
         data = fixture()
