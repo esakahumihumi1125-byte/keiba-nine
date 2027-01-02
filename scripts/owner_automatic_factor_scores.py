@@ -77,11 +77,20 @@ def _pace_research(race, active, field_size):
     if any(s is not None and not (type(s) is str and s in ('', *valid_styles))
            for s in styles):
         return missing, 'styles_missing'
+    candidate = _pace_index_candidate(active, field_size)
+    if candidate is None:
+        return missing, 'styles_missing'
+    scenario, values = candidate
+    return values, 'pace_rank_fallback_' + scenario
+
+
+def _pace_index_candidate(active, field_size):
+    """Reuse the same complete-cohort index hypothesis in a separate study."""
     pace_codes = [e.get('est_pace') for e in active]
     scenarios = PACE_SCENARIOS
     if (any(type(p) is not str or p not in scenarios for p in pace_codes)
             or len(set(pace_codes)) != 1):
-        return missing, 'styles_missing'
+        return None
     # The provider documents rank fields as strings. Reject zero, malformed,
     # out-of-field ranks and missing values. Cancelled horses need no ranks.
     ranks = []
@@ -89,7 +98,7 @@ def _pace_research(race, active, field_size):
     for field in ('est_ten_index_rank', 'est_agari_index_rank'):
         values = [e.get(field) for e in active]
         if any(type(v) is not str or v not in allowed for v in values):
-            return missing, 'styles_missing'
+            return None
         ranks.append([-int(v) for v in values])  # smaller rank is better
     early, late = ranks
     scenario = scenarios[pace_codes[0]]
@@ -99,16 +108,16 @@ def _pace_research(race, active, field_size):
     # input ranks remain tied, and no raw provider rank is returned.
     early_weight, late_weight = ((1, 2) if scenario == 'fast' else
                                  (2, 1) if scenario == 'slow' else (1, 1))
-    low, high = min(pace_values[scenario].values()), max(pace_values[scenario].values())
+    low, high = min(PACE_VALUES[scenario].values()), max(PACE_VALUES[scenario].values())
     values = []
     for a, b in zip(early, late):
         strength = (early_weight * _percentile(a, early)
                     + late_weight * _percentile(b, late)) / (early_weight + late_weight)
         values.append(low + (high - low) * strength / 100)
-    return values, 'pace_rank_fallback_' + scenario
+    return scenario, values
 
 
-def _pace_scenario_study(active, pace_reason):
+def _pace_scenario_study(active, pace_reason, field_size):
     """Separate counterfactual scores from the existing complete-style rule.
 
     The three scenarios are hypotheses, not a prediction or confidence
@@ -125,7 +134,7 @@ def _pace_scenario_study(active, pace_reason):
                 if all(type(c) is str and c in PACE_SCENARIOS and c == codes[0]
                        for c in codes) else None)
     weight = OWNER_FORMAL_FACTORS['pace']
-    return {
+    study = {
         'version': 'owner-pace-scenario-sensitivity-1',
         'primaryScenario': pace_reason.removeprefix('pace_'),
         'providerScenario': provider,
@@ -142,6 +151,33 @@ def _pace_scenario_study(active, pace_reason):
             for e, s in zip(active, styles)
         ],
     }
+    # Use the SAME provider pace for the style and index comparisons,
+    # isolating the difference between the two research rules rather than
+    # confusing it with a different scenario. Both rely on the same feed.
+    candidate = _pace_index_candidate(active, field_size)
+    if candidate is not None and candidate[0] == provider:
+        scenario, values = candidate
+        style_points = [h[scenario + 'Points'] for h in study['horses']]
+        index_points = [round(v * weight / 100, 4) for v in values]
+        aligned = disagreed = ties = 0
+        for i in range(len(active)):
+            for j in range(i + 1, len(active)):
+                a, b = style_points[i] - style_points[j], index_points[i] - index_points[j]
+                if a == 0 or b == 0:
+                    ties += 1
+                elif a * b > 0:
+                    aligned += 1
+                else:
+                    disagreed += 1
+        study['indexComparison'] = {
+            'version': 'owner-pace-style-index-comparison-1',
+            'scenario': scenario, 'runnerCount': len(active),
+            'sameSource': True, 'modelCalibrated': False,
+            'agreedPairs': aligned, 'disagreedPairs': disagreed, 'tiedPairs': ties,
+            'horses': [{'number': int(entry['horse_number']), 'indexPoints': v}
+                       for entry, v in zip(active, index_points)],
+        }
+    return study
 
 
 def _distance_aptitude_only(race, entry):
@@ -318,7 +354,7 @@ def automatic_factor_scores(programme, entries, recent, day, *, now, race_contex
             races.append(result)
             continue
         pace_scores, pace_reason = _pace_research(race, active, len(rows))
-        pace_study = _pace_scenario_study(active, pace_reason)
+        pace_study = _pace_scenario_study(active, pace_reason, len(rows))
         if pace_study is not None:
             result['paceScenarioStudy'] = pace_study
         jockeys = [_number(e.get('jockey_index')) for e in active]
