@@ -607,7 +607,13 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.match(await page.locator('#factorJointDailyRows').textContent(),/次の通常照合時に結果を表示/);
       assert.ok(await page.locator('#factorJointDailyPanel > summary').evaluate(n=>n.getBoundingClientRect().height>=44));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'daily joint panel fits mobile');
+      assert.ok(await page.locator('#factorJointDaySave').isDisabled());
       await page.locator('#factorJointDailyPanel > summary').click();
+      await page.locator('#factorJointArchivePanel > summary').click();
+      assert.match(await page.locator('#factorJointArchiveStatus').textContent(),/端末保存 0日/);
+      assert.ok(await page.locator('#factorJointArchiveVerify').isDisabled());
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'joint archive fits mobile');
+      await page.locator('#factorJointArchivePanel > summary').click();
       await page.locator('.arc-review-admin > summary').click();
       // Weight study is accessible on the main result page and reads only existing local receipts.
       await page.locator('#factorWeightPanel > summary').click();
