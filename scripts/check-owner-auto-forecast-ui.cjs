@@ -2543,6 +2543,42 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
   '/api/jrdb/owner-auto-draft?date=20990103');
  assert.equal(friday.storage.has(STORAGE),false);
 
+ // New year 2027: the JRA meeting is Mon/Tue, not Jan 2/3.
+ // Never call the provider for a confirmed non-meeting day or on page open.
+ for(const clock of ['2027-01-01T00:00:00Z','2027-01-02T00:00:00Z','2027-01-03T00:00:00Z']){
+  const newYear=boot({manualWeekday:false,initialClock:clock});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(newYear.get('autoDay').value,'2027-01-04');
+  assert.match(newYear.get('autoSaturdayQuick').textContent,/01\/04（月）/);
+  assert.match(newYear.get('autoSundayQuick').textContent,/01\/05（火）/);
+  assert.match(newYear.get('autoStatus').textContent,/自動照会0回/);
+  assert.equal(newYear.requests.length,0);
+  newYear.get('autoSunday').onclick();
+  assert.equal(newYear.get('autoDay').value,'2027-01-05');
+  assert.equal(newYear.requests.length,0);
+  newYear.get('autoDay').value='2027-01-02';
+  newYear.get('autoDay').onchange();
+  await newYear.get('autoRun').onclick();
+  assert.match(newYear.get('autoStatus').textContent,/JRA開催なし/);
+  assert.equal(newYear.requests.length,0);
+ }
+ const yearEarly=boot({manualWeekday:false,initialClock:'2027-01-01T00:00:00Z'});
+ await new Promise(r=>setImmediate(r));
+ await yearEarly.get('autoSaturdayQuick').onclick();
+ assert.equal(yearEarly.requests.length,0);
+ assert.match(yearEarly.get('autoStatus').textContent,/2027-01-03以降/);
+ const yearReady=boot({manualWeekday:false,initialClock:'2027-01-03T00:00:00Z'});
+ await new Promise(r=>setImmediate(r));
+ await yearReady.get('autoSaturdayQuick').onclick();
+ assert.equal(yearReady.requests.length,1);
+ assert.equal(yearReady.requests[0].url,'/api/jrdb/owner-auto-draft?date=20270104');
+ const yearTuesday=boot({manualWeekday:false,initialClock:'2027-01-04T00:00:00Z'});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(yearTuesday.requests.length,0);
+ await yearTuesday.get('autoSundayQuick').onclick();
+ assert.equal(yearTuesday.requests.length,1);
+ assert.equal(yearTuesday.requests[0].url,'/api/jrdb/owner-auto-draft?date=20270105');
+
  // Opt-in 5-factor history on a real Saturday LOCAL morning. The
  // source date matches the selected JST day; no network at page load
  // without a user-owned persisted consent, and no uncontrolled repeats.

@@ -9225,6 +9225,24 @@ function updateJraCrosscheck(){
 const CONFIRMED_MONDAY_RACEDAYS=new Set([
  '2026-01-12','2026-09-21','2026-10-12','2026-11-23','2026-11-30'
 ]);
+// JRA 2026-12-27: https://www.jra.go.jp/news/202612/122701.html
+// Jan 1–3 are non-racing dates; Jan 4–5 are the announced opening meeting.
+// Do not extrapolate this one-off exception to another year.
+function isNewYearClosed(day){return day>='2027-01-01'&&day<='2027-01-03';}
+function isNewYearRace(day){return day==='2027-01-04'||day==='2027-01-05';}
+function forecastLandingDay(today){return isNewYearClosed(today)?'2027-01-04':today;}
+function shortcutDay(weekday){
+ const today=jstToday();
+ if(today>='2027-01-01'&&today<='2027-01-04'){
+  if(weekday===6)return '2027-01-04';
+  if(weekday===0)return '2027-01-05';
+ }
+ if(today==='2027-01-05'){
+  if(weekday===6)return today;
+  if(weekday===0)return nearestJstWeekday(6);
+ }
+ return nearestJstWeekday(weekday);
+}
 // The chosen date determines which shortcut is highlighted; neither
 // highlighting nor changing a date triggers a provider request.
 function highlightSelectedWeekend(){
@@ -9234,11 +9252,13 @@ function highlightSelectedWeekend(){
   dt.toISOString().slice(0,10)===selected?dt.getUTCDay():-1;
  const weekdays=['日','月','火','水','木','金','土'];
  $('autoSelectedDayLabel').textContent=weekday<0?'開催日を選択してください。':
-  '選択中：'+selected+'（'+weekdays[weekday]+'）';
- for(const [id,target,dayName] of [['autoSaturdayQuick',6,'土'],['autoSundayQuick',0,'日']]){
-  const button=$(id),targetDate=nearestJstWeekday(target);
+  '選択中：'+selected+'（'+weekdays[weekday]+'）'+(isNewYearClosed(selected)?'｜JRA開催なし':isNewYearRace(selected)?'｜JRA開催予定':'');
+ for(const [id,selectId,target] of [['autoSaturdayQuick','autoSaturday',6],['autoSundayQuick','autoSunday',0]]){
+  const button=$(id),targetDate=shortcutDay(target);
+  const dayName=weekdays[new Date(targetDate+'T12:00:00Z').getUTCDay()];
   button.dataset.selected=String(selected===targetDate);
   button.textContent=targetDate.slice(5).replace('-','/')+'（'+dayName+'）の予想を取得・表示（1回）';
+  $(selectId).textContent=targetDate.slice(5).replace('-','/')+'（'+dayName+'）を選ぶ';
  }
  const monday=nearestJstWeekday(1);
  const canMonday=CONFIRMED_MONDAY_RACEDAYS.has(monday);
@@ -9267,7 +9287,7 @@ function linkedOwnerDay(){
 }
 const initialLinkedDay=linkedOwnerDay();
 if(initialLinkedDay)followingToday=false;
-$('autoDay').value=initialLinkedDay||jstToday();
+$('autoDay').value=initialLinkedDay||forecastLandingDay(jstToday());
 updateSavedResultRaceOptions($('autoDay').value.replaceAll('-',''));
 highlightSelectedWeekend();
 showSavedWorkoutLocks($('autoDay').value.replaceAll('-',''));
@@ -9357,7 +9377,7 @@ function nearestJstWeekday(target){
  return date.toISOString().slice(0,10);
 }
 function chooseUpcomingJstDay(weekday){
- const selected=nearestJstWeekday(weekday),input=$('autoDay');
+ const selected=shortcutDay(weekday),input=$('autoDay');
  if(input.value!==selected){
   input.value=selected;
   input.onchange();
@@ -9405,7 +9425,14 @@ async function quickWeekendForecast(weekday,buttonId,label,daysBefore){
   $('autoStatus').textContent='JRDB照会中です。完了後に'+label+'の取得を押してください。追加照会はしていません。';
   return;
  }
- const selected=nearestJstWeekday(weekday);
+ const selected=shortcutDay(weekday);
+ if(isNewYearClosed(selected)){
+  $('autoStatus').textContent=selected+'｜JRA開催なし。追加JRDB照会0回。';return;
+ }
+ if(isNewYearRace(selected)){
+  label=selected==='2027-01-04'?'1月4日（月）':'1月5日（火）';
+  daysBefore=1; // Conservative: no earlier than the previous calendar day.
+ }
  if(weekday===1&&!CONFIRMED_MONDAY_RACEDAYS.has(selected)){
   $('autoStatus').textContent='月曜開催はJRA公表済みの日付だけ1タップ取得できます。追加のJRDB照会は0回。';
   return;
@@ -9415,7 +9442,7 @@ async function quickWeekendForecast(weekday,buttonId,label,daysBefore){
  const earliest=releaseDate.toISOString().slice(0,10);
  if(jstToday()<earliest){
   $('autoStatus').textContent=label+'のクイック取得は'+
-   (weekday===1?'金曜':'木曜')+'以降に利用できます。'+
+   (isNewYearRace(selected)?earliest:weekday===1?'金曜':'木曜')+'以降に利用できます。'+
    'JRDB配信前の可能性があるため今回は有料照会していません。';
   return;
  }
@@ -10283,6 +10310,10 @@ $('autoRun').onclick=async()=>{
  $('autoOfficialCardStatus').textContent='JRDB再分析後はJRA出馬表の候補をもう一度確認してください。';
  const button=$('autoRun');
  if(button.disabled)return;
+ if(isNewYearClosed($('autoDay').value)){
+  $('autoStatus').textContent=$('autoDay').value+'｜JRA開催なし。追加JRDB照会0回。';
+  return;
+ }
  const seq=++request,day=$('autoDay').value.replaceAll('-','');
  resetAdvanceProgramme();
  latestDisplayedReport=null;latestDisplayedDay='';latestExpiredDraftCount=0;clearAutomaticOffTimer();
@@ -13329,7 +13360,7 @@ function resumeOwnerDay(){
  if(document.visibilityState==='hidden')return;
  showSnapshotFreshness();
  if(!followingToday)return;
- const today=jstToday();
+ const today=forecastLandingDay(jstToday());
  if(today===$('autoDay').value){
   const day=today.replaceAll('-','');
   if(latestDisplayedReport&&latestDisplayedDay===day){
@@ -13478,6 +13509,18 @@ function showRecentlyFixedWithoutProvider(day,label){
 }
 function autoFetchOnRegularRaceDay(){
  const day=$('autoDay').value;
+ if(isNewYearClosed(day)){
+  $('autoStatus').textContent=day+'｜JRA開催なし。追加JRDB照会0回。';
+  $('autoMorningStatus').textContent='中央競馬の開催がない日です。予想作成・自動照会は行いません。';
+  return;
+ }
+ if(isNewYearRace(day)){
+  $('autoStatus').textContent=day+'｜JRA開催予定（公表済み）。JRDB配信・認証状況は未確認。自動照会0回。';
+  $('autoMorningStatus').textContent='開催予定とJRDB資料の取得成功は別です。正式10項目は未完成。';
+  $('autoHoldBreakdown').textContent='当日の資料は未取得。見送り内訳は未確認。';
+  $('autoOperationalNext').textContent='開催日の資料公開後、該当日の予想取得ボタンを押してください。';
+  return;
+ }
  // Paid auto reads are same-day ONLY; selected future days never trigger them.
  if(day!==jstToday()){
   $('autoStatus').textContent='【次の開催予定 '+day+'】JRDBの新しい予想はまだ取得していません。'+
