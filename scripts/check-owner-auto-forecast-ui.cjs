@@ -243,6 +243,22 @@ const js=fs.readFileSync('/tmp/keiba-owner-auto-forecast.js','utf8');
  assert.match(sensitivityPanel.children[1].textContent,/ハイ／JRDB予想ペース：スロー（仮説と異なる）/);
  assert.match(sensitivityPanel.children[3].textContent,/ハイ 6.80／平均 10.20／スロー 14.45｜差 7.65点/);
  assert.match(sensitivityPanel.children[2].textContent,/買い目には反映しません/);
+ const indexView=structuredClone(sensitivity);
+ indexView.automaticFactorScores.races[0].paceScenarioStudy.indexComparison={
+  version:'owner-pace-style-index-comparison-1',scenario:'slow',runnerCount:4,
+  sameSource:true,modelCalibrated:false,agreedPairs:6,disagreedPairs:0,tiedPairs:0,
+  horses:[11.9,11.05,10.2,9.35].map((v,i)=>({number:i+1,indexPoints:v}))
+ };
+ const comparison=findScenario(indexView).children.find(x=>x.className==='pace-index-comparison');
+ assert.ok(comparison);
+ assert.match(comparison.children[1].textContent,/一致 6組／不一致 0組／同点を含む 0組/);
+ assert.match(comparison.children[2].textContent,/脚質 14.45点／テン・上がり 11.90点/);
+ for(const mutate of [x=>x.scenario='fast',x=>x.agreedPairs=5,x=>x.sameSource=false,
+  x=>x.horses[0].indexPoints=12.9,x=>x.horses[0].number=2,x=>x.horses[0].rawIndex=31]){
+  const broken=structuredClone(indexView);mutate(broken.automaticFactorScores.races[0].paceScenarioStudy.indexComparison);
+  const panel=findScenario(broken);
+  assert.ok(panel);assert.equal(panel.children.some(x=>x.className==='pace-index-comparison'),false);
+ }
  const consensus=structuredClone(sensitivity);
  consensus.automaticFactorScores.races[0].paceScenarioStudy.providerScenario='fast';
  assert.match(findScenario(consensus).children[1].textContent,/仮説と一致/);
