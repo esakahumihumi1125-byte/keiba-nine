@@ -583,6 +583,42 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
    races:markRows.map(r=>({track:r.track,race:r.race,field:r.field,
      time:String(9+Math.floor((r.race-1)/2)).padStart(2,'0')+':'+((r.race-1)%2?'30':'00'),
      receivedAt:r.receivedAt,surface:'芝',distance:1600}))}};
+ // Watch actual programme coverage, not a fixed 36R assumption. A front
+ // report may miss a race or disagree on its coordinates; do not call that a lost email.
+ const watchRows=markRows.filter(r=>!(r.track==='東京'&&r.race===4)).map(r=>({
+  ...r,time:r.track==='京都'&&r.race===4?'10:31':plannedData.calendar.races.find(p=>p.track===r.track&&p.race===r.race).time
+ }));
+ const watchMark={...markData,reference:{...markData.reference,races:watchRows,raceCount:23,referenceCount:23,previewCount:23}};
+ const watchLive={available:false};
+ const watchView=boot(false,null,data(),null,watchLive,null,null,null,null,null,null,watchMark,plannedData,null,null,null,null,null,
+  '2026-11-07T01:24:00Z');
+ await tick();
+ const watchText=()=>watchView.$('fpDeliveryWatch').children.map(n=>n.textContent).join('\n');
+ assert.match(watchText(),/前情印（想確の発走前 18R）：確認 16R／未確認 1R：東京 4R／時刻・頭数相違 1R：京都 4R/);
+ assert.doesNotMatch(watchText(),/発走予定5分以内/,'six minutes is not the alert window');
+ const originalWatchWrites=watchView.writes.length;
+ watchView.poll();await tick();
+ assert.match(watchText(),/発走予定5分以内（受信番組） 2R｜直前参考あり 0R／直前参考未確認 1R：東京 4R／時刻・頭数相違で保留 1R：京都 4R/);
+ assert.match(watchText(),/画面内の確認 10:25/);
+ // A manual validated paddock memo can satisfy reference readiness, but says
+ // nothing about whether a JRDB mail was received.
+ watchLive.available=true;watchLive.notes={date:today,sourceKind:'owner-edited-live-brief',officialJraVerified:false,predictionReady:false,
+  races:[{track:'東京',race:4,time:'10:30',observedAt:'10:27',ground:'良',paddock:[2,4,5],note:'テスト'}]};
+ watchView.poll();await tick();
+ assert.match(watchText(),/直前参考未確認 1R：東京 4R/,'future observation does not clear watch');
+ watchView.poll();await tick();
+ assert.match(watchText(),/直前参考あり 1R／時刻・頭数相違で保留 1R：京都 4R/);
+ assert.doesNotMatch(watchText(),/直前参考未確認 1R：東京 4R/);
+ watchView.poll(3*60000);await tick();
+ assert.doesNotMatch(watchText(),/直前参考未確認 1R：東京 4R/,'exclude passed scheduled time');
+ assert.equal(watchView.writes.length,originalWatchWrites);
+ assert.equal(watchView.calls.filter(c=>c.options?.method==='POST').length,0);
+ watchMark.testHttpError=true;watchMark.testStatus=503;
+ watchView.poll();await tick();
+ assert.match(watchText(),/前情印：想確の発走前 .*現在の照合は未確認/,'failed refresh is not a confirmed missing delivery');
+ const watchOtherDay=boot(false,null,data(),null,null,null,'2026-11-08',null,null,null,null,watchMark,plannedData);
+ await tick();
+ assert.equal(watchOtherDay.$('fpDeliveryWatch').hidden,true,'no borrowing a different date');
  const stagedMark={...markData,testHttpError:true};
  const plannedView=boot(false,null,data(),null,null,null,null,null,null,null,null,stagedMark,plannedData);
  await tick();
@@ -698,6 +734,11 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.ok(finalCard.children.some(x=>x.className==='bet arc-stage-forecast'&&x.children[0].textContent==='3連単 フォーメーション'));
  assert.ok(finalCard.children.some(x=>x.children[0]?.textContent.includes('前日予想との比較')));
  assert.equal(finalView.writes.length,0);
+ finalView.poll(5*60000);await tick();
+ const finalWatch=finalView.$('fpDeliveryWatch').children.map(n=>n.textContent).join('\n');
+ assert.match(finalWatch,/発走予定5分以内（受信番組） 24R｜直前参考あり 1R／直前参考未確認 23R：東京 2R・3R/);
+ finalView.poll(5*60000);await tick();
+ assert.equal(finalView.$('fpDeliveryWatch').hidden,true,'no warnings once all scheduled times pass');
  // The paired HOT percentile is distinct from formal scores. Sort final
  // candidate display by the actual final indicator, keep formation intact.
  const directData={...finalData,stage:{...finalData.stage,final:finalData.stage.final.map(r=>({...r,
