@@ -7695,6 +7695,25 @@ function courseConditionLine(row){
   '｜同場・同回りの近い距離 '+show(row.sameVenueNear)+
   '｜その他の同芝ダート・±200m '+show(row.otherComparable);
 }
+// Optional grouped relative finish observations, kept separate from the
+// validated historical counts and never interpreted as course grades.
+function courseRelativeFinishLine(row){
+ const keys=['sameVenueExact','sameVenueNear','otherComparable'];
+ const extra=row.relativeFinish;
+ if(!extra||Object.keys(extra).length!==keys.length)return null;
+ for(const k of keys){
+  const g=extra[k];
+  if(!g||Object.keys(g).length!==2||!Number.isInteger(g.sampleCount)||
+     g.sampleCount<0||g.sampleCount>row[k].finishObserved||
+     (g.sampleCount<2?g.meanPercent!==null:
+      !Number.isFinite(g.meanPercent)||g.meanPercent<0||g.meanPercent>100))return null;
+ }
+ if(!keys.some(k=>extra[k].sampleCount>0))return null;
+ const show=k=>{const g=extra[k];return g.sampleCount+'走・'+
+  (g.meanPercent===null?'平均保留':g.meanPercent.toFixed(1)+'%');};
+ return '番組頭数基準の相対着順｜同場同距離 '+show(keys[0])+
+  '／同場近距離 '+show(keys[1])+'／その他 '+show(keys[2]);
+}
 function validateHistory(h){
  if(!h||h.version!=='bounded-history-1'||h.date!==historyDay||
     h.predictionReady!==false||h.goingSuitabilityAssessed!==false||
@@ -12568,7 +12587,12 @@ $('autoHistoryAudit').onclick=async()=>{
        '（過去4角の仮説・実際の展開は未予測、総合点と買い目には不反映）。','muted');
      panel.append(line);
      const finer=details.conditionBreakdown?.get(h.number);
-     if(finer)panel.append(dom('p',h.number+'番｜'+courseConditionLine(finer),'muted'));
+     if(finer){
+      panel.append(dom('p',h.number+'番｜'+courseConditionLine(finer),'muted'));
+      const relative=courseRelativeFinishLine(finer);
+      if(relative)panel.append(dom('p',h.number+'番｜'+relative+
+       '（高いほど上位。4〜18頭・着順確認済みの2走以上のみ平均。実出走頭数・取消・クラス未照合、適性点・勝率ではありません）','muted'));
+     }
     }
     card.append(panel);
    }else{

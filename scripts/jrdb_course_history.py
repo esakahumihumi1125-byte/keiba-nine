@@ -20,6 +20,33 @@ DISTANCE_WINDOW_METRES = 200
 COURSE_GROUPS = ("sameVenueExact", "sameVenueNear", "otherComparable")
 COURSE_GROUP_COUNTERS = tuple(group + suffix for group in COURSE_GROUPS
                               for suffix in ("Runs", "FinishObserved", "TopThree"))
+# Basis points of relative finishing position against the programme's
+# declared headcount, NOT confirmed starters, ability or probability.
+RELATIVE_FINISH_COUNTERS = tuple(group + suffix for group in COURSE_GROUPS
+                                 for suffix in ("RelativeFinishCount", "RelativeFinishSumBps"))
+
+
+def _relative_finish(stored_place, headcount):
+    # Ignore missing/invalid denominator, unknown finish and small fields.
+    # An impossible placing cannot silently contribute to the new measure.
+    if (type(headcount) is not int or not 4 <= headcount <= 18
+            or type(stored_place) is not int or not 1 <= stored_place <= headcount):
+        return None
+    return round(10000 * (headcount - stored_place) / (headcount - 1))
+
+
+def _relative_finish_summary(stats, groups):
+    """Optional owner-only mean; never use a missing observation as zero."""
+    result = {}
+    for group in COURSE_GROUPS:
+        count = stats.get(group + "RelativeFinishCount")
+        total = stats.get(group + "RelativeFinishSumBps")
+        if (type(count) is not int or not 0 <= count <= groups[group]["finishObserved"]
+                or type(total) is not int or not 0 <= total <= count * 10000):
+            return None
+        result[group] = {"sampleCount": count,
+                         "meanPercent": round(total / count / 100, 1) if count >= 2 else None}
+    return result
 
 
 def _historical_index(history, requested_date):
@@ -73,12 +100,18 @@ def build_course_history_observations(programme, entries, previous, historical, 
         if identity in observed:
             raise CoverageError("Duplicate previous-run record for one horse")
         old_seen = set()
+        # A JRA runner cannot run twice on the same date. Keep the new
+        # metric unavailable for ambiguous sequence data, even when older
+        # observation counts can still be displayed.
+        dates = [row.get(f"race_back_{i}_racedate") for i in range(1, 6)]
+        dates = [d for d in dates if not _missing_previous_date(d)]
+        ordered_history = all(a > b for a, b in zip(dates, dates[1:]))
         stats = {
             "datedRuns": 0, "linkedPastProgrammes": 0, "missingPastProgrammes": 0,
             "sameSurfaceRuns": 0, "nearDistanceRuns": 0, "sameTrackRuns": 0,
             "sameTurnRuns": 0, "sameSurfaceNearDistanceRuns": 0,
             "topThreeComparableRuns": 0,
-            **dict.fromkeys(COURSE_GROUP_COUNTERS, 0),
+            **dict.fromkeys(COURSE_GROUP_COUNTERS + RELATIVE_FINISH_COUNTERS, 0),
         }
         target = current[key]
         for i in range(1, 6):
@@ -138,6 +171,10 @@ def build_course_history_observations(programme, entries, previous, historical, 
                     stats[group + "FinishObserved"] += 1
                     if placing <= 3:
                         stats[group + "TopThree"] += 1
+                    relative = _relative_finish(placing, past.get("headcount"))
+                    if ordered_history and relative is not None:
+                        stats[group + "RelativeFinishCount"] += 1
+                        stats[group + "RelativeFinishSumBps"] += relative
         observed[identity] = stats
     if set(past_index) - referenced:
         raise CoverageError("Unexpected historical programme rows outside referenced history")
@@ -151,7 +188,7 @@ def build_course_history_observations(programme, entries, previous, historical, 
                 "sameSurfaceRuns": 0, "nearDistanceRuns": 0, "sameTrackRuns": 0,
                 "sameTurnRuns": 0, "sameSurfaceNearDistanceRuns": 0,
                 "topThreeComparableRuns": 0,
-                **dict.fromkeys(COURSE_GROUP_COUNTERS, 0),
+                **dict.fromkeys(COURSE_GROUP_COUNTERS + RELATIVE_FINISH_COUNTERS, 0),
             })
         all_races.append({
             "racekey": key, "track": race["track"], "race": race["race"],
@@ -262,7 +299,13 @@ def summarize_owner_course_condition_breakdown(observations, runner_history):
                     or stats["sameSurfaceNearDistanceRuns"] != h["comparableRuns"]
                     or stats["topThreeComparableRuns"] != h["comparableTopThreeRuns"]):
                 raise CoverageError("Course condition counts do not reconcile")
-            runners.append({"number": int(number), **groups})
+            runner = {"number": int(number), **groups}
+            relative = _relative_finish_summary(stats, groups)
+            if relative is not None:
+                # Only the grouped sample count/mean crosses this owner
+                # boundary. Do not send per-run finishing places/headcounts.
+                runner["relativeFinish"] = relative
+            runners.append(runner)
         output.append({"track": coord[0], "race": coord[1],
                        "runnerCount": len(runners), "runners": runners})
     if source:

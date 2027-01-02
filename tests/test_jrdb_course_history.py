@@ -123,6 +123,65 @@ class CourseHistoryTests(unittest.TestCase):
             with self.assertRaises(CoverageError):
                 summarize_owner_course_condition_breakdown(bad,history)
 
+    def test_relative_finish_uses_grouped_valid_headcounts_without_scoring(self):
+        p,e,z,h=fixture()
+        # 2nd of 4 versus 4th of 10: both are 2/3 of the way to first
+        # on the programme size scale. Keep them in the exact cohort.
+        h[0]["headcount"]=4
+        h[1].update(headcount=10,distance="1600")
+        rows=self.run_audit((p,e,z,h))
+        first=rows[0]["byNumber"]["01"]
+        self.assertEqual(first["sameVenueExactRelativeFinishCount"],2)
+        self.assertEqual(first["sameVenueExactRelativeFinishSumBps"],13334)
+        history={"version":"owner-runner-course-going-observation-2",
+                 "officialJraVerified":False,"gradeReady":False,"predictionReady":False,
+                 "raceCount":len(rows),"races":[
+                    {"track":r["track"],"race":r["race"],"runnerCount":len(r["byNumber"]),
+                     "runners":[{"number":int(n),"comparableRuns":v["sameSurfaceNearDistanceRuns"],
+                                 "comparableTopThreeRuns":v["topThreeComparableRuns"]}
+                                for n,v in r["byNumber"].items()]} for r in rows]}
+        before=copy.deepcopy((rows,history))
+        out=summarize_owner_course_condition_breakdown(rows,history)
+        x=out["races"][0]["runners"][0]
+        self.assertEqual(x["sameVenueExact"],{"runs":2,"finishObserved":2,"topThree":1})
+        self.assertEqual(x["relativeFinish"]["sameVenueExact"],{"sampleCount":2,"meanPercent":66.7})
+        self.assertEqual(x["relativeFinish"]["sameVenueNear"],{"sampleCount":0,"meanPercent":None})
+        self.assertEqual((rows,history),before)
+        self.assertNotIn("RelativeFinishSumBps",repr(out))
+        self.assertNotIn("headcount",repr(out))
+        self.assertFalse(out["changesExistingScores"])
+        for field,value in (("sameVenueExactRelativeFinishCount",3),
+                            ("sameVenueExactRelativeFinishSumBps",20001),
+                            ("sameVenueNearRelativeFinishSumBps",1)):
+            bad=copy.deepcopy(rows)
+            bad[0]["byNumber"]["01"][field]=value
+            y=summarize_owner_course_condition_breakdown(bad,history)["races"][0]["runners"][0]
+            self.assertNotIn("relativeFinish",y)
+            self.assertEqual(y["sameVenueExact"],x["sameVenueExact"])
+
+    def test_relative_finish_skips_missing_and_impossible_history(self):
+        for field in (None,3,True,"10",19,0):
+            p,e,z,h=fixture()
+            h[0]["headcount"]=field
+            h[1]["headcount"]=4
+            first=self.run_audit((p,e,z,h))[0]["byNumber"]["01"]
+            self.assertEqual(first["sameVenueExactRelativeFinishCount"],0)
+            self.assertEqual(first["sameVenueNearRelativeFinishCount"],1)
+            self.assertEqual(first["sameVenueNearRelativeFinishSumBps"],0)
+        p,e,z,h=fixture()
+        h[0]["headcount"]=4
+        h[1]["headcount"]=10
+        z[0]["race_back_1_order_of_finish"]=5
+        self.assertEqual(self.run_audit((p,e,z,h))[0]["byNumber"]["01"]
+                         ["sameVenueExactRelativeFinishCount"],0)
+        z[0]["race_back_1_order_of_finish"]=1
+        z[0]["race_back_2_racedate"]=z[0]["race_back_1_racedate"]
+        h[1]["racedate"]=h[0]["racedate"]
+        first=self.run_audit((p,e,z,h))[0]["byNumber"]["01"]
+        self.assertEqual(first["sameSurfaceNearDistanceRuns"],2)
+        self.assertEqual(first["sameVenueExactRelativeFinishCount"],0)
+        self.assertEqual(first["sameVenueNearRelativeFinishCount"],0)
+
     def test_only_redacted_aggregates_cross_boundary(self):
         report = summarize_course_history_observations(self.run_audit())
         row = report["races"][0]
