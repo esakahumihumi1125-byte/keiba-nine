@@ -9,7 +9,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from owner_factor_observation_receipts import FACTORS, WEIGHTS, VERSION, OWNER_FORMAL_POLICY_VERSION, _sign
-from owner_factor_outcome_review import issue_factor_outcomes, verify_factor_outcomes
+from owner_factor_outcome_review import issue_factor_outcomes, verify_factor_outcomes, verify_joint_days, JOINT_SCALE
+from owner_factor_observation_receipts import FactorCaptureError
 
 DAY = "20261219"
 SECRET = "synthetic-joint-daily-test-key-not-deployed"
@@ -76,6 +77,115 @@ class OwnerJointDailyTests(unittest.TestCase):
         none = issue_factor_outcomes(records, [], SECRET, DAY, now=NOW, source_read_count=0)
         self.assertEqual(none["factorJointDailyStudy"]["observedRaceCount"], 0)
         self.assertEqual(none["factorJointDailyStudy"]["pairResults"][0]["raceCount"], 0)
+
+    def test_joint_archive_distinct_days_exact_race_weights(self):
+        self.assertEqual(JOINT_SCALE, 12252240)
+        days = []
+        for day, count in (("20261219", 3), ("20261220", 4), ("20261226", 5)):
+            pre, rows = fixture()
+            date = day[:4] + "-" + day[4:6] + "-" + day[6:]
+            for row in pre:
+                s = row["snapshot"]
+                s["date"] = day
+                for key in ("capturedAt", "scheduledOffAt"):
+                    s[key] = date + s[key][10:]
+                row["signature"] = _sign(s, SECRET)
+            for row in rows:
+                row["racedate"] = day
+            # A different winner on the longest day: race-weighted, not day-weighted.
+            if count == 5:
+                for row in rows:
+                    if row["horse_number"] == "01":
+                        row["order_of_finish"] = "4"
+                    elif row["horse_number"] == "04":
+                        row["order_of_finish"] = "1"
+            report = issue_factor_outcomes(pre[:count], rows[:4*count], SECRET, day,
+                                           now=date+"T07:00:00Z", source_read_count=1)
+            self.assertFalse(report["factorJointDailyStudy"]["pairResults"][0]["ratesShown"])
+            receipt = report["factorJointDayReceipt"]
+            self.assertIsNotNone(receipt)
+            raw = json.dumps(receipt, ensure_ascii=False)
+            for sensitive in ("阪神", "horse_number", "horses", "order_of_finish", "runnerCount"):
+                self.assertNotIn(sensitive, raw)
+            days.append(receipt)
+        partial = verify_joint_days(days[:2], SECRET)
+        self.assertFalse(partial["pairResults"][0]["ratesShown"])
+        v = verify_joint_days(days, SECRET)
+        self.assertEqual((v["verifiedDayCount"], v["observedRaceCount"], v["providerCalls"]), (3,12,0))
+        p = v["pairResults"][0]
+        self.assertEqual((p["raceCount"], p["dayCount"]), (12,3))
+        self.assertTrue(p["ratesShown"])
+        self.assertAlmostEqual(p["groups"]["both"]["meanWin"], 7/12)
+        self.assertAlmostEqual(p["groups"]["neither"]["meanWin"], 5/12)
+        self.assertFalse(v["formalScoreReady"])
+        with self.assertRaises(FactorCaptureError):
+            verify_joint_days(days + [days[0]], SECRET)
+        bad = copy.deepcopy(days)
+        bad[0]["signature"] = "0"*64
+        with self.assertRaises(FactorCaptureError):
+            verify_joint_days(bad, SECRET)
+        bad = copy.deepcopy(days)
+        bad[0]["snapshot"]["pairResults"][0]["groups"]["both"]["winUnits"] -= 1
+        with self.assertRaises(FactorCaptureError):
+            verify_joint_days(bad, SECRET)
+        pre, rows = fixture()
+        before = issue_factor_outcomes(pre, rows, SECRET, DAY, now="2026-12-19T03:00:00Z", source_read_count=1)
+        self.assertIsNone(before["factorJointDayReceipt"])
+        no_source = issue_factor_outcomes(pre, [], SECRET, DAY, now=NOW, source_read_count=0)
+        self.assertIsNone(no_source["factorJointDayReceipt"])
+
+    def test_private_route_verifies_only_anonymous_days(self):
+        from test_private_service import SETTINGS, call
+        from private_service import create_app
+        from owner_factor_outcome_review import _joint_day_sign
+        pre, rows = fixture()
+        receipt = issue_factor_outcomes(pre, rows, SECRET, DAY, now=NOW, source_read_count=1)["factorJointDayReceipt"]
+        receipt["signature"] = _joint_day_sign(receipt["snapshot"], SETTINGS["KEIBA_OWNER_PASSWORD"])
+        app = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1"})
+        path = "/api/owner-factor-joint-archive-verify"
+        result = call(app, path, "POST", data={"records": [receipt]})
+        self.assertEqual(result["status"], "200 OK")
+        self.assertEqual(json.loads(result["body"])["providerCalls"], 0)
+        self.assertEqual(call(app, path, "POST", auth="", data={"records": [receipt]})["status"], "401 Unauthorized")
+        self.assertEqual(call(app, path, "POST", data={"records": [receipt, receipt]})["status"], "400 Bad Request")
+        self.assertEqual(call(app, path, "POST", data={"records": [receipt], "extra": True})["status"], "400 Bad Request")
+        self.assertEqual(call(create_app(SETTINGS), path, "POST", data={"records": [receipt]})["status"], "404 Not Found")
+
+    @unittest.skipUnless(shutil.which("node"), "Node needed for archive UI validation")
+    def test_archive_explicit_save_and_verified_render(self):
+        pre, rows = fixture()
+        report = issue_factor_outcomes(pre, rows, SECRET, DAY, now=NOW, source_read_count=1)
+        receipt = report["factorJointDayReceipt"]
+        verified = verify_joint_days([receipt], SECRET)
+        src = (Path(__file__).resolve().parents[1] / "scripts" / "owner_100yen_review_ui.py").read_text(encoding="utf8")
+        logic = src[src.index("const JOINT_DAY_KEY="):src.index("function checkedFactorJointDaily(")]
+        js = """
+const assert=require('node:assert/strict');
+const mem=new Map(),localStorage={getItem:k=>mem.get(k)??null,setItem:(k,v)=>mem.set(k,v)};
+const node=(tag,text)=>({tag,text,children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x}});
+const nodes=new Map(),$=k=>{if(!nodes.has(k))nodes.set(k,node(k,''));return nodes.get(k)},el=node;
+$('day').value='2026-12-19';
+const FACTOR_OUTCOME_NAMES=['調教','近走','コース距離','展開脚質','馬場'];
+const checkedFactorJointDaily=r=>r.factorJointDailyStudy;
+""" + "const FACTOR_OUTCOME_FACTORS=" + json.dumps(list(FACTORS)) + ";\n" + logic + """
+const report=""" + json.dumps(report, ensure_ascii=False) + ";\nconst verified=" + json.dumps(verified, ensure_ascii=False) + """;
+prepareJointDayArchive(report,new Map());
+assert.equal(mem.size,0,'candidate alone does not save');
+assert.equal($('factorJointDaySave').disabled,false);
+saveJointDayArchive();
+assert.equal(jointDayLocal().records.length,1);
+const raw=mem.get(JOINT_DAY_KEY);
+prepareJointDayArchive(report,new Map());
+assert.equal($('factorJointDaySave').disabled,true);
+saveJointDayArchive();
+assert.equal(mem.get(JOINT_DAY_KEY),raw);
+renderVerifiedJointDays(verified,jointDayLocal().snaps);
+assert.match($('factorJointArchiveStatus').textContent,/署名確認済 1日/);
+assert.match(JSON.stringify($('factorJointArchiveRows')),/割合は3群共通10R・3開催日以上まで保留/);
+verified.pairResults[0].groups.both.wins++;
+assert.throws(()=>renderVerifiedJointDays(verified,jointDayLocal().snaps));
+"""
+        subprocess.run(["node", "-e", js], check=True, text=True, capture_output=True)
 
     @unittest.skipUnless(shutil.which("node"), "Node needed for browser report validation")
     def test_browser_checks_real_aggregate_and_rejects_tampering(self):

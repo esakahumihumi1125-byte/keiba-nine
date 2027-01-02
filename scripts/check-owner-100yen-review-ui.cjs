@@ -127,7 +127,8 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   constructor(...args){super(...(args.length?args:[clockISO]));}
   static now(){return Date.parse(clockISO);}
  }:Date;
- const context={document,localStorage,location:{search:query},fetch,
+ const window={addEventListener(type,callback){assert.ok(['storage','focus','pageshow'].includes(type));assert.equal(typeof callback,'function');}};
+ const context={document,window,localStorage,location:{search:query},fetch,
    Date:TestDate,TextEncoder,Intl,JSON,Number,Object,Array,String,RegExp,Set,Map,Error,Promise};
  vm.runInNewContext(js,context);
  return {get,requests,storage,delay:p=>{pending=p}};
@@ -136,6 +137,10 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
  const signedEmpty=boot('?date=2026-12-06');
  await new Promise(r=>setImmediate(r));
  const initialRequests=signedEmpty.requests.length;
+ assert.equal(signedEmpty.get('factorJointDaySave').disabled,true);
+ assert.equal(signedEmpty.get('factorJointArchiveVerify').disabled,true);
+ await signedEmpty.get('factorJointArchiveVerify').onclick();
+ assert.equal(signedEmpty.requests.length,initialRequests);
  await signedEmpty.get('drawCalibrationVerify').onclick();
  assert.match(signedEmpty.get('drawCalibrationStatus').textContent,/照合済みの枠・斤量研究記録がありません/);
  assert.equal(signedEmpty.requests.length,initialRequests);

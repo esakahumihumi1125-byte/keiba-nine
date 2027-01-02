@@ -498,10 +498,14 @@ def verify_contribution_days(records, secret):
 
 
 # Current admitted result read only: pairwise high-grade group counts.
-# Never persist this report or include identities, finish order, raw records or odds.
+# The current report stays ephemeral; only a separate anonymous day receipt may be saved by explicit choice.
 JOINT_PAIRS = ((0, 1), (2, 3), (3, 4))
 JOINT_GROUPS = ("both", "one", "neither")
 JOINT_MIN_RACES = 10
+JOINT_MIN_DAYS = 3
+JOINT_SCALE = 12252240  # lcm(1..18), exact per-race fractions
+JOINT_DAY_VERSION = 'owner-factor-joint-day-1'
+JOINT_DAY_DOMAIN = b'ARC-RACE/owner-factor-joint-day/v1'
 
 
 def _joint_accumulator():
@@ -509,7 +513,7 @@ def _joint_accumulator():
         "gradeHoldCount": 0, "groupHoldCount": 0, "raceCount": 0,
         "overlap": dict.fromkeys(("both", "left", "right", "neither"), 0),
         "groups": {g: {"heads": 0, "wins": 0, "top3": 0,
-                       "winSum": 0., "top3Sum": 0.} for g in JOINT_GROUPS},
+                       "winSum": 0., "top3Sum": 0., "winUnits": 0, "top3Units": 0} for g in JOINT_GROUPS},
     } for _ in JOINT_PAIRS]
 
 
@@ -544,6 +548,8 @@ def _accumulate_joint(acc, original, finish):
                 group[field] += count
             group["winSum"] += cell["wins"] / cell["heads"]
             group["top3Sum"] += cell["top3"] / cell["heads"]
+            group["winUnits"] += cell["wins"] * JOINT_SCALE // cell["heads"]
+            group["top3Units"] += cell["top3"] * JOINT_SCALE // cell["heads"]
 
 
 def _joint_report(acc, observed_count):
@@ -567,6 +573,116 @@ def _joint_report(acc, observed_count):
             "pairResults": results, "sameRaceSample": True, "equalRaceWeight": True,
             "researchOnly": True, "officialJraVerified": False, "formalScoreReady": False,
             "actualPurchase": False, "additionalProviderReads": 0, "stored": False}
+
+
+def _joint_day_sign(snap, secret):
+    if type(secret) is not str or len(secret) < 16:
+        raise FactorCaptureError("Signing key unavailable")
+    key = hmac.new(secret.encode(), JOINT_DAY_DOMAIN, hashlib.sha256).digest()
+    raw = json.dumps(snap, sort_keys=True, ensure_ascii=False,
+                     allow_nan=False, separators=(",", ":")).encode()
+    return hmac.new(key, raw, hashlib.sha256).hexdigest()
+
+
+_JOINT_DAY_FLAGS = {"version": JOINT_DAY_VERSION, "policyVersion": OWNER_FORMAL_POLICY_VERSION,
+                    "unitScale": JOINT_SCALE, "researchOnly": True,
+                    "officialJraVerified": False, "formalScoreReady": False,
+                    "actualPurchase": False, "additionalProviderReads": 0,
+                    "sourceKind": SOURCE}
+_JOINT_FIELDS = ("heads", "wins", "top3", "winUnits", "top3Units")
+
+
+def _validate_joint_day(s):
+    def require(ok):
+        if not ok:
+            raise FactorCaptureError("Invalid joint day")
+    require(type(s) is dict and set(s) == set(_JOINT_DAY_FLAGS) | {
+        "date", "requestedRaceCount", "observedRaceCount", "pendingRaceCount", "pairResults"})
+    require(all(type(s[k]) is type(v) and s[k] == v for k, v in _JOINT_DAY_FLAGS.items()))
+    _day(s["date"])
+    req, obs, pending = (s[k] for k in ("requestedRaceCount", "observedRaceCount", "pendingRaceCount"))
+    require(all(type(x) is int for x in (req, obs, pending)) and
+            1 <= obs <= req <= 36 and pending == req - obs)
+    require(type(s["pairResults"]) is list and len(s["pairResults"]) == len(JOINT_PAIRS))
+    for idx, p in zip(JOINT_PAIRS, s["pairResults"]):
+        require(type(p) is dict and set(p) == {"factorKeys", "raceCount",
+                "gradeHoldCount", "groupHoldCount", "groups"})
+        require(p["factorKeys"] == [FACTORS[i] for i in idx])
+        n, grade, hold = (p[k] for k in ("raceCount", "gradeHoldCount", "groupHoldCount"))
+        require(all(type(x) is int and 0 <= x <= obs for x in (n, grade, hold)) and n+grade+hold == obs)
+        require(type(p["groups"]) is dict and set(p["groups"]) == set(JOINT_GROUPS))
+        for g in p["groups"].values():
+            require(type(g) is dict and set(g) == set(_JOINT_FIELDS)
+                    and all(type(v) is int and v >= 0 for v in g.values()))
+            h, w, t, wu, tu = (g[k] for k in _JOINT_FIELDS)
+            require(n <= h <= 18*n and w <= n and w <= t <= min(h, 3*n)
+                    and 0 <= wu <= tu <= n*JOINT_SCALE
+                    and w*JOINT_SCALE <= 18*wu <= 18*w*JOINT_SCALE
+                    and t*JOINT_SCALE <= 18*tu <= 18*t*JOINT_SCALE)
+        require(sum(g["wins"] for g in p["groups"].values()) == n
+                and sum(g["top3"] for g in p["groups"].values()) == 3*n
+                and 3*n <= sum(g["heads"] for g in p["groups"].values()) <= 18*n)
+    require(any(p["raceCount"] for p in s["pairResults"]))
+    return s["date"]
+
+
+def _issue_joint_day(acc, day, requested, observed, pending, secret, source_read_count):
+    if source_read_count != 1 or not observed or pending["beforeOff"] or not any(p["raceCount"] for p in acc):
+        return None
+    snap = {**_JOINT_DAY_FLAGS, "date": day, "requestedRaceCount": requested,
+            "observedRaceCount": observed, "pendingRaceCount": requested-observed,
+            "pairResults": [{"factorKeys": [FACTORS[i] for i in idx],
+                **{k: p[k] for k in ("raceCount", "gradeHoldCount", "groupHoldCount")},
+                "groups": {g: {k: v[k] for k in _JOINT_FIELDS} for g, v in p["groups"].items()}}
+                for idx, p in zip(JOINT_PAIRS, acc)]}
+    _validate_joint_day(snap)
+    return {"snapshot": snap, "signature": _joint_day_sign(snap, secret)}
+
+
+def verify_joint_days(records, secret):
+    # Only anonymous day receipts; distinct dates and race-equal aggregation.
+    if type(records) is not list or not 1 <= len(records) <= 180:
+        raise FactorCaptureError("Invalid joint day collection")
+    seen, requested, observed = set(), 0, 0
+    totals, days = _joint_accumulator(), [0]*len(JOINT_PAIRS)
+    for row in records:
+        if type(row) is not dict or set(row) != {"snapshot", "signature"}:
+            raise FactorCaptureError("Invalid joint day receipt")
+        snap, sig = row["snapshot"], row["signature"]
+        day = _validate_joint_day(snap)
+        if (day in seen or type(sig) is not str or not re.fullmatch(r"[a-f0-9]{64}", sig)
+                or not hmac.compare_digest(sig, _joint_day_sign(snap, secret))):
+            raise FactorCaptureError("Invalid or duplicate joint day")
+        seen.add(day)
+        requested += snap["requestedRaceCount"]
+        observed += snap["observedRaceCount"]
+        for i, p in enumerate(snap["pairResults"]):
+            target = totals[i]
+            days[i] += int(p["raceCount"] > 0)
+            for k in ("raceCount", "gradeHoldCount", "groupHoldCount"):
+                target[k] += p[k]
+            for g in JOINT_GROUPS:
+                for k in _JOINT_FIELDS:
+                    target["groups"][g][k] += p["groups"][g][k]
+    pairs = []
+    for i, (idx, p) in enumerate(zip(JOINT_PAIRS, totals)):
+        n = p["raceCount"]
+        show = n >= JOINT_MIN_RACES and days[i] >= JOINT_MIN_DAYS
+        pairs.append({"factorKeys": [FACTORS[j] for j in idx],
+            **{k: p[k] for k in ("raceCount", "gradeHoldCount", "groupHoldCount")},
+            "dayCount": days[i], "ratesShown": show,
+            "groups": {g: {"heads": v["heads"], "wins": v["wins"], "top3": v["top3"],
+                       "meanWin": round(v["winUnits"]/(JOINT_SCALE*n), 8) if show else None,
+                       "meanTop3": round(v["top3Units"]/(JOINT_SCALE*n), 8) if show else None}
+                       for g, v in p["groups"].items()}})
+    return {"version": "owner-factor-joint-archive-verify-1",
+            "policyVersion": OWNER_FORMAL_POLICY_VERSION, "verifiedDayCount": len(seen),
+            "periodStart": min(seen), "periodEnd": max(seen), "requestedRaceCount": requested,
+            "observedRaceCount": observed, "pendingRaceCount": requested-observed,
+            "pairResults": pairs, "minRaces": JOINT_MIN_RACES, "minDays": JOINT_MIN_DAYS,
+            "sameRaceSample": True, "equalRaceWeight": True, "researchOnly": True,
+            "officialJraVerified": False, "formalScoreReady": False, "actualPurchase": False,
+            "providerCalls": 0, "changesExistingReceipts": False}
 
 
 def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count, course_context_receipts=None):
@@ -632,6 +748,7 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
         "pendingReasonCounts":pending,
         "factorContributionStudy":_contribution_report(contribution, len(observations)),
         "factorJointDailyStudy":_joint_report(joint, len(observations)),
+        "factorJointDayReceipt":_issue_joint_day(joint, day, len(originals), len(observations), pending, secret, source_read_count),
         "factorContributionDayReceipt":_issue_contribution_day(
             contribution, day, len(originals), len(observations), pending, secret, context_acc),
         "receipts": observations, "researchOnly":True, "officialJraVerified":False,
