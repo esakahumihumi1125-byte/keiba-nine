@@ -540,6 +540,26 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       assert.match(await page.locator('#arcMailRows').textContent(),/上位3頭中 3頭捕捉/);
       assert.match(await page.locator('#arcMailRows').textContent(),/候補外の注目馬：7番/);
       assert.equal(await page.locator('#arcMailRows tbody tr').count(),2);
+      await page.locator('#arcMailDetails summary').click();
+      const rowFilter=page.locator('#arcMailRaceFilter');
+      const visibleReferenceRaces=page.locator('#arcMailRows tbody tr:not([hidden])');
+      assert.equal(await visibleReferenceRaces.count(),2);
+      assert.match(await page.locator('#arcMailRaceStatus').textContent(),/JRA結果ページ.*2\/2R.*確認済み固定記録/);
+      assert.equal(await visibleReferenceRaces.first().locator('a').getAttribute('href'),'/owner-preday-forecast?date='+selectedDay+'&track='+encodeURIComponent('阪神')+'&race=1');
+      await page.evaluate(()=>{window.filterReads=0;const original=window.fetch;window.fetch=(...args)=>{window.filterReads++;return original(...args);};});
+      for(const [value,race] of [['pending',2],['result_pending',2],['missing',2],['miss',1],['paired',1]]){
+        await rowFilter.selectOption(value);
+        assert.equal(await visibleReferenceRaces.count(),1);
+        assert.match(await visibleReferenceRaces.first().locator('td').first().textContent(),new RegExp('阪神'+race+'R'));
+        assert.match(await page.locator('#arcMailRaceStatus').textContent(),/1\/2R/);
+      }
+      await rowFilter.selectOption('refund_pending');
+      assert.equal(await visibleReferenceRaces.count(),0);
+      assert.match(await page.locator('#arcMailRaceStatus').textContent(),/0\/2R/);
+      await rowFilter.selectOption('all');
+      assert.equal(await visibleReferenceRaces.count(),2);
+      assert.equal(await page.evaluate(()=>window.filterReads),0,'race filtering requires no network requests');
+      assert.ok(await rowFilter.evaluate(n=>n.getBoundingClientRect().height>=44));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
       assert.equal(await page.locator('#arcReferenceHero').isVisible(),false,'verified formal ledger takes priority');
       assert.equal(await page.locator('#arcOfficialHero').isVisible(),true);
@@ -655,6 +675,7 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.locator('#arcStageTransitionFilter').selectOption('lost');
       const stageDay=new Date(Date.parse(olderDay)-86400000).toISOString().slice(5,10).replace('-','/');
       assert.equal(await page.locator('#arcStageTransitionRows strong').textContent(),stageDay+' 阪神1R');
+      assert.equal(await page.locator('#arcStageTransitionRows a').getAttribute('href'),'/owner-preday-forecast?date='+new Date(Date.parse(olderDay)-86400000).toISOString().slice(0,10)+'&track='+encodeURIComponent('阪神')+'&race=1');
       assert.match(await page.locator('#arcStageTransitionRows').textContent(),/前情：的中 → 直前：1着候補漏れ.*前情 可変案／直前 可変案/);
       await page.locator('#arcStageTransitionMethod').selectOption('jrdb');
       await page.locator('#arcStageTransitionFilter').selectOption('gained');
@@ -668,6 +689,7 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.locator('#arcFailureFilter').selectOption('original_only');
       const expectedDay=new Date(Date.parse(olderDay)-86400000).toISOString().slice(5,10).replace('-','/');
       assert.equal(await page.locator('#arcFailureDetailRows strong').textContent(),expectedDay+' 阪神1R');
+      assert.equal(await page.locator('#arcFailureDetailRows a').getAttribute('href'),'/owner-preday-forecast?date='+new Date(Date.parse(olderDay)-86400000).toISOString().slice(0,10)+'&track='+encodeURIComponent('阪神')+'&race=1');
       assert.match(await page.locator('#arcFailureDetailRows').textContent(),/JRDB：的中 → ARC：1着候補漏れ（可変案）/);
       await page.locator('#arcFailureStage').selectOption('preday');
       await page.locator('#arcFailureFilter').selectOption('unclassified');
