@@ -272,6 +272,27 @@ class OwnerJointDailyTests(unittest.TestCase):
         with self.assertRaises(FactorCaptureError):
             verify_joint_days(invalid,SECRET)
         self.assertEqual(verified["providerCalls"],0)
+        if shutil.which("node"):
+            src=(Path(__file__).resolve().parents[1]/"scripts"/"owner_100yen_review_ui.py").read_text(encoding="utf8")
+            logic=src[src.index("const JOINT_DAY_KEY="):src.index("function checkedFactorJointDaily(")]
+            harness="""
+const assert=require('node:assert/strict');
+const fixture=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const node=(tag,text)=>({tag,text,children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x}});
+const nodes=new Map(),$=k=>{if(!nodes.has(k))nodes.set(k,node(k,''));return nodes.get(k)},el=node;
+const FACTOR_OUTCOME_NAMES=['調教','近走','コース距離','展開脚質','馬場'];
+"""+"const FACTOR_OUTCOME_FACTORS="+json.dumps(list(FACTORS))+";\n"+logic+"""
+const snapshots=fixture.days.map(jointDaySnapshot);
+renderVerifiedJointDays(fixture.report,snapshots);
+const output=JSON.stringify($('factorJointArchiveRows'));
+assert.match(output,/出走頭数：確認 18R／保留 0R／旧形式 12R/);
+assert.match(output,/番組クラス（明記のみ）：確認 15R／保留 3R／旧形式 12R/);
+assert.match(output,/1勝クラス｜12R／3日/);
+const bad=structuredClone(fixture.report);bad.contextStudy.pairResults[0].dimensions[4].olderFormatRaceCount--;
+assert.throws(()=>renderVerifiedJointDays(bad,snapshots));
+"""
+            subprocess.run(["node","-e",harness],input=json.dumps({"days":days,"report":verified},ensure_ascii=False),
+                           text=True,check=True,capture_output=True)
 
     def test_private_route_verifies_only_anonymous_days(self):
         from test_private_service import SETTINGS, call
