@@ -3966,7 +3966,7 @@ def create_app(settings=None):
                 if 'sevenFactorCoverage' in report:
                     try:
                         report['factorObservationReceipts'] = issue_factor_captures(
-                            report, signing_secret, final_prestart_checked_at)
+                            report, signing_secret, final_prestart_checked_at, programme=programme)
                     except (FactorCaptureError, CoverageError, ValueError,
                             TypeError, KeyError, ArithmeticError):
                         logging.warning('KEIBA_FACTOR_OBSERVATIONS=unavailable')

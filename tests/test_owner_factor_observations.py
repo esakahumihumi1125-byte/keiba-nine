@@ -43,6 +43,39 @@ class FactorObservationTests(unittest.TestCase):
         self.assertFalse(snap["officialJraVerified"])
         self.assertFalse(snap["actualPurchase"])
 
+    def test_explicit_class_capture_only_same_programme(self):
+        from owner_factor_observation_receipts import explicit_programme_class, CLASS_VERSION, VERSION
+        for name, expected in (
+            ("３歳未勝利", "未勝利"), ("サラ系3歳以上1勝クラス", "1勝クラス"),
+            ("特別競走（GⅠ）", "G1"), ("記念（GIII）", "G3"),
+            ("3歳以上オープン", "オープン"), ("リステッド", "L"),
+            ("名称だけの特別競走", None), ("未勝利に見える競走", None),
+            ("障害3歳未勝利", None), ("3歳未勝利・1勝クラス", None),
+            ("G1っぽいレース", None), (None, None),
+        ):
+            self.assertEqual(explicit_programme_class(name), expected)
+        report = self.report()
+        r = report["races"][0]
+        programme = [{"racedate": report["date"], "track": r["track"], "race": r["race"],
+                      "race_name": "３歳未勝利", "surface":"芝", "post_time":r["postTime"], "headcount":4}]
+        before = deepcopy(programme)
+        capture = issue_factor_captures(report, SECRET, BEFORE, programme=programme)[0]
+        self.assertEqual(programme, before)
+        self.assertEqual(capture["snapshot"]["version"], CLASS_VERSION)
+        self.assertEqual(capture["snapshot"]["raceClass"], "未勝利")
+        self.assertNotIn("race_name", capture["snapshot"])
+        self.assertEqual(verify_factor_captures([capture], SECRET, report["date"])[0]["raceClass"],"未勝利")
+        altered = deepcopy(capture); altered["snapshot"]["raceClass"] = "G1"
+        with self.assertRaises(FactorCaptureError):
+            verify_factor_captures([altered], SECRET, report["date"])
+        for rows in (programme+programme, [{**programme[0],"post_time":"12:05"}],
+                     [{**programme[0],"race_name":"名称だけの特別競走"}],
+                     [{**programme[0],"headcount":3}], [{**programme[0],"surface":"障害"}]):
+            held = issue_factor_captures(report, SECRET, BEFORE, programme=rows)[0]
+            self.assertEqual(held["snapshot"]["version"],VERSION)
+            self.assertNotIn("raceClass",held["snapshot"])
+        self.assertEqual(issue_factor_captures(report,SECRET,OFF,programme=programme),[])
+
     def test_no_capture_at_or_after_off_or_on_old_day(self):
         self.assertEqual(issue_factor_captures(self.report(), SECRET, OFF), [])
         late = datetime.fromisoformat("2099-01-02T09:00:00+09:00")
@@ -77,8 +110,11 @@ class FactorObservationTests(unittest.TestCase):
         report["factorObservationReceipts"] = issue_factor_captures(report, SECRET, BEFORE)
         report["factorObservationReceiptCount"] = 1
         new = deepcopy(report)
+        r = new["races"][0]
+        programme = [{"racedate":new["date"], "track":r["track"],"race":r["race"],
+                      "race_name":"3歳未勝利","surface":"芝","post_time":r["postTime"],"headcount":4}]
         new["factorObservationReceipts"] = issue_factor_captures(
-            new, SECRET, datetime.fromisoformat("2099-01-01T10:00:00+09:00"))
+            new, SECRET, datetime.fromisoformat("2099-01-01T10:00:00+09:00"), programme=programme)
         src = (Path(__file__).resolve().parents[1] / "scripts" /
                "owner_auto_forecast_ui.py").read_text(encoding="utf-8")
         code = src[src.index("const FACTOR_OBS_STORAGE="):
@@ -95,6 +131,9 @@ const first=localStorage.getItem(FACTOR_OBS_STORAGE);
 assert.ok(first);
 assert.equal(savedFactorObservations('20990101').selected.length,1);
 assert.equal(savedFactorObservations('20990102').selected.length,0);
+assert.equal(validateFactorObservation(reports[1].factorObservationReceipts[0]).raceClass,'未勝利');
+const badClass=structuredClone(reports[1].factorObservationReceipts[0]);badClass.snapshot.raceClass='架空';
+assert.throws(()=>validateFactorObservation(badClass));
 saveFactorObservations(reports[1],'20990101');
 assert.equal(localStorage.getItem(FACTOR_OBS_STORAGE),first);
 const bad=structuredClone(reports[1]);

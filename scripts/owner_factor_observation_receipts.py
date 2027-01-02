@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import json
 import re
+import unicodedata
 
 from evaluation_policy import OWNER_FORMAL_FACTORS, OWNER_FORMAL_POLICY_VERSION
 from jrdb_coverage import CoverageError
@@ -17,8 +18,11 @@ from owner_seven_factor_coverage import (
     seven_factor_research_coverage, CORE, OPTIONAL, MISSING_MODEL, GRADES,
 )
 
-VERSION = "owner-factor-observation-lock-1"
+VERSION = "owner-factor-observation-lock-1"  # original immutable receipt
+CLASS_VERSION = "owner-factor-observation-lock-2"
 DOMAIN = b"ARC-RACE/owner-factor-observation/v1"
+CLASS_DOMAIN = b"ARC-RACE/owner-factor-observation/v2"
+RACE_CLASSES = ("新馬", "未勝利", "1勝クラス", "2勝クラス", "3勝クラス", "オープン", "L", "G3", "G2", "G1")
 JST = timezone(timedelta(hours=9))
 FACTORS = tuple(OWNER_FORMAL_FACTORS)
 WEIGHTS = OWNER_FORMAL_FACTORS
@@ -56,14 +60,19 @@ def _stamp(value):
 def _sign(snapshot, secret):
     if not isinstance(secret, str) or len(secret) < 16:
         raise FactorCaptureError("Signing key unavailable")
-    key = hmac.new(secret.encode("utf-8"), DOMAIN, hashlib.sha256).digest()
+    domain = CLASS_DOMAIN if type(snapshot) is dict and snapshot.get("version") == CLASS_VERSION else DOMAIN
+    key = hmac.new(secret.encode("utf-8"), domain, hashlib.sha256).digest()
     raw = json.dumps(snapshot, sort_keys=True, ensure_ascii=False,
                      allow_nan=False, separators=(",", ":")).encode()
     return hmac.new(key, raw, hashlib.sha256).hexdigest()
 
 
 def _validate(s):
-    if (type(s) is not dict or set(s) != FIELDS or s["version"] != VERSION
+    if type(s) is not dict or s.get("version") not in (VERSION, CLASS_VERSION):
+        raise FactorCaptureError("Unexpected observation version")
+    class_capture = s["version"] == CLASS_VERSION
+    if (set(s) != FIELDS | ({"raceClass"} if class_capture else set())
+            or (class_capture and s["raceClass"] not in RACE_CLASSES)
             or s["policyVersion"] != OWNER_FORMAL_POLICY_VERSION
             or s["factorKeys"] != list(FACTORS)
             or s["sourceKind"] != "same-request-seven-factor-research"
@@ -109,7 +118,43 @@ def _validate(s):
     return s["date"], s["track"], s["race"]
 
 
-def issue_factor_captures(report, secret, now):
+def explicit_programme_class(name):
+    """Conservative fixed labels from the already fetched /tra name only.
+    Do not infer class from a named race, race number, age, history or result.
+    The label is provisional JRDB programme evidence, not JRA verification.
+    """
+    if type(name) is not str or len(name) > 100:
+        return None
+    name = re.sub(r"\s+", "", unicodedata.normalize("NFKC", name))
+    match = re.fullmatch(r"(?:サラ系)?(?:(?:2歳|3歳|4歳)(?:以上)?)?(新馬|未勝利|[123]勝クラス|オープン|OP|リステッド|L|G[123]|GIII|GII|GI)", name)
+    if match is None:
+        # Named special races count only when an explicit grade is appended in
+        # parentheses. No lookup by the name and no substring classification.
+        match = re.fullmatch(r"[^()]+\((G[123]|GIII|GII|GI|L|リステッド|OP|オープン)\)", name)
+    if match is None:
+        return None
+    label = {"OP":"オープン","リステッド":"L","GI":"G1","GII":"G2","GIII":"G3"}.get(match[1], match[1])
+    return label if label in RACE_CLASSES else None
+
+
+def _programme_class_index(programme, day):
+    if type(programme) is not list or len(programme) > MAX_RACES:
+        return {}
+    index, duplicate = {}, set()
+    for row in programme:
+        if type(row) is not dict or row.get("racedate") != day:
+            continue
+        track, race = row.get("track"), row.get("race")
+        if type(track) is not str or track not in TRACKS or type(race) is not int or not 1 <= race <= 12:
+            continue
+        coord = track, race
+        if coord in index:
+            duplicate.add(coord)
+        index[coord] = row
+    return {k: v for k, v in index.items() if k not in duplicate}
+
+
+def issue_factor_captures(report, secret, now, *, programme=None):
     """Only called with the freshly generated private server report."""
     now = _stamp(now)
     if (type(report) is not dict or not isinstance(report.get("races"), list)
@@ -126,6 +171,7 @@ def issue_factor_captures(report, secret, now):
     ten = {(r["track"],r["race"]):r for r in report["tenFactorPreview"]["races"]}
     extra = {(r["track"],r["race"]):r for r in report["automaticFactorScores"]["races"]}
     receipts = []
+    class_index = _programme_class_index(programme, report["date"])
     for r in coverage["races"]:
         if r["status"] not in ("partial","partial_held"):
             continue
@@ -166,6 +212,14 @@ def issue_factor_captures(report, secret, now):
             "factorKeys":list(FACTORS),"runnerCount":len(horses),"horses":horses,
             "researchOnly":True,"formalScoreReady":False,"officialJraVerified":False,
             "actualPurchase":False}
+        prog = class_index.get(coord)
+        if (prog is not None and prog.get("post_time") == post
+                and prog.get("surface") in ("芝","ダート")
+                and type(prog.get("headcount")) is int
+                and len(horses) <= prog["headcount"] <= 18):
+            label = explicit_programme_class(prog.get("race_name"))
+            if label is not None:
+                snap.update(version=CLASS_VERSION, raceClass=label)
         _validate(snap)
         receipts.append({"snapshot":snap,"signature":_sign(snap,secret)})
     return receipts
