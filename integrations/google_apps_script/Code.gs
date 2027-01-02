@@ -1050,14 +1050,18 @@ function doPost(e) {
     if (!['read', 'preday_calendar', 'preday_mark_reference', 'sokaku_calendar', 'wakusoku_reference', 'stage_forecasts', 'archive_read', 'archive_write', 'mail_result_review', 'allocation_readiness'].includes(body.action))
       throw new Error('Unauthorized');
     if (body.action === 'allocation_readiness') {
-      // Authenticated version/opt-in check only: do not read Gmail, Sheets,
-      // archive rows, trigger state, or modify any property.
+      // Authenticated capability and existing successful mail-poll timestamp.
+      // Do not read Gmail, Sheets, archive rows, trigger state, or modify any property.
       if(Object.keys(body).sort().join(',')!=='action,token')throw new Error('Bad capability request');
       check='allocation_readiness';
+      const lastCheck=properties.getProperty('KEIBA_MAIL_LAST_CHECK');
+      // Only the fixed minute timestamp already recorded by syncKeibaMail.
+      const mailLastCheck=typeof lastCheck==='string'&&/^20\d{2}-\d{2}-\d{2} (?:09|1[0-6]):[0-5]\d$/.test(lastCheck)?lastCheck:null;
       return ContentService.createTextOutput(JSON.stringify({
         ok:true,schema:'arc-allocation-readiness-v1',
         allocationVersion:'arc-same-budget-allocation-1',
         resultMailEnabled:properties.getProperty('ARC_MAIL_RESULT_REVIEW_ENABLED')==='1',
+        mailLastCheck:mailLastCheck,
         gmailReads:0,archiveReads:0,writes:0
       })).setMimeType(ContentService.MimeType.JSON);
     }
