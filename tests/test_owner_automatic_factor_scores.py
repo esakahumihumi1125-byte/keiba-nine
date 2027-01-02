@@ -466,6 +466,52 @@ class AutomaticFactorTests(unittest.TestCase):
             self.assertEqual([v[scenario+'Points'] for v in study['horses']],
                              [h['factors']['pace']['points'] for h in result['horses']])
 
+    def test_pace_index_comparison_uses_same_scenario_and_preserves_primary(self):
+        data = fixture()
+        original = self.score(data)['races'][0]['horses']
+        for i, entry in enumerate(data[1], 1):
+            entry.update(est_pace='H', est_ten_index_rank=str(i), est_agari_index_rank=str(5-i))
+        for code, scenario, points, pair_counts in (
+                ('H', 'fast', [9.35, 10.2, 11.05, 11.9], (5,1,0)),
+                ('S', 'slow', [11.9, 11.05, 10.2, 9.35], (6,0,0)),
+                ('M', 'balanced', [11.475]*4, (0,0,6))):
+            for entry in data[1]:
+                entry['est_pace'] = code
+            before = copy.deepcopy(data)
+            result = self.score(data)['races'][0]
+            self.assertEqual(result['horses'], original)
+            study = result['paceScenarioStudy']['indexComparison']
+            self.assertEqual(study['scenario'], scenario)
+            self.assertEqual([h['indexPoints'] for h in study['horses']], points)
+            self.assertEqual(tuple(study[k] for k in ('agreedPairs','disagreedPairs','tiedPairs')), pair_counts)
+            self.assertTrue(study['sameSource'])
+            self.assertFalse(study['modelCalibrated'])
+            self.assertEqual(data, before)
+            for raw in ('est_pace','est_ten_index_rank','est_agari_index_rank','horse_id','racekey'):
+                self.assertNotIn(raw, json.dumps(study))
+        # Bad supplemental evidence does not invalidate the primary study.
+        for field, value in (('est_pace', 'H'), ('est_ten_index_rank', '0'),
+                             ('est_agari_index_rank', None), ('est_ten_index_rank', 1)):
+            bad = copy.deepcopy(data)
+            bad[1][0][field] = value
+            r = self.score(bad)['races'][0]
+            self.assertEqual(r['horses'], original)
+            self.assertNotIn('indexComparison', r['paceScenarioStudy'])
+        # Genuine ties, cancellation and rows arriving in another order.
+        for entry in data[1]:
+            entry.update(est_pace='H', est_ten_index_rank='1', est_agari_index_rank='1')
+        data[0][0]['headcount'] = 5
+        data[1].append({**data[1][0], 'horse_number': '05', 'horse_id': '000000000005',
+                        'withdrawn_flag': '1', 'est_pace': None})
+        first = self.score(data)['races'][0]['paceScenarioStudy']['indexComparison']
+        self.assertEqual(first['tiedPairs'], 6)
+        data[1].reverse()
+        second = self.score(data)['races'][0]['paceScenarioStudy']['indexComparison']
+        self.assertEqual(sorted(first['horses'], key=lambda h:h['number']),
+                         sorted(second['horses'], key=lambda h:h['number']))
+        self.assertEqual(second['runnerCount'], 4)
+        self.assertEqual(second['tiedPairs'], 6)
+
     def test_pace_rank_fallback_uses_complete_consensus_and_preserves_primary(self):
         data = fixture()
         primary = self.score(data)['races'][0]['horses']
