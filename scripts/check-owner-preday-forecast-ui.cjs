@@ -419,6 +419,12 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.deepEqual(mixedReopen.navigations,[],'reopening after auto route does not make a paid request');
  assert.match(mixedReopen.$('arcArchiveSupplement').textContent,/固定済み 12R/);
  assert.equal(mixedReopen.$('arcArchiveVenueTabs').children.length,1);
+ // Existing fixed records are reported by race, never inferred from display coverage.
+ const progressText=card=>card.children[0].children.find(n=>n.className==='arc-race-progress').children.map(n=>n.textContent);
+ assert.ok(progressText(mixedReopen.$('fpRaces').children[0]).includes('固定記録：R単位で確認'));
+ mixedReopen.$('fpRaceTabs').children[1].onclick();
+ assert.ok(progressText(mixedReopen.$('fpRaces').children[0]).includes('固定記録：未確認'));
+ mixedReopen.$('fpRaceTabs').children[0].onclick();
  assert.equal(mixedReopen.$('arcArchiveVenueTabs').children[0].textContent,'京都');
  assert.equal(mixedReopen.$('arcArchiveRaceTabs').children.length,12);
  assert.equal(mixedReopen.$('arcArchiveRaces').children[0].hidden,true,'overlapping Tokyo fixed race stays out of supplemental display');
@@ -556,6 +562,8 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  await tick();
  const frameCard=()=>frameView.$('fpMarkCard').children[0];
  assert.ok(frameCard().children.some(x=>x.textContent?.includes('JRDB枠速 受信済み')));
+ assert.ok(progressText(frameCard()).includes('枠速：確認済'));
+ assert.ok(!progressText(frameCard()).some(x=>x.startsWith('前情：確認済')));
  const frameRank=frameCard().children.find(n=>n.className==='arc-rank-table arc-mark-rank');
  const frameBet=frameCard().children.find(n=>n.className==='bet arc-mark-bet');
  checkFrameChips(frameRank,frameBet,9);
@@ -582,6 +590,8 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.equal(plannedView.$('fpMarkVenues').children.length,2);
  assert.equal(plannedView.$('fpMarkRaces').children.length,12);
  assert.match(plannedView.$('fpMarkCard').children[0].children[2].textContent,/想確/);
+ assert.ok(progressText(plannedView.$('fpMarkCard').children[0]).includes('想確：番組確認'));
+ assert.ok(progressText(plannedView.$('fpMarkCard').children[0]).includes('前情：未確認'));
  assert.match(plannedView.$('fpMarkCard').children[0].children[1].textContent,/芝 1600m/);
  assert.ok(!plannedView.$('fpMarkCard').children[0].children.some(x=>x.className==='bet arc-mark-bet'));
  assert.equal(plannedView.$('arcSaveArea').hidden,true);
@@ -677,6 +687,8 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  const finalView=boot(false,null,data(),null,null,null,null,null,null,null,null,markData,null,null,finalData);
  await tick();finalView.poll(110*60000);await tick();
  const finalCard=finalView.$('fpMarkCard').children[0];
+ assert.ok(progressText(finalCard).includes('前情：確認済'));
+ assert.ok(progressText(finalCard).includes('直前：最終参考'));
  assert.ok(finalCard.children.some(x=>x.textContent.includes('JRDB総合・パドック反映')));
  const finalRanking=finalCard.children.find(x=>x.className==='arc-rank-table arc-stage-rank arc-mark-rank');
  assert.ok(finalRanking);
@@ -866,6 +878,8 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.match(cutoffView.$('fpMarkStatus').textContent,/最新未確認/);
  assert.match(cutoffView.$('fpMarkCard').children[0].children[1].textContent,/発走予定経過/);
  assert.equal(cutoffView.$('fpMarkCard').children[0].children.length,2,'never display formation after off');
+ assert.ok(progressText(cutoffView.$('fpMarkCard').children[0]).includes('直前：予定時刻経過'));
+ assert.ok(progressText(cutoffView.$('fpMarkCard').children[0]).includes('前情：再確認'));
  const recoveryFeed={...markData};
  const recoveryView=boot(false,null,data(),null,null,null,null,null,null,null,null,recoveryFeed);
  await tick();

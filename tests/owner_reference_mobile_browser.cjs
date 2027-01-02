@@ -182,6 +182,17 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode(),l
         raceRows:new Set([...document.querySelectorAll('#fpMarkRaces button')].map(e=>Math.round(e.getBoundingClientRect().top))).size,
         targets:[...document.querySelectorAll('#fpMarkRaces button')].map(e=>e.getBoundingClientRect().height)}));
       assert.ok(markMetrics.scroll<=markMetrics.width,'mark-reference horizontal overflow at '+width);
+      const progress=markPage.locator('#fpMarkCard .arc-race-progress');
+      assert.equal(await progress.count(),1,'per-race source status rendered');
+      assert.deepEqual(await progress.locator(':scope > span').allTextContents(),
+        ['想確：未確認','前情：確認済','直前：未確認','固定記録：未確認']);
+      assert.ok(await progress.evaluate(el=>{
+        const card=el.closest('article').getBoundingClientRect(),box=el.getBoundingClientRect();
+        const badges=[...el.children];
+        return box.left>=card.left-1&&box.right<=card.right+1&&badges.length===4&&
+          badges.every(b=>{const r=b.getBoundingClientRect();return r.width>0&&r.left>=box.left-1&&
+            r.right<=box.right+1&&b.scrollWidth<=b.clientWidth+1;});
+      }),'source status must fit race card at '+width);
       assert.equal(markMetrics.raceRows,1);
       assert.ok(await markPage.locator('#fpMarkPanel').evaluate(p=>Boolean(p.compareDocumentPosition(document.querySelector('#fpArchiveDisplay')) & Node.DOCUMENT_POSITION_FOLLOWING)), 'current candidates appear before the research archive');
       assert.equal(markMetrics.targets.length,12);
