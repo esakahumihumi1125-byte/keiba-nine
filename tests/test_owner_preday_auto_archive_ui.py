@@ -33,6 +33,8 @@ const validDate=d=>typeof d==='string'&&/^20\d\d-\d\d-\d\d$/.test(d)&&Number.isF
 const node={hidden:true,textContent:''};
 const $=()=>node;
 let current,serverForecast,readOnly=false,shown=true,document={visibilityState:'visible'};
+let knownConflicts=[];
+const knownPredayConflicts=(day,forecast)=>knownConflicts;
 const hasDisplayForecast=()=>shown;
 const readOnlySelection=()=>readOnly;
 let calls=[],failure=false,gate=null,result=null;
@@ -65,6 +67,10 @@ result={schema:'keiba-nine-owner-server-receipt-v1',archiveEnabled:true,actualPu
  assert.equal(calls.length,0);document.visibilityState='visible';
  readOnly=true;await maybeAutoArchivePreday(day,archived,covered);assert.equal(calls.length,0);readOnly=false;
  current={...serverForecast};await maybeAutoArchivePreday(day,archived,covered);assert.equal(calls.length,0);current=serverForecast;
+ knownConflicts=[{key:'東京|2',label:'東京2R'}];
+ await maybeAutoArchivePreday(day,archived,covered);assert.equal(calls.length,0);
+ assert.match(node.textContent,/相違.*保留/);
+ knownConflicts=[];
  let release;gate=new Promise(r=>release=r);
  const first=maybeAutoArchivePreday(day,archived,covered);
  await maybeAutoArchivePreday(day,archived,covered);assert.equal(calls.length,1);
