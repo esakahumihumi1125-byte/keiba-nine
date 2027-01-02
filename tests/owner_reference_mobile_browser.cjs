@@ -765,6 +765,65 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
 
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
 
+      // Offline synthetic signed study: mocked signature response, never a real provider read.
+      await page.locator('#signedCalibrationPanel > summary').click();
+      await page.evaluate(async day=>{
+        const factors=['training','recent','course_distance','pace','ground','pedigree','draw_weight','jockey_stable','rotation','body_condition'];
+        const weights=[30,3,17,17,12,6,3,10,1,1],bands=['S','A','B','C','未評価'];
+        const included=new Set([0,2,3,4]);
+        const full=[[1,1,1,1],[1,0,1,1],[1,0,0,1],[1,0,0,0],[0,0,0,0]];
+        const ungraded=[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[4,1,2,3]];
+        const pre=[],out=[];
+        for(let i=0;i<11;i++){
+          const d=new Date(Date.parse(day)-Math.floor(i/4)*86400000).toISOString().slice(0,10),date=d.replaceAll('-','');
+          const meta={date,track:'阪神',race:i%4+1,runnerCount:4,policyVersion:'research-6',factorKeys:factors,
+            researchOnly:true,officialJraVerified:false,formalScoreReady:false,actualPurchase:false};
+          const signature=(i+1).toString(16).padStart(64,'0');
+          pre.push({signature,snapshot:{...meta,version:'owner-factor-observation-lock-1',
+            sourceKind:'same-request-seven-factor-research',status:'partial',
+            capturedAt:d+'T02:00:00Z',scheduledOffAt:d+'T04:00:00Z',
+            horses:Array.from({length:4},(_,h)=>({number:h+1,slots:weights.map((w,j)=>included.has(j)?
+              [bands[h],Math.floor((3-h)*w/3)*10000]:['未評価',null])}))}});
+          out.push({signature:(100+i).toString(16).padStart(64,'0'),snapshot:{...meta,
+            version:'owner-factor-outcome-observation-1',sourceKind:'jrdb-tse-provisional-full-roster',
+            prestartSignature:signature,observedAt:d+'T05:00:00Z',bands,
+            counts:weights.map((_,j)=>included.has(j)?full:ungraded)}});
+        }
+        localStorage.setItem('keiba-nine-owner-factor-observations-v1',JSON.stringify(pre));
+        localStorage.setItem('keiba-nine-owner-factor-outcomes-v1',JSON.stringify(out));
+        window.bandReads=0;
+        window.fetch=async(url,request)=>{
+          if(url!=='/api/owner-verify-jra-factor-study'||request.method!=='POST')throw Error('Unexpected signed study read');
+          window.bandReads++;
+          const {records}=JSON.parse(request.body);
+          return {ok:true,json:async()=>({version:'owner-jra-calibration-verification-1',researchOnly:true,
+            officialJraVerified:false,formalScoreReady:false,actualPurchase:false,additionalProviderReads:0,
+            records:records.map((item,index)=>{
+              const ok=item.prestart.signature!==pre[10].signature;
+              return {index,pairVerified:ok,prestartSignature:ok?item.prestart.signature:null,
+              outcomeSignature:ok?item.outcome.signature:null,referenceStatus:ok?'missing':'invalid',
+              referenceSignature:null,categories:null,courseContextStatus:ok?'missing':'invalid',courseContextSignature:null,courseContext:null};
+            })})};
+        };
+        await document.getElementById('signedCalibrationVerify').onclick();
+      },olderDay);
+      assert.equal(await page.evaluate(()=>window.bandReads),1);
+      assert.match(await page.locator('#signedCalibrationStatus').textContent(),/元記録 署名確認 10\/11R/);
+      await page.locator('#arcFactorBandStudy > summary').click();
+      await page.locator('#arcFactorBandCommon > summary').click();
+      assert.match(await page.locator('#arcFactorBandCommon > summary').textContent(),/共通 10\/10R・3日/);
+      const bandTraining=page.locator('#arcFactorBandCommon > details').first();
+      await bandTraining.locator('summary').click();
+      assert.match(await bandTraining.textContent(),/1着：S\/A 50.0% ／ B\/C 0.0%（差 \+50.0pt）/);
+      assert.match(await bandTraining.textContent(),/3着内：S\/A 100.0% ／ B\/C 50.0%/);
+      await page.locator('#arcFactorBandIndividual > summary').click();
+      assert.equal(await page.locator('#arcFactorBandIndividual > details').count(),10);
+      const ungradedBand=page.locator('#arcFactorBandIndividual > details').nth(5);
+      await ungradedBand.locator('summary').click();
+      assert.match(await ungradedBand.textContent(),/比較 0\/10R.*全頭評価なし 10R.*割合の表示は10R・3日以上まで保留/);
+      assert.equal(await page.evaluate(()=>window.bandReads),1,'band review does not make additional requests');
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'band study fits mobile');
+
       const win5=JSON.parse(execFileSync('python',['-c','import json; from scripts.owner_win5_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'],{encoding:'utf8'}));
       const win5Page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
       await win5Page.route('**/*',route=>fixtureRoute(route,win5.html));
