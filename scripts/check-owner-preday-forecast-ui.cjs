@@ -81,7 +81,7 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null,stage=null,scoreReference=null,scoreMemoCache=null,scoreRestore=null,initialClock=null){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null,stage=null,scoreReference=null,scoreMemoCache=null,scoreRestore=null,initialClock=null,autoArchive=false){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[],navigations=[];
  let clock=initialClock?Date.parse(initialClock):TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
@@ -174,7 +174,7 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
       time:'12:00',observedAt:'11:45',ground:'稍重',paddock:[5,6],note:'試験用の短い観察メモ'}]}
    }:{available:false,notes:null}):(serverReady?{
     available:true,forecast:{...serverData,sourceKind:'owner-private-authored-preday',
-      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha,stageForecastEnabled:!!stage,scoreReferenceEnabled:!!scoreReference
+      predictionReady:false,officialJraVerified:false,purchased:false,raceCount:serverData.races.length},existingAutoRouteDay:autoRouteDay,autoArchiveEnabled:autoArchive===true,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha,stageForecastEnabled:!!stage,scoreReferenceEnabled:!!scoreReference
    }:{available:false,forecast:null,existingAutoRouteDay:autoRouteDay,predayMailCalendarEnabled:!!predayCalendar,predayMarkReferenceEnabled:!!markReference,sokakuCalendarEnabled:!!sokakuCalendar,chatAlphaEnabled:!!chatAlpha,stageForecastEnabled:!!stage,scoreReferenceEnabled:!!scoreReference})};
   },
   localStorage:{getItem:k=>store.get(k)||null,
@@ -298,6 +298,58 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
   sourceKind:'owner-private-preday-mail-calendar',officialJraVerified:false,
   predictionReady:false,newJrdbApiRequests:0,raceCount:1,venueCount:1,available:true,
   races:[{track:'京都',race:1,time:'12:00',field:12,receivedAt:'2026-11-06T06:30:00.000Z'}]}};
+ // Programme-coordinate agreement is not headcount/time agreement.
+ const conflictFeed={...mailCalendar,calendar:{...mailCalendar.calendar,races:[
+  {...mailCalendar.calendar.races[0],time:'12:05'}]}};
+ const conflict=boot(true,null,data(),null,null,null,null,null,null,conflictFeed);
+ await tick();
+ assert.match(conflict.$('fpPredayIntegrity').textContent,/一致 0R／相違 1R／照合待ち 0R/);
+ assert.match(conflict.$('fpPredayIntegrity').textContent,/京都1R.*頭数 予想9／受信12.*予定時刻 予想12:00／受信12:05/);
+ assert.match(conflict.$('fpPredayRecordCoverage').textContent,/表示記録と一致 1\/1R/);
+ await conflict.$('fpFreezeAll').onclick();await conflict.$('fpFreeze').onclick();
+ assert.match(conflict.$('fpFreezeAllStatus').textContent,/相違.*保留/);
+ assert.match(conflict.$('fpFreezeStatus').textContent,/相違.*保留/);
+ assert.ok(!conflict.calls.some(x=>x.options?.method==='POST'));
+ assert.equal(conflict.writes.length,0);
+ // Actual attached automatic archive UI must also block its POST.
+ const archiveReady={archiveEnabled:true,persistentStorageReady:true,available:false,raceCount:0,receipts:[],
+  actualPurchase:false,officialScheduleVerified:false,captureAuditVerified:false,officialFeedConnected:false};
+ const autoHold=boot(true,null,data(),archiveReady,null,null,null,null,null,conflictFeed,
+  null,null,null,null,null,null,null,null,null,true);
+ await tick();
+ assert.match(autoHold.$('fpAutoArchiveStatus').textContent,/相違.*自動固定は保留/);
+ assert.ok(!autoHold.calls.some(x=>x.options?.method==='POST'));
+ assert.equal(autoHold.writes.length,0);
+ // A verified zero-row refresh is not evidence that the conflict resolved.
+ conflictFeed.available=false;
+ conflictFeed.calendar={...conflictFeed.calendar,available:false,raceCount:0,venueCount:0,races:[]};
+ conflict.poll(15*60*1000);await tick();
+ assert.match(conflict.$('fpPredayIntegrity').textContent,/相違 1R.*新規固定を保留/);
+ await conflict.$('fpFreezeAll').onclick();
+ assert.ok(!conflict.calls.some(x=>x.options?.method==='POST'));
+ // Newer, matching mail resolves the guard. Existing signed-save workflow
+ // is available unchanged when there is no explicit discrepancy.
+ conflictFeed.available=true;conflictFeed.calendar={...mailCalendar.calendar,races:[
+  {...mailCalendar.calendar.races[0],field:9,receivedAt:'2026-11-06T07:00:00.000Z'}]};
+ conflict.poll(15*60*1000);await tick();
+ assert.match(conflict.$('fpPredayIntegrity').textContent,/一致 1R／相違 0R／照合待ち 0R/);
+ assert.doesNotMatch(conflict.$('fpPredayIntegrity').textContent,/固定を保留/);
+ await conflict.$('fpFreezeAll').onclick();
+ assert.ok(conflict.calls.some(x=>x.url==='/api/owner-decision-freeze'&&x.options.method==='POST'));
+ // Older observations cannot undo newer validated field/time evidence.
+ conflictFeed.calendar={...mailCalendar.calendar,races:[{...mailCalendar.calendar.races[0]}]};
+ conflict.poll(15*60*1000);await tick();
+ assert.match(conflict.$('fpPredayIntegrity').textContent,/一致 1R／相違 0R／照合待ち 0R/);
+ assert.doesNotMatch(conflict.$('fpPredayIntegrity').textContent,/固定を保留/);
+ // Invalid future timestamps never establish a discrepancy or agreement.
+ const futureMail=boot(true,null,data(),null,null,null,null,null,null,{...mailCalendar,calendar:{
+  ...mailCalendar.calendar,races:[{...mailCalendar.calendar.races[0],receivedAt:'2026-11-08T00:00:00.000Z'}]}});
+ await tick();assert.match(futureMail.$('fpPredayIntegrity').textContent,/照合待ち/);
+ assert.doesNotMatch(futureMail.$('fpPredayIntegrity').textContent,/固定を保留/);
+ // Unknown field size in older local projections is not a matching field.
+ const legacyForecast=data();legacyForecast.races=legacyForecast.races.map(({field,provisional,jraOfficialConfirmed,fullFactorVerified,...r})=>r);
+ const legacyIntegrity=boot(false,JSON.stringify(legacyForecast),data(),null,null,null,null,null,null,mailCalendar);
+ await tick();assert.match(legacyIntegrity.$('fpPredayIntegrity').textContent,/一致 0R／相違 0R／照合待ち 1R/);
  const mailView=boot(false,null,data(),null,null,null,null,null,null,mailCalendar);await tick();
  assert.match(mailView.$('fpPredayMailCoverage').textContent,/1場・1R確認/);
  assert.match(mailView.$('fpPredayMailCoverage').textContent,/予想完成ではありません/);
