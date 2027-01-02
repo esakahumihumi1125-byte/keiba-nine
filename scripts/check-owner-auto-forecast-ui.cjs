@@ -4666,6 +4666,30 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
  assert.match(conditionLine.textContent,/同場・同回りの近い距離 1走（着順確認 1走／3着以内 0回）/);
  assert.match(horseRows.children.find(x=>x.textContent?.startsWith('1番｜同場・同距離・同回り')).textContent,
   /その他の同芝ダート・±200m 1走（着順確認 0走／3着以内 0回）/);
+ // Headcount-normalized observations are additive and independently
+ // guarded: a bad optional mean must never erase the legacy group counts.
+ const normalizedHistory=structuredClone(positive);
+ const normalizedRunner=normalizedHistory.courseConditionBreakdown.races[0].runners[3];
+ normalizedRunner.sameVenueExact={runs:2,finishObserved:2,topThree:2};
+ normalizedRunner.otherComparable={runs:0,finishObserved:0,topThree:0};
+ normalizedRunner.relativeFinish={sameVenueExact:{sampleCount:2,meanPercent:87.5},
+  sameVenueNear:{sampleCount:1,meanPercent:null},otherComparable:{sampleCount:0,meanPercent:null}};
+ a.setHistorical(normalizedHistory);
+ await a.get('autoHistoryAudit').onclick();
+ let normalizedRows=a.get('autoHistoryAuditRaces').children[0].children.find(x=>x.tag==='details'&&
+  /馬番ごとの同条件実績/.test(x.children[0]?.textContent||''));
+ assert.match(normalizedRows.children.find(x=>x.textContent?.startsWith('4番｜番組頭数基準')).textContent,
+  /同場同距離 2走・87.5%／同場近距離 1走・平均保留/);
+ for(const mutate of [x=>x.sameVenueExact.sampleCount=3,x=>x.sameVenueExact.meanPercent=101,
+  x=>x.sameVenueNear.meanPercent=50,x=>x.otherComparable.sampleCount=-1]){
+  const broken=structuredClone(normalizedHistory);mutate(broken.courseConditionBreakdown.races[0].runners[3].relativeFinish);
+  a.setHistorical(broken);await a.get('autoHistoryAudit').onclick();
+  normalizedRows=a.get('autoHistoryAuditRaces').children[0].children.find(x=>x.tag==='details'&&
+   /馬番ごとの同条件実績/.test(x.children[0]?.textContent||''));
+  assert.ok(normalizedRows.children.some(x=>x.textContent?.startsWith('4番｜同場・同距離・同回り')));
+  assert.equal(normalizedRows.children.some(x=>x.textContent?.startsWith('4番｜番組頭数基準')),false);
+ }
+ a.setHistorical(positive);await a.get('autoHistoryAudit').onclick();
  const correlated=reviewed.children.find(x=>x.tag==='details'&&
   /巻き返し再審査/.test(x.children[0]?.textContent||''));
  assert.match(correlated.children[1].textContent,/同一過去走に基づく材料のみ/);
