@@ -108,9 +108,13 @@ class SetupTests(unittest.TestCase):
         page=call(app,"/owner-gmail-setup")["body"].decode()
         self.assertIn('id="allocationSetupCheck"',page)
         self.assertIn('id="allocationSetupStatus"',page)
+        self.assertIn('id="mailSyncStatus"',page)
+        self.assertIn('自動連携の実行状況を確認',page)
         js=call(app,"/owner-gmail-setup.js")["body"].decode()
         self.assertIn("allocationSetupCheck').onclick=checkAllocation",js)
         self.assertNotIn("checkAllocation();",js)
+        self.assertIn('mailLastCheck',js)
+        self.assertIn('outside_window',js)
         self.assertIn("owner-gmail-setup#allocationSetup",call(app,"/owner-100yen-review")["body"].decode())
 
     def test_script_copy_is_private_read_only(self):

@@ -713,8 +713,13 @@ console.log('Gmail bridge synthetic mail parser, secret gate and cutoff PASS');
  const readinessRequest={action:'allocation_readiness',token};
  const propsBefore=JSON.stringify([...db]),searchBefore=resultSearches,booksBefore=books.size;
  const disabledReady=post(readinessRequest);
+ const checkStamp=db.get('KEIBA_MAIL_LAST_CHECK');
+ assert.match(checkStamp,/^2026-11-08 (?:09|1[0-6]):[0-5]\d$/);
  assert.deepEqual(disabledReady,{ok:true,schema:'arc-allocation-readiness-v1',
-  allocationVersion:'arc-same-budget-allocation-1',resultMailEnabled:false,gmailReads:0,archiveReads:0,writes:0});
+  allocationVersion:'arc-same-budget-allocation-1',resultMailEnabled:false,mailLastCheck:checkStamp,gmailReads:0,archiveReads:0,writes:0});
+ db.set('KEIBA_MAIL_LAST_CHECK','');assert.equal(post(readinessRequest).mailLastCheck,null);
+ db.set('KEIBA_MAIL_LAST_CHECK','unexpected private value');assert.equal(post(readinessRequest).mailLastCheck,null);
+ db.set('KEIBA_MAIL_LAST_CHECK',checkStamp);
  assert.equal(post({...readinessRequest,token:'wrong'}).ok,false);
  assert.equal(post({...readinessRequest,date:'2026-11-08'}).ok,false);
  assert.equal(resultSearches,searchBefore);

@@ -470,14 +470,42 @@ def review_mail_reference_batch(settings, day, offset=0, *, revision=None, now=N
 ALLOCATION_READINESS_SCHEMA = "arc-allocation-readiness-v1"
 
 
-def read_allocation_readiness(settings, *, opener=urlopen):
+def _mail_sync_summary(value, now):
+    # Older GAS revisions omit the heartbeat. Never infer trigger installation
+    # or mail arrival from the existing successful-poll timestamp.
+    if "mailLastCheck" not in value:
+        return "legacy", None
+    stamp = value["mailLastCheck"]
+    if stamp is None:
+        return "not_observed", None
+    if (type(stamp) is not str
+            or not re.fullmatch(r"20\d{2}-\d{2}-\d{2} (?:09|1[0-6]):[0-5]\d", stamp)):
+        return "unconfirmed", None
+    try:
+        seen = datetime.strptime(stamp, "%Y-%m-%d %H:%M").replace(tzinfo=JST)
+        current = now.astimezone(JST)
+        age = current - seen
+    except (ValueError, TypeError, OverflowError):
+        return "unconfirmed", None
+    if age < timedelta(0):
+        return "unconfirmed", None
+    if not 9 <= current.hour < 17:
+        return "outside_window", stamp
+    if age <= timedelta(minutes=5):
+        return "recent", stamp
+    return "stale", stamp
+
+
+def read_allocation_readiness(settings, *, now=None, opener=urlopen):
     """Check the existing owner deployment and opt-in via a single private POST.
 
     No mail/Sheets/provider read or write, and never disclose credentials,
     deployment URL, response text, or individual records.
     """
-    def report(status, requests, confirmed=False):
+    def report(status, requests, confirmed=False, mail_status=None, last_check=None):
         return {"version": ALLOCATION_READINESS_SCHEMA, "status": status,
+                "mailSyncStatus": mail_status or ("not_configured" if not requests else "unconfirmed"),
+                "mailLastCheck": last_check,
                 "allocationVersion": ALLOCATION_VERSION if confirmed else None,
                 "resultMailEnabled": (status == "ready") if confirmed else None,
                 "bridgeRequests": requests, "gmailReads": 0 if confirmed or not requests else None,
@@ -496,8 +524,8 @@ def read_allocation_readiness(settings, *, opener=urlopen):
         if len(raw) > 4000:
             raise ValueError()
         value = json.loads(raw.decode("utf-8"))
-        if (type(value) is not dict or set(value) != {"ok", "schema", "allocationVersion",
-                "resultMailEnabled", "gmailReads", "archiveReads", "writes"}
+        required = {"ok", "schema", "allocationVersion", "resultMailEnabled", "gmailReads", "archiveReads", "writes"}
+        if (type(value) is not dict or set(value) - {"mailLastCheck"} != required
                 or value["ok"] is not True or value["schema"] != ALLOCATION_READINESS_SCHEMA
                 or value["allocationVersion"] != ALLOCATION_VERSION
                 or type(value["resultMailEnabled"]) is not bool
@@ -508,7 +536,9 @@ def read_allocation_readiness(settings, *, opener=urlopen):
         # A legacy revision, disabled connection, malformed answer or network
         # failure cannot be distinguished safely. Never claim confirmation.
         return report("unconfirmed", 1)
-    return report("ready" if value["resultMailEnabled"] else "review_disabled", 1, True)
+    mail_status, last_check = _mail_sync_summary(value, now or datetime.now(JST))
+    return report("ready" if value["resultMailEnabled"] else "review_disabled", 1, True,
+                  mail_status, last_check)
 
 
 RESULT_MAIL_SCHEMA = "arc-mail-result-comparison-v1"
