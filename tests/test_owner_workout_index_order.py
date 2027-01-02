@@ -107,6 +107,33 @@ class WorkoutIndexOrderTests(unittest.TestCase):
             self.assertEqual(workout_numeric_comparison(pp,ee,tt,oo,DAY,now=BEFORE)
                              ["studiedRaceCount"],0)
 
+    def test_current_and_last_week_component_ranks_are_independent(self):
+        p,e,t,r=data()
+        for entry,row,w in zip(e,t,(30,90,60,60,52)):
+            entry["withdrawn_flag"]="0"
+            row["oikirisisu_lastweek"]=w
+        before=copy.deepcopy((p,e,t,r))
+        order=workout_index_order(p,e,t,r,DAY,now=BEFORE)
+        result=workout_numeric_comparison(p,e,t,order,DAY,now=BEFORE)
+        row=result["races"][0]
+        self.assertEqual(row["componentRanks"],[
+            {"number":1,"workoutRank":1,"finishRank":1,"lastWeekRank":5},
+            {"number":2,"workoutRank":2,"finishRank":2,"lastWeekRank":1},
+            {"number":3,"workoutRank":3,"finishRank":3,"lastWeekRank":2},
+            {"number":4,"workoutRank":4,"finishRank":3,"lastWeekRank":2},
+            {"number":5,"workoutRank":5,"finishRank":5,"lastWeekRank":4},
+        ])
+        self.assertEqual((p,e,t,r),before)
+        self.assertFalse(result["formalGradeReady"])
+        self.assertNotIn("oikirisisu",repr(result))
+        for invalid in (None,0,"60",True,-1,201,float("inf")):
+            bad=copy.deepcopy(t)
+            bad[0]["oikirisisu_lastweek"]=invalid
+            view=workout_numeric_comparison(p,e,bad,order,DAY,now=BEFORE)["races"][0]
+            self.assertEqual(view["runners"],row["runners"])
+            self.assertTrue(all(h["lastWeekRank"] is None for h in view["componentRanks"]))
+        self.assertEqual(workout_numeric_comparison(p,e,t,order,DAY,now=AFTER)["studiedRaceCount"],0)
+
     def test_single_index_research_requires_complete_same_field_and_keeps_primary(self):
         for absent, metric, expected in (
             ("siagarisisu", "workout_only", [30, 22.5, 15, 7.5, 0]),
