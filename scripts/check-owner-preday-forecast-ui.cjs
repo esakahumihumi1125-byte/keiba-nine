@@ -81,7 +81,7 @@ const data=()=>({schema:'keiba-nine-private-preday-review-v1',date:'2026-11-07',
   confidence:3,status:'買い候補',headNames:['架空A','架空B'],note:'仮',
   provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false
  })))}); 
-function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null,stage=null,scoreReference=null,scoreMemoCache=null,scoreRestore=null,initialClock=null,autoArchive=false){
+function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiveLive=null,research79=null,selectedDate=null,autoRouteDay=null,attemptedDay=null,predayCalendar=null,advanceProgramme=null,markReference=null,sokakuCalendar=null,chatAlpha=null,stage=null,scoreReference=null,scoreMemoCache=null,scoreRestore=null,initialClock=null,autoArchive=false,archiveSave=null){
  const nodes=new Map(),store=new Map([['other','preserved']]),writes=[],calls=[],navigations=[];
  let clock=initialClock?Date.parse(initialClock):TestDate.now(),interval=null;
  const doc={getElementById:id=>$(id),createElement:()=>node(),visibilityState:'visible'};
@@ -110,7 +110,8 @@ function boot(serverReady=false,cache=null,serverData=data(),archive=null,archiv
    }
    if(url.startsWith('/api/owner-research79-archive-read?'))return {ok:true,json:async()=>research79||{version:'owner-research79-archive-read-1',date:url.slice(-8),archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],researchOnly:true,officialJraVerified:false,settlementReady:false,actualPurchase:false}};
    if(url==='/api/owner-live-notes'&&archiveLive)return {ok:archiveLive.testHttpError!==true,json:async()=>archiveLive};
-   if(url.startsWith('/api/owner-archive-read?'))return {ok:true,json:async()=>archive||{archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],actualPurchase:false,officialScheduleVerified:false,captureAuditVerified:false,officialFeedConnected:false}};
+   if(url==='/api/owner-freeze-preday'&&archiveSave)return {ok:archiveSave.testHttpError!==true,json:async()=>archiveSave.response};
+   if(url.startsWith('/api/owner-archive-read?'))return {ok:archive?.testHttpError!==true,json:async()=>archive||{archiveEnabled:false,persistentStorageReady:false,available:false,raceCount:0,receipts:[],actualPurchase:false,officialScheduleVerified:false,captureAuditVerified:false,officialFeedConnected:false}};
    const signed=(track,race,decision,signature)=>({
     snapshot:{date:'2026-11-07',track,race,decision,
      lockedAt:'2026-11-07T09:00:00+09:00',
@@ -320,6 +321,69 @@ async function tick(){await new Promise(resolve=>setImmediate(resolve));}
  assert.match(autoHold.$('fpAutoArchiveStatus').textContent,/相違.*自動固定は保留/);
  assert.ok(!autoHold.calls.some(x=>x.options?.method==='POST'));
  assert.equal(autoHold.writes.length,0);
+ // Urgent archive retry requires an authoritative read before any new POST.
+ // The server's full date read-back is proof immediately, but not a claim
+ // that the saved tickets equal the currently displayed forecast.
+ const nearForecast=data();nearForecast.races=nearForecast.races.slice(0,2);
+ nearForecast.races[0].time='10:04';nearForecast.races[1].time='10:05';
+ const nearArchive={...archiveReady};
+ const savedRow=(race,time,locked)=>({signature:'b'.repeat(64),snapshot:{
+  ...archive.receipts[0].snapshot,track:'東京',race,scheduledOffAt:today+'T'+time+':00+09:00',
+  lockedAt:today+'T'+locked+':00+09:00'}});
+ const savedOne=savedRow(1,'10:04','10:01'),savedTwo=savedRow(2,'10:05','10:03');
+ const saveResponse=receipts=>({schema:'keiba-nine-owner-server-receipt-v1',archiveEnabled:true,
+  actualPurchase:false,officialScheduleVerified:false,available:!!receipts.length,archiveRecordCount:receipts.length,receipts});
+ const saveFeed={testHttpError:true,response:saveResponse([])};
+ const near=boot(true,null,nearForecast,nearArchive,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,true,saveFeed);
+ await tick();
+ const postCount=view=>view.calls.filter(x=>x.url==='/api/owner-freeze-preday'&&x.options.method==='POST').length;
+ const readCount=view=>view.calls.filter(x=>x.url.startsWith('/api/owner-archive-read?')).length;
+ const savedStatus=view=>view.$('fpAutoArchiveStatus').textContent;
+ const nearCardProgress=()=>near.$('fpRaces').children[0].children[0].children.find(n=>n.className==='arc-race-progress').children.map(n=>n.textContent);
+ assert.equal(postCount(near),1);assert.equal(readCount(near),1);
+ assert.match(savedStatus(near),/固定確認：0\/2R.*発走前の記録未確認 2R：東京 1R・2R.*自動固定は未確認/);
+ saveFeed.testHttpError=false;saveFeed.response=saveResponse([savedOne]);
+ near.poll();await tick();
+ assert.equal(postCount(near),2);assert.equal(readCount(near),2);
+ assert.match(savedStatus(near),/固定確認：1\/2R.*発走前の記録未確認 1R：東京 2R.*自動固定を確認 1\/2R/);
+ assert.ok(nearCardProgress().includes('固定記録：R単位で確認'),'valid write read-back appears immediately');
+ // A malformed success response must not create a positive confirmation.
+ Object.assign(nearArchive,{available:true,raceCount:1,receipts:[savedOne]});
+ saveFeed.response=saveResponse([savedOne,{...savedTwo,snapshot:{...savedTwo.snapshot,trifectaTickets:[[1,1,2]]}}]);
+ near.poll();await tick();
+ assert.equal(postCount(near),3);
+ assert.match(savedStatus(near),/固定確認：1\/2R.*自動固定は未確認/);
+ saveFeed.response=saveResponse([savedOne,savedTwo]);
+ near.poll();await tick();
+ assert.equal(postCount(near),4);
+ assert.match(savedStatus(near),/固定確認：2\/2R/);
+ assert.doesNotMatch(savedStatus(near),/発走前の記録未確認/);
+ near.poll();await tick();
+ assert.equal(postCount(near),4,'confirmed records do not trigger new writes');
+ assert.equal(readCount(near),4,'confirmed records keep normal read cadence');
+ assert.equal(near.writes.length,0);
+ assert.ok(near.calls.filter(c=>c.url==='/api/owner-freeze-preday').every(c=>c.options.body===JSON.stringify({date:today,archiveRequired:true})));
+ // Failed archive read blocks the write; an imminent race can re-read after
+ // one minute but no expired candidate is described as saved.
+ const expiredForecast=data();expiredForecast.races=expiredForecast.races.slice(0,2);
+ expiredForecast.races[0].time='10:01';expiredForecast.races[1].time='10:05';
+ const interrupted={...archiveReady,testHttpError:true};
+ const expiredFeed={response:saveResponse([savedRow(2,'10:05','10:01')])};
+ const expired=boot(true,null,expiredForecast,interrupted,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,true,expiredFeed);
+ await tick();
+ assert.equal(postCount(expired),0);assert.match(savedStatus(expired),/固定確認：未確認.*保存照合に失敗/);
+ interrupted.testHttpError=false;
+ expired.poll();await tick();
+ assert.equal(postCount(expired),1);assert.equal(readCount(expired),2);
+ assert.match(savedStatus(expired),/固定確認：1\/2R.*予定時刻経過・記録未確認 1R：東京 1R/);
+ const farForecast=data();farForecast.races=farForecast.races.slice(0,2);
+ const farFeed={testHttpError:true,response:saveResponse([])};
+ const far=boot(true,null,farForecast,{...archiveReady},null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,true,farFeed);
+ await tick();far.poll();await tick();
+ assert.equal(postCount(far),1);assert.equal(readCount(far),1,'ordinary retry waits five minutes');
+ far.poll(4*60000);await tick();
+ assert.equal(postCount(far),2);assert.equal(readCount(far),2);
+
  // A verified zero-row refresh is not evidence that the conflict resolved.
  conflictFeed.available=false;
  conflictFeed.calendar={...conflictFeed.calendar,available:false,raceCount:0,venueCount:0,races:[]};

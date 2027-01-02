@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from owner_preday_forecast_ui import HTML, JS
-from owner_preday_auto_archive_ui import JS_BLOCK
+from owner_preday_auto_archive_ui import JS_BLOCK, WATCH_JS
 
 
 class AutoArchiveUITests(unittest.TestCase):
@@ -24,7 +24,7 @@ class AutoArchiveUITests(unittest.TestCase):
     def test_auto_archive_eligibility_throttle_and_server_confirmation(self):
         prefix=r"""
 const assert=require('node:assert/strict');
-const day='2027-01-03',TRACKS=['東京','京都'];
+const day='2027-01-04',TRACKS=['東京','京都'];
 let now=globalThis.Date.parse(day+'T10:00:00+09:00');
 class FakeDate extends globalThis.Date{static now(){return now;}}
 const Date=FakeDate;
@@ -36,6 +36,7 @@ let current,serverForecast,readOnly=false,shown=true,document={visibilityState:'
 let knownConflicts=[];
 const knownPredayConflicts=(day,forecast)=>knownConflicts;
 const hasDisplayForecast=()=>shown;
+const isNewYearClosed=()=>false;
 const readOnlySelection=()=>readOnly;
 let calls=[],failure=false,gate=null,result=null;
 async function fetch(url,options){
@@ -53,7 +54,8 @@ const covered=new Set(['東京|3']);
 const signed=(race)=>({signature:'a'.repeat(64),snapshot:{
  date:day,track:'東京',race,sourceKind:'prestart-locked',actualPurchase:false,
  scheduleVerified:false,predictionVerified:false,
- lockedAt:day+'T09:00:00+09:00',scheduledOffAt:day+'T12:00:00+09:00'}});
+ lockedAt:day+'T09:00:00+09:00',scheduledOffAt:day+'T12:00:00+09:00',
+ trifectaTickets:[[1,2,3]],trioTickets:[]}});
 result={schema:'keiba-nine-owner-server-receipt-v1',archiveEnabled:true,actualPurchase:false,
  officialScheduleVerified:false,available:true,archiveRecordCount:2,receipts:[signed(2),signed(3)]};
 (async()=>{
@@ -91,4 +93,4 @@ result={schema:'keiba-nine-owner-server-receipt-v1',archiveEnabled:true,actualPu
  assert.equal(covered.size,1);
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """
-        subprocess.run(["node","-e",prefix+JS_BLOCK+assertions],check=True)
+        subprocess.run(["node","-e",prefix+WATCH_JS+JS_BLOCK+assertions],check=True)
