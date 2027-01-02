@@ -620,6 +620,7 @@ print(json.dumps(review_100yen([p("阪神",1),p("阪神",2),p("阪神",3),p("京
       await page.locator('#factorContributionArchivePanel > summary').click();
       assert.match(await page.locator('#factorContributionArchivePanel').textContent(),/発走前馬場状態・出走頭数・明記クラス別/);
       assert.match(await page.locator('#factorContributionArchivePanel').textContent(),/単独の同点率/);
+      assert.match(await page.locator('#factorContributionArchivePanel').textContent(),/開催日順の前半・後半も比較/);
       assert.ok(await page.locator('#factorContributionArchiveVerify').isDisabled());
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'contribution archive fits mobile');
       await page.locator('#factorContributionArchivePanel > summary').click();
