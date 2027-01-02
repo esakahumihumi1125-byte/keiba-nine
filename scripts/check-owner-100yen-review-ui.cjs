@@ -127,7 +127,7 @@ function boot(query,reviewFixture=null,provisionalFixture=null,archiveFixture=nu
   constructor(...args){super(...(args.length?args:[clockISO]));}
   static now(){return Date.parse(clockISO);}
  }:Date;
- const window={addEventListener(type,callback){assert.equal(type,'storage');assert.equal(typeof callback,'function');}};
+ const window={addEventListener(type,callback){assert.ok(['storage','focus','pageshow'].includes(type));assert.equal(typeof callback,'function');}};
  const context={document,window,localStorage,location:{search:query},fetch,
    Date:TestDate,TextEncoder,Intl,JSON,Number,Object,Array,String,RegExp,Set,Map,Error,Promise};
  vm.runInNewContext(js,context);
