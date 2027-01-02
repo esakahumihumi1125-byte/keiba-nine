@@ -363,6 +363,109 @@ assert.throws(()=>renderVerifiedContributionArchive(wrong,data.receipts));
         with self.assertRaises(FactorCaptureError):
             verify_contribution_days(inconsistent,SECRET)
 
+    @unittest.skipUnless(shutil.which("node"), "Node needed for temporal archive comparison")
+    def test_contribution_archive_fixed_temporal_split(self):
+        from owner_factor_observation_receipts import FACTORS, CLASS_VERSION, VERSION, _sign
+        from owner_factor_outcome_review import (verify_contribution_days,
+            CONTRIBUTION_SCOPES, _contribution_day_sign, CONTRIBUTION_DAY_VERSION,
+            CONTRIBUTION_DAY_CONTEXT_LEGACY, _unpack_context_units)
+        from owner_draw_weight_study import LOCK, CONTRACT, _sign as sign_draw
+        receipts = []
+        for d in range(1, 8):
+            day, iso = f"209901{d:02d}", f"2099-01-{d:02d}"
+            captures, rows, locks = [], [], []
+            for race in range(1, 5 if d < 7 else 2):
+                p = deepcopy(originals()[0]["snapshot"])
+                p.update(date=day, race=race, version=CLASS_VERSION, raceClass="2勝クラス" if d==5 else "1勝クラス", capturedAt=iso+"T09:00:00+09:00",
+                         scheduledOffAt=iso+"T12:00:00+09:00")
+                for h in p["horses"]:
+                    grade = "SABC"[h["number"]-1]
+                    h["slots"] = [
+                        [grade, 10*10000*"CBAS".index(grade)] if k=="training"
+                        else ["C",0] if k in CONTRIBUTION_SCOPES["major5"]
+                        else ["未評価",None] for k in FACTORS]
+                captures.append({"snapshot":p,"signature":_sign(p,SECRET)})
+                lock = {"version":LOCK,"contract":CONTRACT,"date":day,
+                        "track":p["track"],"race":race,"runnerCount":p["runnerCount"],
+                        "surface":"芝","distanceM":1600,"turn":"左","going":"良",
+                        "capturedAt":p["capturedAt"],"scheduledOffAt":p["scheduledOffAt"],
+                        "runners":[[h["number"],"inner","close"] for h in p["horses"]],
+                        "researchOnly":True,"officialJraVerified":False,
+                        "formalScoreReady":False,"actualPurchase":False}
+                locks.append({"snapshot":lock,"signature":sign_draw(lock,SECRET,LOCK)})
+                rows.extend({"racekey":f"0599ab{race:02d}","racedate":day,
+                             "horse_number":f"{i:02d}","order_of_finish":str(5-i if 4<=d<=6 else i)}
+                            for i in range(1,5))
+            after = datetime.fromisoformat(iso+"T13:00:00+09:00")
+            receipts.append(issue_factor_outcomes(captures,rows,SECRET,day,now=after,
+                source_read_count=1,course_context_receipts=locks)["factorContributionDayReceipt"])
+        verified=verify_contribution_days(receipts,SECRET)
+        mixed=deepcopy(receipts)
+        mixed[0]["snapshot"].pop("contextDimensions")
+        mixed[0]["snapshot"]["version"]="owner-factor-contribution-day-1"
+        mixed[0]["signature"]=_contribution_day_sign(mixed[0]["snapshot"],SECRET)
+        mixed[3]["snapshot"]["version"]=CONTRIBUTION_DAY_CONTEXT_LEGACY
+        mixed[3]["snapshot"]["contextDimensions"]=mixed[3]["snapshot"]["contextDimensions"][:3]
+        for dim in mixed[3]["snapshot"]["contextDimensions"]:
+            for group in dim["groups"]:
+                group["models"]=_unpack_context_units(group.pop("units"))
+        mixed[3]["signature"]=_contribution_day_sign(mixed[3]["snapshot"],SECRET)
+        mixed_verified=verify_contribution_days(mixed,SECRET)
+        from owner_100yen_review_ui import JS
+        names=JS[JS.index("const FACTOR_OUTCOME_FACTORS="):JS.index("function factorIdentity(")]
+        helper=JS[JS.index("const FACTOR_CONTRIBUTION_ARCHIVE_KEY="):JS.index("function renderFactorContribution(")]
+        harness="""
+const assert=require('node:assert/strict'),data=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const nodes=new Map();
+const el=(tag,text)=>({tag,textContent:text,children:[],append(...v){this.children.push(...v);},replaceChildren(){this.children=[];}});
+const $=key=>{if(!nodes.has(key))nodes.set(key,el('div',''));return nodes.get(key);};
+const table=(headers,rows)=>({headers,rows});
+const localStorage={getItem(){throw Error('unexpected storage read');},setItem(){throw Error('unexpected storage write');}};
+""" + names + helper + """
+const records=data.receipts.slice().reverse(),before=JSON.stringify(records);
+const snapshots=records.map(contributionArchiveDay),study=contributionTemporalStudy(snapshots);
+assert.deepEqual(study.earlyDates,['20990101','20990102','20990103']);
+assert.deepEqual(study.lateDates,['20990104','20990105','20990106','20990107']);
+const early=study.early.scopes[1],late=study.late.scopes[1];
+assert.deepEqual([early.raceCount,early.dayCount,late.raceCount,late.dayCount],[12,3,13,4]);
+assert.equal(contributionTemporalReady(early),true);assert.equal(contributionTemporalReady(late),true);
+const a=contributionTemporalMetrics(early,'training','win'),b=contributionTemporalMetrics(late,'training','win');
+assert.ok(Math.abs(a.single-1)<1e-8);assert.ok(Math.abs(a.delta-.5)<1e-8);
+assert.ok(Math.abs(b.single-1/13)<1e-8);assert.ok(Math.abs(b.delta-(1/13-.5))<1e-8);
+assert.equal(contributionTemporalDirection(a.delta,b.delta),'反転');
+assert.equal(contributionTemporalDirection(.005,.2),'正方向継続');
+assert.equal(contributionTemporalDirection(-.005,-.2),'負方向継続');
+assert.equal(contributionTemporalDirection(.004,-.004),'小差');
+assert.equal(contributionTemporalDirection(.004,-.02),'方向保留');
+const eg=study.early.dims[5].groups.get('1勝クラス'),lg=study.late.dims[5].groups.get('1勝クラス');
+assert.equal(eg.raceCount,12);assert.equal(lg.raceCount,9);
+assert.equal(contributionTemporalReady(lg),false);
+const held=JSON.stringify(contributionTemporalPair('1勝クラス',eg,lg,CONTRIBUTION_DAY_SCOPES[1][1]));
+assert.match(held,/比較保留/);assert.doesNotMatch(held,/除外差/);
+const few=JSON.stringify(contributionTemporalSection(snapshots.slice(0,5)));
+assert.match(few,/6開催日以上まで保留/);assert.doesNotMatch(few,/単独 /);
+assert.throws(()=>contributionTemporalStudy([snapshots[0],snapshots[0]]));
+renderVerifiedContributionArchive(data.verified,records);
+const html=JSON.stringify($('factorContributionArchiveRows'));
+assert.match(html,/開催日順の前半・後半比較（事後再現性）/);
+assert.match(html,/前半 20990101〜20990103（3日）／後半 20990104〜20990107（4日）/);
+assert.match(html,/前半 12R・3日／後半 13R・4日/);
+assert.match(html,/除外差 \\+50.0pt→-42.3pt（反転）/);
+assert.match(html,/発行時刻は保存していない/);
+assert.equal(JSON.stringify(records),before);
+const mixedStudy=contributionTemporalStudy(data.mixed.map(contributionArchiveDay));
+assert.equal(mixedStudy.early.dims[3].older,4);assert.equal(mixedStudy.late.dims[3].older,4);
+assert.equal(mixedStudy.early.dims[0].older,4);assert.equal(mixedStudy.late.dims[0].older,0);
+assert.equal(mixedStudy.early.scopes[1].raceCount,12);
+assert.equal(mixedStudy.late.scopes[1].raceCount,13);
+renderVerifiedContributionArchive(data.mixedVerified,data.mixed);
+assert.match(JSON.stringify($('factorContributionArchiveRows')),/前半：旧形式 4R・未確認 0R／後半：旧形式 4R・未確認 0R/);
+"""
+        result=subprocess.run(["node","-e",harness],input=json.dumps(
+            {"verified":verified,"receipts":receipts,"mixed":mixed,
+             "mixedVerified":mixed_verified}),text=True,capture_output=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+
     @unittest.skipUnless(shutil.which("node"), "Node needed for day archive store test")
     def test_anonymous_day_store_is_first_write_and_does_not_touch_other_keys(self):
         from owner_100yen_review_ui import JS
