@@ -6116,6 +6116,27 @@ function boot({manualWeekday=true,initialClock=null,initialServerRaw=null,seedSt
    runnerCount:7,runners:[30,25,17.5,17.5,10,5,0].map(
     (v,i)=>({number:i+1,trainingResearch30:v}))}]
  };
+ const componentData=structuredClone(numericOrder);
+ componentData.workoutNumericComparison.races[0].componentRanks=Array.from({length:7},(_,i)=>({
+  number:i+1,workoutRank:i+1,finishRank:7-i,lastWeekRank:i<2?1:i+1
+ }));
+ const validComponentView=boot({initialServerRaw:componentData});
+ await new Promise(r=>setImmediate(r));
+ const componentPanel=validComponentView.get('autoRaces').children[0].children[0]
+  .children.find(x=>x.className==='real-workout-band-order');
+ const subpanel=componentPanel.children.find(x=>x.className==='workout-component-ranks');
+ assert.ok(subpanel);
+ assert.ok(subpanel.children.some(x=>x.textContent==='1番：追切 1位／仕上 7位／1週前 1位'));
+ for(const mutate of [
+  x=>x[0].lastWeekRank=null,x=>x[0].number=2,x=>x[0].workoutRank=3,
+  x=>x[0].finishRank=0,x=>x[0].rawIndex=90
+ ]){
+  const bad=structuredClone(componentData);mutate(bad.workoutNumericComparison.races[0].componentRanks);
+  const invalid=boot({initialServerRaw:bad});await new Promise(r=>setImmediate(r));
+  const panel=invalid.get('autoRaces').children[0].children[0].children.find(x=>x.className==='real-workout-band-order');
+  assert.ok(panel.children.some(x=>x.textContent==='1番：30.00 / 30点'));
+  assert.equal(panel.children.some(x=>x.className==='workout-component-ranks'),false);
+ }
  const numericView=boot({initialServerRaw:numericOrder});
  await new Promise(r=>setImmediate(r));
  const numericPanel=numericView.get('autoRaces').children[0].children[0]
