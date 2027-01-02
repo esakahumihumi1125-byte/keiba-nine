@@ -12,7 +12,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#09172b">
 <title>ARC RACE｜100円仮想収支</title>
-<link rel="stylesheet" href="/owner-100yen-review.css?v=20270102-factor-band-study"></head><body><main>
+<link rel="stylesheet" href="/owner-100yen-review.css?v=20270102-factor-joint-study"></head><body><main>
 <header class="arc-owner-brand"><div><strong>ARC RACE</strong><small>OWNER</small></div>__ARC_OWNER_HORSE_MARK__<span>結果</span></header>
 <div class="arc-date-strip"><label for="day">開催日</label><input id="day" type="date"><button id="load" type="button">表示</button><a class="arc-result-win5" href="/owner-win5">WIN5</a></div><p id="status" class="muted" role="status">開催日を選んで確認してください。</p>
 <p class="arc-review-state">仮想収支（実購入ではありません）・未確認結果は集計対象外</p><p id="arcMailHeroStatus" class="muted arc-reference-hero-note" role="status"></p><section class="arc-total" id="arcReferenceHero" hidden>__ARC_OWNER_HERO_HORSE__<h2>本日の参考仮想収支</h2>
@@ -154,7 +154,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
 </details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/">ホーム</a><a id="arcResultForecastLink" href="/owner-preday-forecast">予想</a><a id="arcResultCurrentLink" href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
-</main><script src="/owner-100yen-review.js?v=20270102-factor-band-study" defer></script></body></html>"""
+</main><script src="/owner-100yen-review.js?v=20270102-factor-joint-study" defer></script></body></html>"""
 
 HTML = HTML.replace("__ARC_OWNER_HORSE_MARK__", horse_mark("arc-horse-mark"))
 HTML = HTML.replace("__ARC_OWNER_HERO_HORSE__", horse_mark("arc-hero-horse"))
@@ -3410,6 +3410,63 @@ function signedFactorBandStudy(rows){
   common:{races:common.length,days:new Set(common.map(r=>r[0].date)).size,
    factors:indices.map(i=>({index:i,summary:factorBandSummary(common.map(r=>r[i]))}))}};
 }
+// No finishing-order reconstruction: the signed grade/outcome receipts retain
+// per-factor margins, not the observed joint finish counts. Bound the latter
+// conservatively using only the two margins and the prestart group capacities.
+function factorJointBounds(c,a,b,k){
+ const lower=Math.max(0,a-c.left,b-c.right,a+b-k);
+ const upper=Math.min(c.both,a,b,c.neither+a+b-k);
+ if(lower>upper)return null;
+ return {both:[lower,upper],one:[a+b-2*upper,a+b-2*lower],neither:[k-a-b+lower,k-a-b+upper]};
+}
+function factorJointCase(prestart,row,indices){
+ const s=row.snapshot,p=prestart.get(factorIdentity(s))?.snapshot;
+ if(!p||p.runnerCount!==s.runnerCount||p.horses.length!==s.runnerCount)return {hold:'invalid'};
+ const checks=indices.map(i=>factorBandCase(row,i));
+ if(checks.some(c=>c.hold==='invalid'))return {hold:'invalid'};
+ if(checks.some(c=>c.hold==='ungraded'))return {hold:'ungraded'};
+ const c={both:0,left:0,right:0,neither:0};
+ for(const horse of p.horses){
+  const grades=indices.map(i=>horse.slots[i]?.[0]);
+  if(grades.some(g=>!['S','A','B','C'].includes(g)))return {hold:'ungraded'};
+  const [a,b]=grades.map(g=>g==='S'||g==='A');
+  c[a?(b?'both':'left'):(b?'right':'neither')]++;
+ }
+ const [a,b]=indices.map(i=>s.counts[i][0].map((v,j)=>v+s.counts[i][1][j]));
+ if(a[0]!==c.both+c.left||b[0]!==c.both+c.right)return {hold:'invalid'};
+ const win=factorJointBounds(c,a[1],b[1],1),top3=factorJointBounds(c,a[3],b[3],3);
+ if(!win||!top3)return {hold:'invalid'};
+ return {hold:null,date:s.date,counts:c,events:{win,top3}};
+}
+function factorJointSummary(cases){
+ const holds={ungraded:0,invalid:0},heads={both:0,left:0,right:0,neither:0};
+ const groups=['both','one','neither'],events=['win','top3'];
+ const rates=Object.fromEntries(events.map(e=>[e,{exact:0,ranges:Object.fromEntries(groups.map(g=>[g,[0,0]]))}]));
+ const days=new Set();let valid=0,compared=0;
+ for(const r of cases){
+  if(r.hold){holds[r.hold]++;continue;}
+  valid++;
+  const c=r.counts;for(const key of Object.keys(heads))heads[key]+=c[key];
+  const size={both:c.both,one:c.left+c.right,neither:c.neither};
+  // The three rates use identical races and equal race weight.
+  if(groups.some(g=>size[g]===0))continue;
+  compared++;days.add(r.date);
+  for(const event of events){
+   const v=r.events[event],m=rates[event];
+   if(v.both[0]===v.both[1])m.exact++;
+   for(const g of groups)for(let j=0;j<2;j++)m.ranges[g][j]+=v[g][j]/size[g];
+  }
+ }
+ for(const event of events)for(const g of groups){
+  const r=rates[event].ranges[g];rates[event].ranges[g]=compared?r.map(x=>x/compared):null;
+ }
+ const either=heads.both+heads.left+heads.right;
+ return {total:cases.length,valid,holds,heads,compared,days:days.size,rates,overlap:either?heads.both/either:null,
+  show:compared>=10&&days.size>=3};
+}
+function signedFactorJointStudy(prestart,rows){
+ return [[0,1],[2,3],[3,4]].map(indices=>({indices,summary:factorJointSummary(rows.map(r=>factorJointCase(prestart,r,indices)))}));
+}
 function signedCalibrationStudy(checked){
  const pre=new Map(),rows=[],refs=[],contexts=new Map();let contextMissing=0,contextInvalid=0;
  for(const {item,verified:v} of checked){
@@ -3434,7 +3491,7 @@ function signedCalibrationStudy(checked){
   return {key:scope.key,label:scope.label,all:commonFactorComparison(pre,rows,scope.indices),
    matched:commonFactorComparison(pre,rows,scope.indices,targets)};
  });
- return {pairs:rows.length,references:refs.length,common,bandStudy:signedFactorBandStudy(rows),
+ return {pairs:rows.length,references:refs.length,common,bandStudy:signedFactorBandStudy(rows),jointStudy:signedFactorJointStudy(pre,rows),
   training:{all:trainingGradeStudy(pre,rows),matched:trainingGradeStudy(pre,rows,trainingTargets)},
   recent:{all:recentGradeStudy(pre,rows),matched:recentGradeStudy(pre,rows,recentTargets)},
   pace:{all:paceGradeStudy(pre,rows),matched:paceGradeStudy(pre,rows,paceTargets)},
@@ -3635,6 +3692,32 @@ function renderSignedFactorBandStudy(study){
  }
  section.append(individual);return section;
 }
+function renderSignedFactorJointStudy(study){
+ const section=el('details',undefined,'arc-failure-row');section.id='arcFactorJointStudy';
+ section.append(el('summary','2項目のS/A評価の重なり・成績範囲'),
+  el('p','署名確認済みの発走前評価と項目別の1着・3着内件数を使用。個別着順は保存されていないため、両項目の高評価馬の実績は件数から成立する保守的な範囲で表示します。範囲は信頼区間・将来の勝率ではありません。','muted'),
+  el('p','S/A＝高評価、B/C＝その他。全頭評価済みのRのみ。重複割合は少なくとも片方がS/Aの馬のうち両方S/Aの割合。成績範囲は両方・片方・どちらもなしの3群が存在する同一Rを等重みで比較します。','muted'));
+ const pct=v=>(100*v).toFixed(1)+'%';
+ const range=v=>Math.abs(v[0]-v[1])<1e-12?pct(v[0]):
+  (Math.floor(v[0]*1000+1e-9)/10).toFixed(1)+'%〜'+(Math.ceil(v[1]*1000-1e-9)/10).toFixed(1)+'%';
+ for(const {indices,summary:s} of study){
+  const item=el('details',undefined,'arc-factor-joint-item');
+  item.append(el('summary',indices.map(i=>FACTOR_OUTCOME_NAMES[i]).join(' × ')+'｜全頭評価 '+s.valid+'/'+s.total+'R'),
+   el('p','両方S/A '+s.heads.both+'頭／片方のみ '+(s.heads.left+s.heads.right)+'頭／両方B/C '+s.heads.neither+'頭'),
+   el('p','内訳：左のみ '+s.heads.left+'頭／右のみ '+s.heads.right+'頭｜重複割合 '+(s.overlap===null?'未集計':pct(s.overlap)),'muted'),
+   el('p','保留：全頭評価不足 '+s.holds.ungraded+'R／記録不整合 '+s.holds.invalid+'R','muted'),
+   el('p','3群共通 '+s.compared+'/'+s.valid+'R・'+s.days+'日（群が空のR '+(s.valid-s.compared)+'R）','muted'));
+  if(s.show){
+   for(const [event,label] of [['win','1着'],['top3','3着内']]){
+    const m=s.rates[event];
+    item.append(el('p',label+'：両方 '+range(m.ranges.both)+'／片方 '+range(m.ranges.one)+'／両方B/C '+range(m.ranges.neither)),
+     el('p','集計から件数が一意に定まるR '+m.exact+'/'+s.compared+'R。幅のある値を確定成績にしません。','muted'));
+   }
+  }else item.append(el('p','成績範囲は3群共通10R・3日以上まで保留。','muted'));
+  section.append(item);
+ }
+ return section;
+}
 function renderSignedCalibration(checked){
  const host=$('signedCalibrationRows'),status=$('signedCalibrationStatus'),s=signedCalibrationStudy(checked);
  host.replaceChildren();
@@ -3649,6 +3732,7 @@ function renderSignedCalibration(checked){
   common.append(section);
  }
  host.append(common,renderSignedFactorBandStudy(s.bandStudy));
+ host.append(renderSignedFactorJointStudy(s.jointStudy));
  const training=el('details',undefined,'arc-failure-row');
  training.append(el('summary','調教評価の区別力（4段階と2段階）'),
   renderTrainingGradeScope('署名確認済み全対象',s.training.all),
@@ -5798,3 +5882,5 @@ CSS += """
 CSS += "\n#arcMailRows tr[hidden]{display:none!important}.arc-mail-race-link{display:flex;align-items:center;min-height:44px;font-size:12px;color:#a8dfff;overflow-wrap:anywhere}.arc-failure-detail-row .arc-mail-race-link{width:max-content;max-width:100%}"
 
 CSS += "\n#arcFactorBandStudy summary{min-height:44px;padding:9px 0;overflow-wrap:anywhere}#arcFactorBandStudy .arc-factor-band-result{padding:3px 0 7px}#arcFactorBandStudy p{overflow-wrap:anywhere}"
+
+CSS += "\n#arcFactorJointStudy summary{min-height:44px;padding:9px 0;overflow-wrap:anywhere}#arcFactorJointStudy p{overflow-wrap:anywhere}"
