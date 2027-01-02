@@ -4605,7 +4605,6 @@ function filterMailRaces(){
   source+'・参考照合：'+count+'/'+rows.length+'R（'+(host.dataset.complete==='true'?'確認済み固定記録の一覧':'取得済みの範囲のみ・一覧未完了')+'）'+
   (filter==='paired'?'・原案の両段階':filter==='miss'||filter==='pending'?'・原案・可変案のいずれか':''):'';
 }
-$('arcMailRaceFilter').onchange=filterMailRaces;
 function paintMailReview(rows,saved,source='jra_result_page',archiveComplete=false){
  renderMailStageArchiveCoverage(rows,saved,archiveComplete);
  publishReferenceHero(rows,saved,source);
@@ -4707,6 +4706,7 @@ function paintMailReview(rows,saved,source='jra_result_page',archiveComplete=fal
  }
  filterMailRaces();
 }
+$('arcMailRaceFilter').onchange=filterMailRaces;
 $('arcMailReview').onclick=async()=>{
  const day=$('day').value;
  resetMailReference();const seq=mailReviewRequest;
