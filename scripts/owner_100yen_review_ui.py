@@ -99,7 +99,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div id="factorJointArchiveRows"></div>
 <p class="muted">組合せ・各条件ごとに3群共通10R以上、3開催日以上で各R等重みの割合を表示。発走前の同一署名資料がない距離・馬場は保留。頭数は4〜7・8〜12・13〜18頭。クラスは発走前のJRDB番組名に明記された区分のみ（JRA公式未確認）。名前だけの競走は保留。条件別は独立集計で、条件間の因果関係は示しません。研究用の記述比較で、正式採点・勝率予測・回収率ではありません。追加データ取得・サーバー保存なし。</p></details>
 <details id="factorContributionArchivePanel" class="arc-failure-details"><summary>項目寄与の複数開催日比較（署名確認）</summary>
-<p class="muted">通常照合で対象の全固定Rが発走予定時刻を過ぎた後、比較可能な日別集計を端末に初回のみ保存。主要5項目は競馬場・芝ダート・距離・発走前馬場状態・出走頭数・明記クラス別に単独と除外差を比較。未照合・未評価のRは区別します。馬名・馬番・着順・オッズは新規保存しません。対象は保存済み固定Rで、JRA全開催とは異なります。暫定結果の訂正は自動反映しません。</p>
+<p class="muted">通常照合で対象の全固定Rが発走予定時刻を過ぎた後、比較可能な日別集計を端末に初回のみ保存。主要5項目は競馬場・芝ダート・距離・発走前馬場状態・出走頭数・明記クラス別に単独と除外差を比較。署名確認後は開催日順の前半・後半も比較できます。未照合・未評価のRは区別します。馬名・馬番・着順・オッズは新規保存しません。対象は保存済み固定Rで、JRA全開催とは異なります。暫定結果の訂正は自動反映しません。</p>
 <p id="factorContributionArchiveStatus" role="status" class="muted">保存記録を確認します。</p>
 <button id="factorContributionArchiveVerify" type="button">保存集計の署名を確認して累計比較</button>
 <div id="factorContributionArchiveRows"></div>
@@ -162,7 +162,7 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <p class="muted">表示専用です。予想・購入・記録・JRDBの原資料は変更しません。
 公式結果の自動取り込みが未完成の場合、仮想回収率は未確定のまま表示されます。</p>
 </details><nav class="arc-owner-bottom" aria-label="本人用メニュー"><a href="/">ホーム</a><a id="arcResultForecastLink" href="/owner-preday-forecast">予想</a><a id="arcResultCurrentLink" href="/owner-100yen-review" aria-current="page">結果</a><a href="/owner-gmail-setup">設定</a></nav>
-</main><script src="/owner-100yen-review.js?v=20270102-factor-joint-daily" defer></script></body></html>"""
+</main><script src="/owner-100yen-review.js?v=20270103-factor-temporal" defer></script></body></html>"""
 
 HTML = HTML.replace("__ARC_OWNER_HORSE_MARK__", horse_mark("arc-horse-mark"))
 HTML = HTML.replace("__ARC_OWNER_HERO_HORSE__", horse_mark("arc-hero-horse"))
@@ -2628,6 +2628,117 @@ function contributionContextSections(study,snaps){
  sections.push(el('p','距離・頭数は固定区分。クラスは発走前JRDB番組名で明記された場合のみ。各区分の同点率が高い場合は区別力の判断に注意。的中率・正式配点の根拠ではありません。','muted'));
  return sections;
 }
+// Retrospective date split only. Daily receipts do not attest when earlier
+// aggregates were available, so this must not be called a prestart forecast
+// holdout or used to choose formal weights. No reads, writes, or new receipts.
+function contributionTemporalBucket(indices){
+ const keys=indices.map(i=>FACTOR_OUTCOME_FACTORS[i]);
+ const models=['combined',...keys.map(k=>'single_'+k),...keys.map(k=>'without_'+k)];
+ return {raceCount:0,dayCount:0,models:Object.fromEntries(models.map(k=>[k,{win:[0,0],top3:[0,0]}]))};
+}
+function contributionTemporalAdd(bucket,n,models){
+ if(n===0)return;
+ bucket.raceCount+=n;bucket.dayCount++;
+ for(const key of Object.keys(bucket.models))for(const event of ['win','top3'])for(let i=0;i<2;i++)
+  bucket.models[key][event][i]+=models[key][event][i];
+}
+function contributionTemporalWindow(snaps){
+ const scopes=CONTRIBUTION_DAY_SCOPES.map(([,indices])=>contributionTemporalBucket(indices));
+ const dims=CONTRIBUTION_CONTEXT_DIMS.map(()=>({older:0,unknown:0,known:0,groups:new Map()}));
+ const major=CONTRIBUTION_DAY_SCOPES[1][1];
+ for(const s of snaps){
+  for(const [i,g] of s.scopeResults.entries())contributionTemporalAdd(scopes[i],g.raceCount,g.models);
+  const eligible=s.scopeResults[1].raceCount;
+  for(const [i,d] of dims.entries()){
+   if(s.version===CONTRIBUTION_CONTEXT_LEGACY||(i>=3&&s.version===CONTRIBUTION_CONTEXT_PREVIOUS)){
+    d.older+=eligible;continue;
+   }
+   const saved=s.contextDimensions[i];
+   d.unknown+=saved.holdCount;
+   for(const group of saved.groups){
+    const target=d.groups.get(group.key)||contributionTemporalBucket(major);
+    contributionTemporalAdd(target,group.raceCount,contributionContextGroupModels(s,group));
+    d.known+=group.raceCount;d.groups.set(group.key,target);
+   }
+  }
+ }
+ return {scopes,dims};
+}
+function contributionTemporalStudy(snaps){
+ // One global date split, not optimized for the outcome or for each subgroup.
+ const ordered=snaps.slice().sort((a,b)=>a.date.localeCompare(b.date));
+ if(new Set(ordered.map(s=>s.date)).size!==ordered.length)throw Error('時系列開催日重複');
+ const cut=Math.floor(ordered.length/2);
+ const early=ordered.slice(0,cut),late=ordered.slice(cut);
+ return {dayCount:ordered.length,earlyDates:early.map(s=>s.date),lateDates:late.map(s=>s.date),
+  early:contributionTemporalWindow(early),late:contributionTemporalWindow(late)};
+}
+function contributionTemporalDirection(a,b){
+ // A fixed half-percentage-point descriptive deadband, not significance.
+ const sign=x=>x>=0.005?1:x<=-0.005?-1:0;
+ const x=sign(a),y=sign(b);
+ if(!x&&!y)return '小差';
+ if(!x||!y)return '方向保留';
+ if(x!==y)return '反転';
+ return x>0?'正方向継続':'負方向継続';
+}
+function contributionTemporalReady(g){return g.raceCount>=10&&g.dayCount>=3;}
+function contributionTemporalMetrics(bucket,key,event){
+ const scale=bucket.raceCount*100000000,all=bucket.models.combined[event][0];
+ return {single:bucket.models['single_'+key][event][0]/scale,
+         delta:(all-bucket.models['without_'+key][event][0])/scale,
+         tie:bucket.models['single_'+key][event][1]/scale};
+}
+function contributionTemporalPair(label,early,late,indices){
+ const part=el('div',undefined,'arc-failure-row');
+ part.append(el('strong',label),el('p','前半 '+early.raceCount+'R・'+early.dayCount+'日／後半 '+late.raceCount+'R・'+late.dayCount+'日','muted'));
+ if(!contributionTemporalReady(early)||!contributionTemporalReady(late)){
+  part.append(el('p','両期間それぞれ10R・3開催日以上に達するまで比較保留。','muted'));return part;
+ }
+ const rate=x=>(100*x).toFixed(1)+'%',diff=x=>(x>=0?'+':'')+(100*x).toFixed(1)+'pt';
+ const cell=(key,event)=>{
+  const a=contributionTemporalMetrics(early,key,event),b=contributionTemporalMetrics(late,key,event);
+  return '単独 '+rate(a.single)+'→'+rate(b.single)+'／同点 '+rate(a.tie)+'→'+rate(b.tie)+
+   '／除外差 '+diff(a.delta)+'→'+diff(b.delta)+'（'+contributionTemporalDirection(a.delta,b.delta)+'）';
+ };
+ const rows=indices.map(i=>[FACTOR_OUTCOME_NAMES[i],cell(FACTOR_OUTCOME_FACTORS[i],'win'),cell(FACTOR_OUTCOME_FACTORS[i],'top3')]);
+ part.append(table(['項目','1着：前半→後半','3着内：前半→後半'],rows));
+ return part;
+}
+function contributionTemporalSection(snaps){
+ const panel=el('details',undefined,'arc-failure-details');
+ panel.append(el('summary','開催日順の前半・後半比較（事後再現性）'),
+  el('p','同じ署名確認済み日別記録を日付順に固定分割。後半結果による分割・項目選択・配点変更は行いません。各期間には同じRで全対象項目が揃った資料だけを含め各R等重み。','muted'),
+  el('p','日別集計の発行時刻は保存していないため、前半の結果が後半の発走前に使えたことは保証できません。これは事後の記述比較で、将来の精度・因果関係・統計的有意性を示しません。','muted'));
+ const study=contributionTemporalStudy(snaps);
+ if(study.dayCount<6){
+  panel.append(el('p','署名確認 '+study.dayCount+'日。前半・後半それぞれ3日を確保するため6開催日以上まで保留。','muted'));return panel;
+ }
+ const period=dates=>dates[0]+'〜'+dates[dates.length-1]+'（'+dates.length+'日）';
+ panel.append(el('p','前半 '+period(study.earlyDates)+'／後半 '+period(study.lateDates)),
+  el('p','除外差の正はその項目を外すと一致度が低下、負は上昇。絶対値0.5pt未満を小差とし、方向は記述用の固定目安です。','muted'));
+ for(const [i,[,indices]] of CONTRIBUTION_DAY_SCOPES.entries())
+  panel.append(contributionTemporalPair(indices.length+'項目の比較',study.early.scopes[i],study.late.scopes[i],indices));
+ const conditions=el('details',undefined,'arc-failure-details');
+ conditions.append(el('summary','主要5項目・条件別の前半／後半比較'));
+ for(const [i,[dim,label,keys]] of CONTRIBUTION_CONTEXT_DIMS.entries()){
+  const e=study.early.dims[i],l=study.late.dims[i],major=CONTRIBUTION_DAY_SCOPES[1][1];
+  const part=el('details',undefined,'arc-failure-details');
+  part.append(el('summary',label+'｜前半 '+e.known+'R／後半 '+l.known+'R'),
+   el('p','前半：旧形式 '+e.older+'R・未確認 '+e.unknown+'R／後半：旧形式 '+l.older+'R・未確認 '+l.unknown+'R。','muted'));
+  let count=0;
+  for(const key of keys){
+   if(!e.groups.has(key)&&!l.groups.has(key))continue;
+   count++;
+   part.append(contributionTemporalPair(key+(dim==='distanceBand'?'m':dim==='runnerBand'?'頭':''),
+    e.groups.get(key)||contributionTemporalBucket(major),l.groups.get(key)||contributionTemporalBucket(major),major));
+  }
+  if(!count)part.append(el('p','条件確認済みの比較記録なし。','muted'));
+  conditions.append(part);
+ }
+ panel.append(conditions);
+ return panel;
+}
 function renderVerifiedContributionArchive(data,records){
  const host=$('factorContributionArchiveRows'),status=$('factorContributionArchiveStatus');
  const snaps=records.map(contributionArchiveDay),dates=snaps.map(s=>s.date).sort();
@@ -2671,6 +2782,9 @@ function renderVerifiedContributionArchive(data,records){
   sections.push(part);
  }
  sections.push(...contributionContextSections(data.contextStudy,snaps));
+ // Reached only after the archive verification response and existing consistency
+ // checks. The temporal comparison uses these same verified local snapshots.
+ sections.push(contributionTemporalSection(snaps));
  host.replaceChildren();host.append(...sections);
  status.textContent='署名確認 '+records.length+'日（'+data.periodStart+'～'+data.periodEnd+'）／固定対象 '+requested+'R・照合 '+observed+'R・保留 '+data.pendingRaceCount+'R。追加取得なし。';
 }
