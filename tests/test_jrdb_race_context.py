@@ -122,7 +122,34 @@ class RaceContextTests(unittest.TestCase):
         report = audit_race_context(programme, holding, "20261101")
         self.assertTrue(report["races"][0]["conditionUpdateRecorded"])
         self.assertTrue(report["races"][0]["goingAvailable"])
+        self.assertEqual(report["races"][0]["conditionUpdateFreshnessStatus"], "outside_window")
         self.assertFalse(report["raceConditionsVerified"])
+
+    def test_going_update_window_is_jst_and_independent_of_lock(self):
+        programme, holding = fake()
+        cutoff = datetime.fromisoformat("2026-11-01T09:00:00+09:00")
+        cases = (
+            ("2026-10-29T14:59:59Z", "outside_window", "before_or_at_cutoff"),
+            ("2026-10-29T15:00:00Z", "within_window", "before_or_at_cutoff"),
+            ("2026-11-01T00:00:00Z", "within_window", "before_or_at_cutoff"),
+            ("2026-11-01T00:01:00Z", "within_window", "after_cutoff"),
+            ("2026-11-01T15:00:00Z", "outside_window", "after_cutoff"),
+            ("2026-10-31", "unknown", "unknown"),
+        )
+        for stamp, freshness, order in cases:
+            with self.subTest(stamp=stamp):
+                holding[0]["updated_at"] = stamp
+                original = copy.deepcopy((programme, holding))
+                out = audit_race_context(programme, holding, "20261101", assessment_cutoff=cutoff)
+                self.assertEqual((programme, holding), original)
+                tokyo = [r for r in out["races"] if r["track"] == "東京"]
+                self.assertEqual(len(tokyo), 2)
+                for race in tokyo:
+                    self.assertTrue(race["goingAvailable"])
+                    self.assertEqual(race["conditionUpdateFreshnessStatus"], freshness)
+                    self.assertEqual(race["conditionUpdateCutoffStatus"], order)
+                self.assertFalse(out["predictionReady"])
+                self.assertNotIn(stamp, repr(out))
 
     def test_future_dated_venue_update_is_not_prestart_evidence(self):
         programme, holding = fake()

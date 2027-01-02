@@ -4,11 +4,15 @@ This is a bounded presence/consistency check, not a horse suitability
 assessment. Do not return provider rows, horse names or any prediction.
 """
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from jrdb_program_preview import TRACKS
 
 VERSION = "race-context-1"
+JST = timezone(timedelta(hours=9))
+# Same selected-date lead window as the owner prestart score reference.
+# This is a conservative evidence eligibility rule, not a calibrated model.
+MAX_CONDITION_LEAD_DAYS = 2
 HOLDING = re.compile(r"[0-9a-f]{6}\Z", re.ASCII)
 DATE = re.compile(r"[0-9]{8}\Z", re.ASCII)
 DATE_DASHED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z", re.ASCII)
@@ -76,7 +80,7 @@ def audit_race_context(programme, holding_rows, requested_date, *, assessment_cu
     if not isinstance(requested_date, str) or not DATE.fullmatch(requested_date):
         raise RaceContextError("Invalid target date")
     try:
-        datetime.strptime(requested_date, "%Y%m%d")
+        target_day = datetime.strptime(requested_date, "%Y%m%d").date()
     except ValueError:
         raise RaceContextError("Invalid calendar date") from None
     if not isinstance(programme, list) or len(programme) > 120:
@@ -104,12 +108,18 @@ def audit_race_context(programme, holding_rows, requested_date, *, assessment_cu
         # cannot be used to retrospectively add a stronger going score.
         # Unknown / date-only / timezone-free metadata stays 'unknown'.
         cutoff_status = "unknown"
-        if has_offset and assessment_cutoff is not None:
+        freshness = "unknown"
+        if has_offset:
             at = datetime.fromisoformat(updated.replace("Z", "+00:00"))
-            cutoff_status = ("after_cutoff" if at > assessment_cutoff
-                             else "before_or_at_cutoff")
+            lead = (target_day - at.astimezone(JST).date()).days
+            freshness = ("within_window" if 0 <= lead <= MAX_CONDITION_LEAD_DAYS
+                         else "outside_window")
+            if assessment_cutoff is not None:
+                cutoff_status = ("after_cutoff" if at > assessment_cutoff
+                                 else "before_or_at_cutoff")
         venues[track] = {"turf": turf, "dirt": dirt,
                          "cutoffStatus": cutoff_status,
+                         "freshnessStatus": freshness,
                          # Only offset-aware metadata is counted as a
                          # recorded point-in-time marker. The existence or
                          # order of this marker does NOT prove freshness.
@@ -146,6 +156,8 @@ def audit_race_context(programme, holding_rows, requested_date, *, assessment_cu
             "conditionUpdateRecorded": bool(venue and venue["updateRecorded"]),
             "conditionUpdateCutoffStatus": (venue["cutoffStatus"] if venue
                                            else "unknown"),
+            "conditionUpdateFreshnessStatus": (venue["freshnessStatus"] if venue
+                                              else "unknown"),
             "courseInfoPresent": context_present,
             "horseCourseSuitabilityAssessed": False,
             "horseGoingSuitabilityAssessed": False,
@@ -163,6 +175,7 @@ def audit_race_context(programme, holding_rows, requested_date, *, assessment_cu
         "note": ("番組の芝/ダート・距離・回り方向と開催馬場データの存在を確認。"
                  "馬場更新日時の時差なし/日付のみは時刻未確認として扱う。"
                  "予想固定後に更新されたと分かる馬場は参考採点に使用しない。"
-                 "馬場の最新性、取消、競走馬の距離/コース/不良馬場適性は未検証。"
+                 "開催日の2日前から当日まで（日本時間）の更新日時のみ参考採点の候補。"
+                 "この期間内でも実際の最新性、取消、競走馬の距離/コース/不良馬場適性は未検証。"
                  "馬ごとの比較・適性ランク・買い目は一切作成していません。")
     }

@@ -200,7 +200,11 @@ def _ground_condition_research(race, entry, context):
     # remains useful as a display observation, but it cannot grade a horse
     # unless the feed revision can be placed before the prediction cutoff.
     if (cutoff_status != 'before_or_at_cutoff'
-            or context.get('conditionUpdateRecorded') is not True):
+            or context.get('conditionUpdateRecorded') is not True
+            # An offset-aware, pre-lock update can still be stale. Only
+            # the source audit's explicit JST race-window check permits
+            # provisional points. Older contexts lack that evidence.
+            or context.get('conditionUpdateFreshnessStatus') != 'within_window'):
         return None, 'ground_going_unknown'
     mudder = entry.get('mudder_cd')
     if type(mudder) is not str or mudder not in ('1', '2', '3'):
