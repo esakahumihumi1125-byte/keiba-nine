@@ -211,6 +211,68 @@ class OwnerJointDailyTests(unittest.TestCase):
         with self.assertRaises(FactorCaptureError):
             verify_joint_days(tampered,SECRET)
 
+    def test_class_and_size_context_three_versions(self):
+        from owner_factor_observation_receipts import CLASS_VERSION
+        from owner_factor_outcome_review import (_joint_day_sign, JOINT_DAY_VERSION,
+                                                 JOINT_DAY_CONTEXT_LEGACY, JOINT_DAY_LEGACY)
+        days=[]
+        for index,day in enumerate(("20261212","20261213","20261219","20261220","20261226")):
+            date=day[:4]+"-"+day[4:6]+"-"+day[6:]
+            pre,_=fixture()
+            rows=[]
+            for i,r in enumerate(pre[:6]):
+                s=r["snapshot"]
+                s["date"]=day
+                for k in ("capturedAt","scheduledOffAt"):
+                    s[k]=date+s[k][10:]
+                count=4 if i<4 else 8 if i==4 else 13
+                original=copy.deepcopy(s["horses"])
+                s["horses"]=[{"number":h+1,"slots":copy.deepcopy(original[h%4]["slots"])} for h in range(count)]
+                s["runnerCount"]=count
+                if i<5:
+                    s.update(version=CLASS_VERSION,raceClass="1勝クラス" if i<4 else "未勝利")
+                r["signature"]=_sign(s,SECRET)
+                rows.extend({"racekey":f"092611{i+1:02d}","racedate":day,"horse_number":f"{h+1:02d}",
+                             "order_of_finish":str(h+1)} for h in range(count))
+            report=issue_factor_outcomes(pre[:6],rows,SECRET,day,now=date+"T07:00:00Z",source_read_count=1)
+            self.assertEqual(report["observedRaceCount"],6)
+            receipt=report["factorJointDayReceipt"]
+            self.assertEqual(receipt["snapshot"]["version"],JOINT_DAY_VERSION)
+            if index==0:
+                receipt["snapshot"].pop("contextPairs");receipt["snapshot"]["version"]=JOINT_DAY_LEGACY
+                receipt["signature"]=_joint_day_sign(receipt["snapshot"],SECRET)
+            elif index==1:
+                receipt["snapshot"]["contextPairs"]=[dims[:4] for dims in receipt["snapshot"]["contextPairs"]]
+                receipt["snapshot"]["version"]=JOINT_DAY_CONTEXT_LEGACY
+                receipt["signature"]=_joint_day_sign(receipt["snapshot"],SECRET)
+            days.append(receipt)
+        verified=verify_joint_days(days,SECRET)
+        pair=verified["contextStudy"]["pairResults"][0]
+        self.assertEqual(pair["eligibleRaceCount"],30)
+        self.assertEqual(pair["legacyRaceCount"],6)
+        dims={d["dimension"]:d for d in pair["dimensions"]}
+        self.assertEqual(dims["venue"]["olderFormatRaceCount"],6)
+        size=dims["runnerBand"]
+        self.assertEqual((size["knownRaceCount"],size["olderFormatRaceCount"],size["contextHoldCount"]),(18,12,0))
+        bins={g["key"]:g for g in size["groups"]}
+        self.assertEqual((bins["4-7"]["raceCount"],bins["4-7"]["dayCount"]),(12,3))
+        self.assertTrue(bins["4-7"]["ratesShown"])
+        self.assertFalse(bins["8-12"]["ratesShown"])
+        self.assertFalse(bins["13-18"]["ratesShown"])
+        cl=dims["raceClass"]
+        self.assertEqual((cl["knownRaceCount"],cl["olderFormatRaceCount"],cl["contextHoldCount"]),(15,12,3))
+        groups={g["key"]:g for g in cl["groups"]}
+        self.assertTrue(groups["1勝クラス"]["ratesShown"])
+        self.assertEqual(groups["1勝クラス"]["groups"]["both"]["meanWin"],1.)
+        self.assertFalse(groups["未勝利"]["ratesShown"])
+        invalid=copy.deepcopy(days)
+        group=invalid[-1]["snapshot"]["contextPairs"][0][4]["groups"][0]
+        group[0]="13-18"
+        invalid[-1]["signature"]=_joint_day_sign(invalid[-1]["snapshot"],SECRET)
+        with self.assertRaises(FactorCaptureError):
+            verify_joint_days(invalid,SECRET)
+        self.assertEqual(verified["providerCalls"],0)
+
     def test_private_route_verifies_only_anonymous_days(self):
         from test_private_service import SETTINGS, call
         from private_service import create_app
@@ -262,6 +324,8 @@ assert.match($('factorJointArchiveStatus').textContent,/署名確認済 1日/);
 assert.match(JSON.stringify($('factorJointArchiveRows')),/割合は3群共通10R・3開催日以上まで保留/);
 assert.match(JSON.stringify($('factorJointArchiveRows')),/条件別の組合せ実測成績/);
 assert.match(JSON.stringify($('factorJointArchiveRows')),/芝・良｜10R／1日/);
+assert.match(JSON.stringify($('factorJointArchiveRows')),/4-7頭｜10R／1日/);
+assert.match(JSON.stringify($('factorJointArchiveRows')),/番組クラス（明記のみ）：確認 0R／保留 10R/);
 const bad=JSON.parse(JSON.stringify(verified));
 bad.contextStudy.pairResults[0].dimensions[3].knownRaceCount++;
 assert.throws(()=>renderVerifiedJointDays(bad,jointDayLocal().snaps));
