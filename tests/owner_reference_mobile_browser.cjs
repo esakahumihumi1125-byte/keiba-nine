@@ -349,6 +349,54 @@ print(json.dumps(dict(pages=pages,png=base64.b64encode(asset["body"]).decode(),l
       assert.match(await earlyPage.locator('.arc-stage-name-total').textContent(),/40点.*4,000円/);
       await earlyPage.screenshot({path:`${screenshotDir}/forecast-early-${width}.png`,fullPage:true});
       await earlyPage.close();
+      // Real UI with synthetic server forecast and archive read-back. No actual
+      // storage, receipt purchase or provider call is made by this browser.
+      const savePage=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
+      await savePage.route('**/*',route=>fixtureRoute(route,html));
+      await savePage.goto(fixtureOrigin+'/owner-preday-forecast?date='+day);
+      await savePage.addStyleTag({content:css});
+      await savePage.evaluate(({day})=>{
+        const RealDate=Date;
+        window.Date=class extends RealDate {
+          constructor(...args){super(...(args.length?args:[day+'T01:00:00Z']));}
+          static now(){return RealDate.parse(day+'T01:00:00Z');}
+        };
+        const races=[1,2].map(race=>({track:'東京',race,time:race===1?'10:04':'10:05',course:'芝1400',field:9,
+          rank:[1,2,3,4,5,6,7],first:[1,2],second:[1,2,3,4],third:[1,2,3,4,5,6,7],points:30,
+          confidence:3,status:'買い候補',headNames:['テストA','テストB'],note:'テスト',
+          provisional:true,jraOfficialConfirmed:false,fullFactorVerified:false}));
+        const receipts=races.map(r=>({signature:'a'.repeat(64),snapshot:{date:day,track:r.track,race:r.race,
+          sourceKind:'prestart-locked',actualPurchase:false,scheduleVerified:false,predictionVerified:false,
+          lockedAt:day+'T09:59:00+09:00',scheduledOffAt:day+'T'+r.time+':00+09:00',
+          trifectaTickets:[[1,2,3]],trioTickets:[]}}));
+        let savePosts=0;
+        window.fetch=async(url,options)=>{
+          let result={available:false};
+          if(url==='/api/owner-preday-forecast')result={available:true,autoArchiveEnabled:true,forecast:{
+            schema:'keiba-nine-private-preday-review-v1',date:day,races,raceCount:races.length,
+            sourceKind:'owner-private-authored-preday',predictionReady:false,officialJraVerified:false,purchased:false}};
+          if(url.startsWith('/api/owner-archive-read?'))result={archiveEnabled:true,persistentStorageReady:true,
+            available:false,raceCount:0,receipts:[],actualPurchase:false,officialScheduleVerified:false,captureAuditVerified:false,officialFeedConnected:false};
+          if(url==='/api/owner-freeze-preday'){
+            if(options.method!=='POST'||JSON.parse(options.body).archiveRequired!==true)throw Error('invalid archive request');
+            savePosts++;window.savePosts=savePosts;
+            result={schema:'keiba-nine-owner-server-receipt-v1',archiveEnabled:true,actualPurchase:false,
+              officialScheduleVerified:false,available:true,archiveRecordCount:receipts.length,receipts};
+          }
+          return {ok:true,json:async()=>result};
+        };
+      },{day});
+      await savePage.addScriptTag({content:forecastJS});
+      const savedNotice=savePage.locator('#fpAutoArchiveStatus').filter({hasText:'固定確認：2/2R'});
+      await savedNotice.waitFor({timeout:10000});
+      assert.match(await savedNotice.textContent(),/自動固定を確認 2\/2R/);
+      assert.match(await savePage.locator('#fpRaces .arc-race-progress').textContent(),/固定記録：R単位で確認/);
+      assert.equal(await savePage.evaluate(()=>window.savePosts),1);
+      assert.ok(await savedNotice.evaluate(el=>{
+        const box=el.getBoundingClientRect(),v=document.documentElement.clientWidth;
+        return box.left>=0&&box.right<=v+1&&el.scrollWidth<=el.clientWidth+1;
+      }),'archive confirmation fits mobile width '+width);
+      await savePage.close();
       const settings = JSON.parse(execFileSync('python', ['-c', 'import json; from scripts.owner_gmail_setup_ui import HTML,CSS; print(json.dumps(dict(html=HTML,css=CSS)))'], {encoding:'utf8'}));
       await page.setContent(settings.html);
       await page.addStyleTag({content:settings.css});
