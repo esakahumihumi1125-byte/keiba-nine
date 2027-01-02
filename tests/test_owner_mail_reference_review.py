@@ -78,13 +78,13 @@ class MailReferenceReviewTests(unittest.TestCase):
             def read(self,n):
                 self.limit=n
                 return json.dumps(self.data).encode()
-        def check(data):
+        def check(data, now=None):
             def open_once(req,timeout):
                 calls.append(json.loads(req.data))
                 self.assertEqual(timeout,8)
                 self.assertEqual(req.full_url,settings[BRIDGE_URL])
                 return Response(data)
-            return read_allocation_readiness(settings,opener=open_once)
+            return read_allocation_readiness(settings,now=now,opener=open_once)
         self.assertEqual(read_allocation_readiness({},opener=lambda *_:self.fail("no request"))["status"],"not_configured")
         value={"ok":True,"schema":"arc-allocation-readiness-v1",
                "allocationVersion":"arc-same-budget-allocation-1",
@@ -94,7 +94,20 @@ class MailReferenceReviewTests(unittest.TestCase):
         self.assertTrue(ready["resultMailEnabled"])
         self.assertEqual(ready["bridgeRequests"],1)
         self.assertEqual(calls,[{"action":"allocation_readiness","token":settings[BRIDGE_TOKEN]}])
+        self.assertEqual(ready['mailSyncStatus'],'legacy')
+        self.assertIsNone(ready['mailLastCheck'])
         self.assertEqual(check({**value,"resultMailEnabled":False})["status"],"review_disabled")
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        now=datetime(2027,1,2,13,0,tzinfo=ZoneInfo('Asia/Tokyo'))
+        for stamp,status in ((None,'not_observed'),('2027-01-02 12:58','recent'),
+                             ('2027-01-02 12:54','stale'),('2027-01-02 13:01','unconfirmed'),
+                             ('2027-02-30 12:58','unconfirmed'),('secret-like-value','unconfirmed')):
+            checked=check({**value,'mailLastCheck':stamp},now)
+            self.assertEqual(checked['status'],'ready')
+            self.assertEqual(checked['mailSyncStatus'],status)
+            self.assertEqual(checked['mailLastCheck'],stamp if status in ('recent','stale') else None)
+        self.assertEqual(check({**value,'mailLastCheck':'2027-01-02 16:59'},now.replace(hour=18))['mailSyncStatus'],'outside_window')
         for bad in ({"ok":False},{**value,"allocationVersion":"unknown"},
                     {**value,"resultMailEnabled":1},{**value,"gmailReads":1},
                     {**value,"archiveReads":False},{**value,"token":"unsafe"}):
