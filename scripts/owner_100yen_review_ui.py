@@ -93,11 +93,11 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <button id="factorJointDaySave" type="button" disabled>今回の日別匿名集計を端末に保存（初回のみ）</button>
 <p id="factorJointDayStatus" class="muted" role="status">通常照合後に保存できます。</p></details>
 <details id="factorJointArchivePanel" class="arc-failure-details"><summary>2項目の実測成績・複数開催日比較（署名確認）</summary>
-<p class="muted">任意保存した各日を署名確認後に集計します。初回保存のみ・上限180日。全固定Rが発走予定時刻を過ぎても未照合が残る場合があります。未照合Rは成績に含めず、暫定結果の訂正は自動反映しません。</p>
+<p class="muted">任意保存した各日を署名確認後に集計します。新形式は競馬場・芝／ダート・距離帯・発走前馬場状態別も比較。旧形式は全体のみ。初回保存のみ・上限180日（端末容量による）。全固定Rが発走予定時刻を過ぎても未照合が残る場合があります。未照合Rは成績に含めず、暫定結果の訂正は自動反映しません。</p>
 <p id="factorJointArchiveStatus" role="status" class="muted">保存記録を確認します。</p>
 <button id="factorJointArchiveVerify" type="button" disabled>保存集計の署名を確認して累計比較</button>
 <div id="factorJointArchiveRows"></div>
-<p class="muted">組合せごとに3群共通10R以上、3開催日以上で各R等重みの割合を表示。研究用の記述比較で、正式採点・勝率予測・回収率ではありません。追加データ取得・サーバー保存なし。</p></details>
+<p class="muted">組合せ・各条件ごとに3群共通10R以上、3開催日以上で各R等重みの割合を表示。発走前の同一署名資料がない距離・馬場は保留。条件別は独立集計で、条件間の因果関係は示しません。研究用の記述比較で、正式採点・勝率予測・回収率ではありません。追加データ取得・サーバー保存なし。</p></details>
 <details id="factorContributionArchivePanel" class="arc-failure-details"><summary>項目寄与の複数開催日比較（署名確認）</summary>
 <p class="muted">通常照合で対象の全固定Rが発走予定時刻を過ぎた後、比較可能な日別集計を端末に初回のみ保存。未照合・未評価のRは区別します。馬名・馬番・着順・オッズは新規保存しません。対象は保存済み固定Rで、JRA全開催とは異なります。暫定結果の訂正は自動反映しません。</p>
 <p id="factorContributionArchiveStatus" role="status" class="muted">保存記録を確認します。</p>
@@ -2697,15 +2697,72 @@ function renderFactorContribution(result){
 const JOINT_DAY_KEY='arc-owner-factor-joint-days-v1',JOINT_DAY_SCALE=12252240;
 const JOINT_DAY_GROUPS=['both','one','neither'],JOINT_DAY_FIELDS=['heads','wins','top3','winUnits','top3Units'];
 const JOINT_DAY_PAIRS=[[0,1],[2,3],[3,4]];
+const JOINT_DAY_LEGACY='owner-factor-joint-day-1',JOINT_DAY_VERSION='owner-factor-joint-day-2';
+const JOINT_CONTEXT_DIMS=[
+ ['venue','競馬場',['札幌','函館','福島','新潟','東京','中山','中京','京都','阪神','小倉']],
+ ['surface','芝・ダート',['芝','ダート']],
+ ['distanceBand','距離帯',['800-1400','1401-1800','1801-2200','2201-3600']],
+ ['surfaceGoing','発走前馬場状態',['芝・良','芝・稍重','芝・重','芝・不良','ダート・良','ダート・稍重','ダート・重','ダート・不良']]
+];
 let jointDayCandidate=null,jointDayRequest=0;
 const jointKeys=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===keys.slice().sort().join(',');
 const jointInt=n=>Number.isSafeInteger(n)&&n>=0;
+function jointValidateGroups(groups,n){
+ if(!jointKeys(groups,JOINT_DAY_GROUPS))throw Error('群形式');
+  let heads=0,wins=0,top3=0;
+  for(const c of Object.values(groups)){
+   if(!jointKeys(c,JOINT_DAY_FIELDS)||!Object.values(c).every(jointInt)||
+      c.heads<n||c.heads>18*n||c.wins>n||
+      c.wins>c.top3||c.top3>Math.min(c.heads,3*n)||c.winUnits>c.top3Units||
+      c.top3Units>n*JOINT_DAY_SCALE||c.winUnits>c.wins*JOINT_DAY_SCALE||
+      c.top3Units>c.top3*JOINT_DAY_SCALE||18*c.winUnits<c.wins*JOINT_DAY_SCALE||
+      18*c.top3Units<c.top3*JOINT_DAY_SCALE)throw Error('群集計');
+   heads+=c.heads;wins+=c.wins;top3+=c.top3;
+  }
+  if(heads<3*n||heads>18*n||wins!==n||top3!==3*n)throw Error('群合計');
+}
+function jointUnpack(flat){
+ if(!Array.isArray(flat)||flat.length!==15||!flat.every(jointInt))throw Error('条件群形式');
+ return Object.fromEntries(JOINT_DAY_GROUPS.map((g,i)=>[g,Object.fromEntries(JOINT_DAY_FIELDS.map((k,j)=>[k,flat[i*5+j]]))]));
+}
+function jointContextSnapshot(s){
+ if(!Array.isArray(s.contextPairs)||s.contextPairs.length!==3)throw Error('条件組合せ形式');
+ for(const [i,dims] of s.contextPairs.entries()){
+  const p=s.pairResults[i];
+  if(!Array.isArray(dims)||dims.length!==JOINT_CONTEXT_DIMS.length)throw Error('条件次元');
+  const known={},byDim={};
+  for(const [j,[dim,,allowed]] of JOINT_CONTEXT_DIMS.entries()){
+   const d=dims[j];
+   if(!jointKeys(d,['dimension','groups'])||d.dimension!==dim||!Array.isArray(d.groups)||d.groups.length>allowed.length)throw Error('条件区分');
+   const keys=new Map(),units=Array(15).fill(0);let n=0;
+   for(const row of d.groups){
+    if(!Array.isArray(row)||row.length!==3)throw Error('条件行');
+    const [key,count,flat]=row;
+    if(!allowed.includes(key)||keys.has(key)||!jointInt(count)||count<1||count>p.raceCount)throw Error('条件件数');
+    jointValidateGroups(jointUnpack(flat),count);
+    keys.set(key,count);n+=count;
+    flat.forEach((v,k)=>units[k]+=v);
+   }
+   if(n>p.raceCount)throw Error('条件重複');
+   for(const [gk,g] of JOINT_DAY_GROUPS.entries())for(const [fk,f] of JOINT_DAY_FIELDS.entries()){
+    const v=units[gk*5+fk],limit=p.groups[g][f];
+    if(v>limit||(n===p.raceCount&&v!==limit))throw Error('条件合計不整合');
+   }
+   known[dim]=n;byDim[dim]=keys;
+  }
+  if(known.venue!==p.raceCount||known.surface!==known.distanceBand||known.surfaceGoing>known.surface)throw Error('条件範囲');
+  for(const surface of ['芝','ダート']){
+   const n=[...byDim.surfaceGoing].filter(([k])=>k.startsWith(surface+'・')).reduce((total,[,count])=>total+count,0);
+   if(n>(byDim.surface.get(surface)||0))throw Error('馬場条件範囲');
+  }
+ }
+}
 function jointDaySnapshot(r){
  if(!jointKeys(r,['snapshot','signature'])||typeof r.signature!=='string'||!(/^[a-f0-9]{64}$/).test(r.signature))throw Error('署名形式');
- const s=r.snapshot,flags={version:'owner-factor-joint-day-1',policyVersion:'research-6',unitScale:JOINT_DAY_SCALE,
+ const s=r.snapshot,contextual=s?.version===JOINT_DAY_VERSION,flags={version:contextual?JOINT_DAY_VERSION:JOINT_DAY_LEGACY,policyVersion:'research-6',unitScale:JOINT_DAY_SCALE,
   researchOnly:true,officialJraVerified:false,formalScoreReady:false,actualPurchase:false,additionalProviderReads:0,
   sourceKind:'jrdb-tse-provisional-full-roster'};
- if(!jointKeys(s,[...Object.keys(flags),'date','requestedRaceCount','observedRaceCount','pendingRaceCount','pairResults'])||
+ if(!jointKeys(s,[...Object.keys(flags),'date','requestedRaceCount','observedRaceCount','pendingRaceCount','pairResults',...(contextual?['contextPairs']:[])])||
     Object.entries(flags).some(([k,v])=>s[k]!==v)||typeof s.date!=='string'||!(/^[0-9]{8}$/).test(s.date)||
     ![s.requestedRaceCount,s.observedRaceCount,s.pendingRaceCount].every(jointInt)||
     s.observedRaceCount<1||s.requestedRaceCount>36||s.requestedRaceCount!==s.observedRaceCount+s.pendingRaceCount||
@@ -2715,24 +2772,15 @@ function jointDaySnapshot(r){
      JSON.stringify(p.factorKeys)!==JSON.stringify(JOINT_DAY_PAIRS[i].map(j=>FACTOR_OUTCOME_FACTORS[j]))||
      ![p.raceCount,p.gradeHoldCount,p.groupHoldCount].every(jointInt)||
      p.raceCount+p.gradeHoldCount+p.groupHoldCount!==s.observedRaceCount||!jointKeys(p.groups,JOINT_DAY_GROUPS))throw Error('組合せ件数');
-  let heads=0,wins=0,top3=0;
-  for(const c of Object.values(p.groups)){
-   if(!jointKeys(c,JOINT_DAY_FIELDS)||!Object.values(c).every(jointInt)||
-      c.heads<p.raceCount||c.heads>18*p.raceCount||c.wins>p.raceCount||
-      c.wins>c.top3||c.top3>Math.min(c.heads,3*p.raceCount)||c.winUnits>c.top3Units||
-      c.top3Units>p.raceCount*JOINT_DAY_SCALE||c.winUnits>c.wins*JOINT_DAY_SCALE||
-      c.top3Units>c.top3*JOINT_DAY_SCALE||18*c.winUnits<c.wins*JOINT_DAY_SCALE||
-      18*c.top3Units<c.top3*JOINT_DAY_SCALE)throw Error('群集計');
-   heads+=c.heads;wins+=c.wins;top3+=c.top3;
-  }
-  if(heads<3*p.raceCount||heads>18*p.raceCount||wins!==p.raceCount||top3!==3*p.raceCount)throw Error('群合計');
+  jointValidateGroups(p.groups,p.raceCount);
  }
  if(!s.pairResults.some(p=>p.raceCount))throw Error('比較対象なし');
+ if(contextual)jointContextSnapshot(s);
  return s;
 }
 function jointDayLocal(){
  const raw=localStorage.getItem(JOINT_DAY_KEY);
- if(raw!==null&&raw.length>400000)throw Error('容量上限');
+ if(raw!==null&&raw.length>900000)throw Error('容量上限');
  const records=raw===null?[]:JSON.parse(raw);
  if(!Array.isArray(records)||records.length>180)throw Error('日数上限');
  const snaps=records.map(jointDaySnapshot),dates=new Set(snaps.map(s=>s.date));
@@ -2783,11 +2831,68 @@ function saveJointDayArchive(){
   const receipt=jointDayCandidate,s=jointDaySnapshot(receipt),old=jointDayLocal();
   if(s.date!==$('day').value.replaceAll('-','')||old.dates.has(s.date)||old.records.length>=180)throw Error('保存対象変更・重複');
   const raw=JSON.stringify([...old.records,receipt]);
-  if(raw.length>400000||localStorage.getItem(JOINT_DAY_KEY)!==old.raw)throw Error('保存対象変更');
+  if(raw.length>900000||localStorage.getItem(JOINT_DAY_KEY)!==old.raw)throw Error('保存対象変更');
   localStorage.setItem(JOINT_DAY_KEY,raw);
   if(localStorage.getItem(JOINT_DAY_KEY)!==raw)throw Error('保存未確認');
   refreshJointDayArchive('今回1日を保存しました。署名確認後に累計表示します。');
  }catch(_){refreshJointDayArchive('保存を確認できません。既存記録は上書きしません。');}
+}
+function renderVerifiedJointContexts(study,snaps){
+ const contextual=snaps.filter(s=>s.version===JOINT_DAY_VERSION);
+ if(!study||study.version!=='owner-factor-joint-context-study-1'||study.sameRaceSample!==true||
+    study.independentMarginalGroups!==true||study.prestartGoingOnly!==true||
+    !Array.isArray(study.pairResults)||study.pairResults.length!==3)throw Error('条件累計形式');
+ const panel=el('details',undefined,'arc-failure-details');
+ panel.append(el('summary','条件別の組合せ実測成績'),el('p',
+  '条件ごとに各R等重み。競馬場・芝ダート・距離帯・発走前馬場状態は別々の集計です。旧保存日は条件なし。能力・クラス等は未調整。','muted'));
+ for(const [i,p] of study.pairResults.entries()){
+  const eligible=snaps.reduce((n,s)=>n+s.pairResults[i].raceCount,0),
+   legacy=snaps.filter(s=>s.version===JOINT_DAY_LEGACY).reduce((n,s)=>n+s.pairResults[i].raceCount,0),
+   days=contextual.filter(s=>s.pairResults[i].raceCount>0).length;
+  if(!p||JSON.stringify(p.factorKeys)!==JSON.stringify(JOINT_DAY_PAIRS[i].map(j=>FACTOR_OUTCOME_FACTORS[j]))||
+     p.eligibleRaceCount!==eligible||p.legacyRaceCount!==legacy||p.contextDayCount!==days||
+     !Array.isArray(p.dimensions)||p.dimensions.length!==JOINT_CONTEXT_DIMS.length)throw Error('条件累計対象');
+  const pair=el('details',undefined,'arc-failure-details');
+  pair.append(el('summary',JOINT_DAY_PAIRS[i].map(j=>FACTOR_OUTCOME_NAMES[j]).join(' × ')),
+   el('p','共通 '+eligible+'R／条件付き新形式 '+(eligible-legacy)+'R（'+days+'日）／旧形式 '+legacy+'R','muted'));
+  for(const [j,[dim,label,allowed]] of JOINT_CONTEXT_DIMS.entries()){
+   const expected=new Map();
+   for(const s of contextual)for(const [key,n,flat] of s.contextPairs[i][j].groups){
+    const t=expected.get(key)||{n:0,days:0,flat:Array(15).fill(0)};
+    t.n+=n;t.days++;flat.forEach((v,k)=>t.flat[k]+=v);expected.set(key,t);
+   }
+   const d=p.dimensions[j],known=[...expected.values()].reduce((n,v)=>n+v.n,0);
+   if(!d||d.dimension!==dim||d.knownRaceCount!==known||d.contextHoldCount!==eligible-legacy-known||
+      !Array.isArray(d.groups)||d.groups.length!==expected.size)throw Error('条件累計範囲');
+   const block=el('details',undefined,'arc-failure-details');
+   block.append(el('summary',label+'：確認 '+known+'R／保留 '+d.contextHoldCount+'R'));
+   const seen=new Set();
+   for(const item of d.groups){
+    const t=expected.get(item.key);
+    if(!allowed.includes(item.key)||!t||seen.has(item.key)||item.raceCount!==t.n||item.dayCount!==t.days||
+       item.ratesShown!==(t.n>=10&&t.days>=3)||!jointKeys(item.groups,JOINT_DAY_GROUPS))throw Error('条件累計行');
+    seen.add(item.key);
+    const line=el('div',undefined,'arc-failure-row');
+    line.append(el('strong',item.key+(dim==='distanceBand'?'m':'')+'｜'+t.n+'R／'+t.days+'日'));
+    const totals=jointUnpack(t.flat),rate=x=>(x*100).toFixed(1)+'%';
+    for(const [g,gLabel] of [['both','両方S/A'],['one','片方のみS/A'],['neither','両方B/C']]){
+     const c=item.groups[g],v=totals[g];
+     if(!jointKeys(c,['heads','wins','top3','meanWin','meanTop3'])||
+        ['heads','wins','top3'].some(k=>c[k]!==v[k]))throw Error('条件累計群');
+     for(const [key,units] of [['meanWin','winUnits'],['meanTop3','top3Units']])
+      if(item.ratesShown?(!Number.isFinite(c[key])||Math.abs(c[key]-v[units]/(JOINT_DAY_SCALE*t.n))>1e-7):c[key]!==null)throw Error('条件累計割合');
+     line.append(el('p',gLabel+'：'+c.heads+'頭／1着 '+c.wins+'頭／3着内 '+c.top3+'頭'+
+      (item.ratesShown?'（各R等重み：1着 '+rate(c.meanWin)+'／3着内 '+rate(c.meanTop3)+'）':'')));
+    }
+    if(!item.ratesShown)line.append(el('p','10R・3開催日未満のため割合保留。','muted'));
+    block.append(line);
+   }
+   if(!d.groups.length)block.append(el('p','条件確認済みの共通Rはありません。','muted'));
+   pair.append(block);
+  }
+  panel.append(pair);
+ }
+ return panel;
 }
 function renderVerifiedJointDays(report,snaps){
  const host=$('factorJointArchiveRows'),status=$('factorJointArchiveStatus');
@@ -2822,6 +2927,7 @@ function renderVerifiedJointDays(report,snaps){
   if(!show)part.append(el('p','割合は3群共通10R・3開催日以上まで保留。','muted'));
   parts.push(part);
  }
+ parts.push(renderVerifiedJointContexts(report.contextStudy,snaps));
  host.replaceChildren(...parts);
  status.textContent='署名確認済 '+snaps.length+'日｜'+dates[0]+'〜'+dates[dates.length-1]+'｜対象 '+report.requestedRaceCount+'R／照合 '+report.observedRaceCount+'R／未照合 '+report.pendingRaceCount+'R。';
 }
@@ -6117,3 +6223,5 @@ CSS += "\n#arcFactorBandStudy summary{min-height:44px;padding:9px 0;overflow-wra
 CSS += "\n#arcFactorJointStudy summary{min-height:44px;padding:9px 0;overflow-wrap:anywhere}#arcFactorJointStudy p{overflow-wrap:anywhere}"
 
 CSS += "\n#factorJointDailyPanel p{overflow-wrap:anywhere}#factorJointDailyPanel summary{min-height:44px;padding:9px 0}"
+
+CSS += "\n#factorJointArchivePanel p,#factorJointArchivePanel summary{overflow-wrap:anywhere}#factorJointArchivePanel details summary{min-height:44px;padding:9px 0}"

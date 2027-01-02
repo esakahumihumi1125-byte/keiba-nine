@@ -5049,7 +5049,7 @@ def create_app(settings=None):
                         != 'application/json'):
                     raise ValueError()
                 size = int(environ.get('CONTENT_LENGTH', '0'))
-                if not 0 < size <= 500000:
+                if not 0 < size <= 1200000:
                     raise ValueError()
                 raw = environ['wsgi.input'].read(size)
                 if len(raw) != size:

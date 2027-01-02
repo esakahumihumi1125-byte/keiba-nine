@@ -235,20 +235,22 @@ def _context_index(receipts):
     return {k: v for k, v in index.items() if k not in duplicates}
 
 
-def _context_categories(original, index, secret):
+def _context_categories(original, index, secret, *, include_going=False):
     categories = {"venue": original["track"]}
     lock = index.get((original["track"], original["race"]))
     if lock is None:
         return categories
     try:
         from owner_jra_factor_reference import _same_capture_course_context
-        context = _same_capture_course_context(lock, original, secret)
+        context = _same_capture_course_context(lock, original, secret, include_going=include_going)
         if context["surface"] not in CONTEXT_DIMENSIONS["surface"]:
             return categories
         distance = context["distanceM"]
         band = next((f"{a}-{b}" for a, b in CONTEXT_BANDS if a <= distance <= b), None)
         if band is not None:
             categories.update(surface=context["surface"], distanceBand=band)
+            if include_going and context.get("going") in ("良", "稍重", "重", "不良"):
+                categories["surfaceGoing"] = context["surface"] + "・" + context["going"]
     except (ValueError, TypeError, KeyError, ArithmeticError, AttributeError, IndexError):
         pass
     return categories
@@ -504,8 +506,13 @@ JOINT_GROUPS = ("both", "one", "neither")
 JOINT_MIN_RACES = 10
 JOINT_MIN_DAYS = 3
 JOINT_SCALE = 12252240  # lcm(1..18), exact per-race fractions
-JOINT_DAY_VERSION = 'owner-factor-joint-day-1'
+JOINT_DAY_LEGACY = 'owner-factor-joint-day-1'
+JOINT_DAY_VERSION = 'owner-factor-joint-day-2'
 JOINT_DAY_DOMAIN = b'ARC-RACE/owner-factor-joint-day/v1'
+JOINT_CONTEXT_DOMAIN = b'ARC-RACE/owner-factor-joint-day/v2'
+JOINT_CONTEXT_DIMS = {**CONTEXT_DIMENSIONS, "surfaceGoing":
+    tuple(surface+"・"+going for surface in CONTEXT_DIMENSIONS["surface"]
+          for going in ("良", "稍重", "重", "不良"))}
 
 
 def _joint_accumulator():
@@ -517,10 +524,10 @@ def _joint_accumulator():
     } for _ in JOINT_PAIRS]
 
 
-def _accumulate_joint(acc, original, finish):
+def _accumulate_joint(acc, original, finish, context_acc=None, categories=None):
     # The caller has verified the prestart signature and full provisional
     # roster/finish. Only the anonymous group counters are accumulated.
-    for indices, pair in zip(JOINT_PAIRS, acc):
+    for i, (indices, pair) in enumerate(zip(JOINT_PAIRS, acc)):
         cells = {g: {"heads": 0, "wins": 0, "top3": 0} for g in JOINT_GROUPS}
         overlap = dict.fromkeys(pair["overlap"], 0)
         horses = original["horses"]
@@ -542,14 +549,32 @@ def _accumulate_joint(acc, original, finish):
             pair["groupHoldCount"] += 1
             continue
         pair["raceCount"] += 1
-        for key, cell in cells.items():
-            group = pair["groups"][key]
-            for field, count in cell.items():
-                group[field] += count
-            group["winSum"] += cell["wins"] / cell["heads"]
-            group["top3Sum"] += cell["top3"] / cell["heads"]
-            group["winUnits"] += cell["wins"] * JOINT_SCALE // cell["heads"]
-            group["top3Units"] += cell["top3"] * JOINT_SCALE // cell["heads"]
+        targets = [pair]
+        if context_acc is not None:
+            for dim, key in (categories or {}).items():
+                bucket = context_acc[i][dim].setdefault(key, _joint_context_group())
+                bucket["raceCount"] += 1
+                targets.append(bucket)
+        for target in targets:
+            for key, cell in cells.items():
+                group = target["groups"][key]
+                for field, count in cell.items():
+                    group[field] += count
+                group["winSum"] += cell["wins"] / cell["heads"]
+                group["top3Sum"] += cell["top3"] / cell["heads"]
+                group["winUnits"] += cell["wins"] * JOINT_SCALE // cell["heads"]
+                group["top3Units"] += cell["top3"] * JOINT_SCALE // cell["heads"]
+
+
+def _joint_context_group():
+    return {"raceCount": 0, "dayCount": 0,
+            "groups": {g: {"heads": 0, "wins": 0, "top3": 0,
+                           "winSum": 0., "top3Sum": 0.,
+                           "winUnits": 0, "top3Units": 0} for g in JOINT_GROUPS}}
+
+
+def _joint_context_accumulator():
+    return [{dim: {} for dim in JOINT_CONTEXT_DIMS} for _ in JOINT_PAIRS]
 
 
 def _joint_report(acc, observed_count):
@@ -578,13 +603,14 @@ def _joint_report(acc, observed_count):
 def _joint_day_sign(snap, secret):
     if type(secret) is not str or len(secret) < 16:
         raise FactorCaptureError("Signing key unavailable")
-    key = hmac.new(secret.encode(), JOINT_DAY_DOMAIN, hashlib.sha256).digest()
+    domain = JOINT_CONTEXT_DOMAIN if snap.get("version") == JOINT_DAY_VERSION else JOINT_DAY_DOMAIN
+    key = hmac.new(secret.encode(), domain, hashlib.sha256).digest()
     raw = json.dumps(snap, sort_keys=True, ensure_ascii=False,
                      allow_nan=False, separators=(",", ":")).encode()
     return hmac.new(key, raw, hashlib.sha256).hexdigest()
 
 
-_JOINT_DAY_FLAGS = {"version": JOINT_DAY_VERSION, "policyVersion": OWNER_FORMAL_POLICY_VERSION,
+_JOINT_DAY_FLAGS = {"version": JOINT_DAY_LEGACY, "policyVersion": OWNER_FORMAL_POLICY_VERSION,
                     "unitScale": JOINT_SCALE, "researchOnly": True,
                     "officialJraVerified": False, "formalScoreReady": False,
                     "actualPurchase": False, "additionalProviderReads": 0,
@@ -592,13 +618,93 @@ _JOINT_DAY_FLAGS = {"version": JOINT_DAY_VERSION, "policyVersion": OWNER_FORMAL_
 _JOINT_FIELDS = ("heads", "wins", "top3", "winUnits", "top3Units")
 
 
+def _joint_require(ok):
+    if not ok:
+        raise FactorCaptureError("Invalid joint day")
+
+
+def _validate_joint_groups(groups, n):
+    require = _joint_require
+    require(type(groups) is dict and set(groups) == set(JOINT_GROUPS))
+    for g in groups.values():
+        require(type(g) is dict and set(g) == set(_JOINT_FIELDS)
+                and all(type(v) is int and v >= 0 for v in g.values()))
+        h, w, t, wu, tu = (g[k] for k in _JOINT_FIELDS)
+        require(n <= h <= 18*n and w <= n and w <= t <= min(h, 3*n)
+                and 0 <= wu <= tu <= n*JOINT_SCALE
+                and w*JOINT_SCALE <= 18*wu <= 18*w*JOINT_SCALE
+                and t*JOINT_SCALE <= 18*tu <= 18*t*JOINT_SCALE)
+    require(sum(g["wins"] for g in groups.values()) == n
+            and sum(g["top3"] for g in groups.values()) == 3*n
+            and 3*n <= sum(g["heads"] for g in groups.values()) <= 18*n)
+
+
+def _joint_context_daily(acc):
+    # Compact anonymous marginal buckets: [category, common R, 3 groups x 5 counts].
+    # No race coordinate, horse identifiers or result ordering.
+    return [[{"dimension": dim, "groups": [
+        [key, bucket["raceCount"], [bucket["groups"][g][k]
+         for g in JOINT_GROUPS for k in _JOINT_FIELDS]]
+        for key in allowed if (bucket := by_dim[dim].get(key)) is not None]}
+        for dim, allowed in JOINT_CONTEXT_DIMS.items()] for by_dim in acc]
+
+
+def _joint_unpack_groups(units):
+    _joint_require(type(units) is list and len(units) == len(JOINT_GROUPS)*len(_JOINT_FIELDS))
+    return {g: dict(zip(_JOINT_FIELDS, units[i*len(_JOINT_FIELDS):(i+1)*len(_JOINT_FIELDS)]))
+            for i, g in enumerate(JOINT_GROUPS)}
+
+
+def _validate_joint_context(context, parents):
+    require = _joint_require
+    require(type(context) is list and len(context) == len(JOINT_PAIRS))
+    for dims, parent in zip(context, parents):
+        require(type(dims) is list and len(dims) == len(JOINT_CONTEXT_DIMS))
+        known = {}
+        slices = {}
+        for entry, (dim, allowed) in zip(dims, JOINT_CONTEXT_DIMS.items()):
+            require(type(entry) is dict and set(entry) == {"dimension", "groups"}
+                    and entry["dimension"] == dim and type(entry["groups"]) is list
+                    and len(entry["groups"]) <= len(allowed))
+            seen, n_total = set(), 0
+            units = _joint_context_group()["groups"]
+            slices[dim] = {}
+            for row in entry["groups"]:
+                require(type(row) is list and len(row) == 3)
+                key, n, flat = row
+                require(type(key) is str and key in allowed and key not in seen
+                        and type(n) is int and 1 <= n <= parent["raceCount"])
+                seen.add(key)
+                n_total += n
+                groups = _joint_unpack_groups(flat)
+                _validate_joint_groups(groups, n)
+                slices[dim][key] = n
+                for g in JOINT_GROUPS:
+                    for field in _JOINT_FIELDS:
+                        units[g][field] += groups[g][field]
+            require(n_total <= parent["raceCount"])
+            known[dim] = n_total
+            for g in JOINT_GROUPS:
+                for field in _JOINT_FIELDS:
+                    v, ceiling = units[g][field], parent["groups"][g][field]
+                    require(v <= ceiling and (n_total != parent["raceCount"] or v == ceiling))
+        require(known["venue"] == parent["raceCount"]
+                and known["surface"] == known["distanceBand"]
+                and known["surfaceGoing"] <= known["surface"])
+        for surface in CONTEXT_DIMENSIONS["surface"]:
+            require(sum(n for key, n in slices["surfaceGoing"].items() if key.startswith(surface+"・"))
+                    <= slices["surface"].get(surface, 0))
+
+
 def _validate_joint_day(s):
-    def require(ok):
-        if not ok:
-            raise FactorCaptureError("Invalid joint day")
-    require(type(s) is dict and set(s) == set(_JOINT_DAY_FLAGS) | {
-        "date", "requestedRaceCount", "observedRaceCount", "pendingRaceCount", "pairResults"})
-    require(all(type(s[k]) is type(v) and s[k] == v for k, v in _JOINT_DAY_FLAGS.items()))
+    require = _joint_require
+    require(type(s) is dict and s.get("version") in (JOINT_DAY_LEGACY, JOINT_DAY_VERSION))
+    contextual = s["version"] == JOINT_DAY_VERSION
+    flags = {**_JOINT_DAY_FLAGS, "version": s["version"]}
+    require(set(s) == set(flags) | {
+        "date", "requestedRaceCount", "observedRaceCount", "pendingRaceCount", "pairResults"}
+        | ({"contextPairs"} if contextual else set()))
+    require(all(type(s[k]) is type(v) and s[k] == v for k, v in flags.items()))
     _day(s["date"])
     req, obs, pending = (s[k] for k in ("requestedRaceCount", "observedRaceCount", "pendingRaceCount"))
     require(all(type(x) is int for x in (req, obs, pending)) and
@@ -610,26 +716,19 @@ def _validate_joint_day(s):
         require(p["factorKeys"] == [FACTORS[i] for i in idx])
         n, grade, hold = (p[k] for k in ("raceCount", "gradeHoldCount", "groupHoldCount"))
         require(all(type(x) is int and 0 <= x <= obs for x in (n, grade, hold)) and n+grade+hold == obs)
-        require(type(p["groups"]) is dict and set(p["groups"]) == set(JOINT_GROUPS))
-        for g in p["groups"].values():
-            require(type(g) is dict and set(g) == set(_JOINT_FIELDS)
-                    and all(type(v) is int and v >= 0 for v in g.values()))
-            h, w, t, wu, tu = (g[k] for k in _JOINT_FIELDS)
-            require(n <= h <= 18*n and w <= n and w <= t <= min(h, 3*n)
-                    and 0 <= wu <= tu <= n*JOINT_SCALE
-                    and w*JOINT_SCALE <= 18*wu <= 18*w*JOINT_SCALE
-                    and t*JOINT_SCALE <= 18*tu <= 18*t*JOINT_SCALE)
-        require(sum(g["wins"] for g in p["groups"].values()) == n
-                and sum(g["top3"] for g in p["groups"].values()) == 3*n
-                and 3*n <= sum(g["heads"] for g in p["groups"].values()) <= 18*n)
+        _validate_joint_groups(p["groups"], n)
     require(any(p["raceCount"] for p in s["pairResults"]))
+    if contextual:
+        _validate_joint_context(s["contextPairs"], s["pairResults"])
     return s["date"]
 
 
-def _issue_joint_day(acc, day, requested, observed, pending, secret, source_read_count):
+def _issue_joint_day(acc, day, requested, observed, pending, secret, source_read_count, context_acc):
     if source_read_count != 1 or not observed or pending["beforeOff"] or not any(p["raceCount"] for p in acc):
         return None
-    snap = {**_JOINT_DAY_FLAGS, "date": day, "requestedRaceCount": requested,
+    snap = {**_JOINT_DAY_FLAGS, "version": JOINT_DAY_VERSION,
+            "contextPairs": _joint_context_daily(context_acc),
+            "date": day, "requestedRaceCount": requested,
             "observedRaceCount": observed, "pendingRaceCount": requested-observed,
             "pairResults": [{"factorKeys": [FACTORS[i] for i in idx],
                 **{k: p[k] for k in ("raceCount", "gradeHoldCount", "groupHoldCount")},
@@ -639,12 +738,43 @@ def _issue_joint_day(acc, day, requested, observed, pending, secret, source_read
     return {"snapshot": snap, "signature": _joint_day_sign(snap, secret)}
 
 
+def _joint_context_report(contexts, totals, legacy, context_days):
+    results = []
+    for i, (indices, by_dim) in enumerate(zip(JOINT_PAIRS, contexts)):
+        eligible = totals[i]["raceCount"]
+        dims = []
+        for dim, allowed in JOINT_CONTEXT_DIMS.items():
+            groups = []
+            for key in allowed:
+                bucket = by_dim[dim].get(key)
+                if bucket is None:
+                    continue
+                n, days = bucket["raceCount"], bucket["dayCount"]
+                show = n >= JOINT_MIN_RACES and days >= JOINT_MIN_DAYS
+                groups.append({"key": key, "raceCount": n, "dayCount": days, "ratesShown": show,
+                    "groups": {g: {"heads": counts["heads"], "wins": counts["wins"], "top3": counts["top3"],
+                        "meanWin": round(counts["winUnits"]/(JOINT_SCALE*n), 8) if show else None,
+                        "meanTop3": round(counts["top3Units"]/(JOINT_SCALE*n), 8) if show else None}
+                        for g, counts in bucket["groups"].items()}})
+            known = sum(row["raceCount"] for row in groups)
+            dims.append({"dimension": dim, "knownRaceCount": known,
+                         "contextHoldCount": eligible-legacy[i]-known, "groups": groups})
+        results.append({"factorKeys": [FACTORS[j] for j in indices],
+                        "eligibleRaceCount": eligible, "legacyRaceCount": legacy[i],
+                        "contextDayCount": context_days[i], "dimensions": dims})
+    return {"version": "owner-factor-joint-context-study-1", "sameRaceSample": True,
+            "independentMarginalGroups": True, "prestartGoingOnly": True, "pairResults": results}
+
+
 def verify_joint_days(records, secret):
     # Only anonymous day receipts; distinct dates and race-equal aggregation.
     if type(records) is not list or not 1 <= len(records) <= 180:
         raise FactorCaptureError("Invalid joint day collection")
     seen, requested, observed = set(), 0, 0
     totals, days = _joint_accumulator(), [0]*len(JOINT_PAIRS)
+    contexts = _joint_context_accumulator()
+    legacy = [0]*len(JOINT_PAIRS)
+    context_days = [0]*len(JOINT_PAIRS)
     for row in records:
         if type(row) is not dict or set(row) != {"snapshot", "signature"}:
             raise FactorCaptureError("Invalid joint day receipt")
@@ -657,6 +787,18 @@ def verify_joint_days(records, secret):
         requested += snap["requestedRaceCount"]
         observed += snap["observedRaceCount"]
         for i, p in enumerate(snap["pairResults"]):
+            if snap["version"] == JOINT_DAY_LEGACY:
+                legacy[i] += p["raceCount"]
+            else:
+                context_days[i] += int(p["raceCount"] > 0)
+                for d in snap["contextPairs"][i]:
+                    for key, count, flat in d["groups"]:
+                        target = contexts[i][d["dimension"]].setdefault(key, _joint_context_group())
+                        target["raceCount"] += count
+                        target["dayCount"] += 1
+                        for g, values in _joint_unpack_groups(flat).items():
+                            for field, value in values.items():
+                                target["groups"][g][field] += value
             target = totals[i]
             days[i] += int(p["raceCount"] > 0)
             for k in ("raceCount", "gradeHoldCount", "groupHoldCount"):
@@ -679,7 +821,8 @@ def verify_joint_days(records, secret):
             "policyVersion": OWNER_FORMAL_POLICY_VERSION, "verifiedDayCount": len(seen),
             "periodStart": min(seen), "periodEnd": max(seen), "requestedRaceCount": requested,
             "observedRaceCount": observed, "pendingRaceCount": requested-observed,
-            "pairResults": pairs, "minRaces": JOINT_MIN_RACES, "minDays": JOINT_MIN_DAYS,
+            "pairResults": pairs, "contextStudy": _joint_context_report(contexts, totals, legacy, context_days),
+            "minRaces": JOINT_MIN_RACES, "minDays": JOINT_MIN_DAYS,
             "sameRaceSample": True, "equalRaceWeight": True, "researchOnly": True,
             "officialJraVerified": False, "formalScoreReady": False, "actualPurchase": False,
             "providerCalls": 0, "changesExistingReceipts": False}
@@ -695,6 +838,7 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
     observations = []
     contribution = _contribution_accumulator()
     joint = _joint_accumulator()
+    joint_context = _joint_context_accumulator()
     context_acc = _context_accumulator()
     context_index = _context_index(course_context_receipts)
     pending = dict.fromkeys(PENDING_REASONS, 0)
@@ -722,9 +866,10 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
             pending["finishIncomplete"] += 1
             continue
         finish = {horse: place for place,horse in group["places"].items()}
+        categories = _context_categories(original, context_index, secret, include_going=True)
         _accumulate_contribution(contribution, original, finish, context_acc,
-                                 _context_categories(original, context_index, secret))
-        _accumulate_joint(joint, original, finish)
+                                 {k: v for k, v in categories.items() if k in CONTEXT_DIMENSIONS})
+        _accumulate_joint(joint, original, finish, joint_context, categories)
         counts = [[[0,0,0,0] for band in BANDS] for _ in FACTORS]
         for h in original["horses"]:
             place = finish[h["number"]]
@@ -748,7 +893,7 @@ def issue_factor_outcomes(receipts, rows, secret, day, *, now, source_read_count
         "pendingReasonCounts":pending,
         "factorContributionStudy":_contribution_report(contribution, len(observations)),
         "factorJointDailyStudy":_joint_report(joint, len(observations)),
-        "factorJointDayReceipt":_issue_joint_day(joint, day, len(originals), len(observations), pending, secret, source_read_count),
+        "factorJointDayReceipt":_issue_joint_day(joint, day, len(originals), len(observations), pending, secret, source_read_count, joint_context),
         "factorContributionDayReceipt":_issue_contribution_day(
             contribution, day, len(originals), len(observations), pending, secret, context_acc),
         "receipts": observations, "researchOnly":True, "officialJraVerified":False,
