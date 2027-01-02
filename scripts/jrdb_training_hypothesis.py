@@ -54,6 +54,7 @@ def _build_training_hints(programme, entries, training, requested_date, *, numer
     matched = {}
     statuses = {}
     lower_indices = {}
+    components = {}
     for row in training:
         key, num, hid = row["racekey"], row.get("horse_number"), row.get("horse_id")
         if key not in valid_keys:
@@ -73,6 +74,13 @@ def _build_training_hints(programme, entries, training, requested_date, *, numer
         matched[race_number] = _grade(oikiri, finish)
         if numeric and oikiri is not None and finish is not None:
             lower_indices[race_number] = min(oikiri, finish)
+            # Prior-week data is an optional, separate observation. A bad
+            # value cannot erase the valid current paired-index research.
+            try:
+                week = _index(row.get("oikirisisu_lastweek"))
+            except (CoverageError, OverflowError):
+                week = None
+            components[race_number] = (oikiri, finish, week)
         statuses[race_number] = ("missing_training_indices"
             if matched[race_number] == "未評価" else "assessed")
 
@@ -90,7 +98,7 @@ def _build_training_hints(programme, entries, training, requested_date, *, numer
             "predictionReady": False
         }
         if numeric:
-            result = _numeric_research_race(race, roster[key], lower_indices)
+            result = _numeric_research_race(race, roster[key], lower_indices, components)
         by_race.append(result)
     return by_race
 
@@ -99,7 +107,7 @@ def build_training_hints(programme, entries, training, requested_date):
     return _build_training_hints(programme, entries, training, requested_date)
 
 
-def _numeric_research_race(race, roster, lower_indices):
+def _numeric_research_race(race, roster, lower_indices, components):
     """A separate within-field numeric comparator, not a calibrated grade.
 
     The weaker of the two provider indices is the same conservative signal
@@ -123,6 +131,7 @@ def _numeric_research_race(race, roster, lower_indices):
     elif any((key, n) not in lower_indices for n in active):
         reason = "missing_training_indices"
     points = {n: None for n in active}
+    component_ranks = None
     if reason is None:
         values = [lower_indices[key, n] for n in active]
         for n, value in zip(active, values):
@@ -130,9 +139,25 @@ def _numeric_research_race(race, roster, lower_indices):
             tied = sum(x == value for x in values)
             points[n] = round(weight * (2 * below + tied - 1)
                               / (2 * (len(values) - 1)), 4)
+        # Keep the two current measures independent. For this optional
+        # view, zero/absent values are not trusted as useful observations.
+        # A week rank requires the entire SAME active cohort; never fill
+        # blanks or subtract index magnitudes across workout conditions.
+        observed = [components[key, n] for n in active]
+        if all(a > 0 and b > 0 for a, b, _ in observed):
+            full_week = all(w is not None and w > 0 for _, _, w in observed)
+            def rank(value, column):
+                return 1 + sum(row[column] > value for row in observed)
+            component_ranks = [
+                {"number": int(n), "workoutRank": rank(a, 0),
+                 "finishRank": rank(b, 1),
+                 "lastWeekRank": rank(w, 2) if full_week else None}
+                for n, (a, b, w) in zip(active, observed)
+            ]
     return {
         "track": race["track"], "race": race["race"],
         "researchPointsByNumber": points,
+        "componentRanks": component_ranks,
         "weight": weight, "holdReason": reason,
         "researchOnly": True, "modelCalibrated": False,
         "prestartAvailabilityVerified": False,
