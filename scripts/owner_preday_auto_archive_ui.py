@@ -5,6 +5,49 @@ The protected server endpoint rechecks its own clock and first-write semantics.
 """
 HTML_BLOCK = '<p class="hint" id="fpAutoArchiveStatus" role="status" hidden></p>'
 
+PROGRESS_JS = r"""
+// Per-race source status uses only the already validated, date-scoped projections.
+// A current forecast or a successful fetch alone is not proof of a saved receipt.
+function raceProgressMatch(report,day,row){
+ if(report?.date!==day||!Number.isInteger(row.field)||row.field<1||row.field>18)return null;
+ const rows=report.races.filter(r=>r.track===row.track&&r.race===row.race&&r.time===row.time&&r.field===row.field);
+ return rows.length===1?rows[0]:null;
+}
+function raceProgressLabels(row,day){
+ const sokaku=raceProgressMatch(usableSokakuReport(day),day,row);
+ const mark=raceProgressMatch(usableMarkReport(day),day,row);
+ const preview=mark?.sourceStage==='wakusoku'?'枠速': '前情';
+ const preday=mark&&markState==='fresh'
+   ?preview+'：'+(mark.referenceAvailable?'確認済':'受信・印未確認')
+   :mark?preview+'：再確認':'前情：未確認';
+ const before=markBeforeOff(row,day);
+ const live=liveNotes?.date===day?liveNotes.races.filter(x=>x.track===row.track&&x.race===row.race&&x.time===row.time):[];
+ const paddock=before&&live.length===1&&(
+  Array.isArray(row.rank)?paddockComparison(row,live[0],day,currentJstTime()):
+  row.preview?markPaddockReference(row,day,liveNotes,currentJstTime()):null);
+ const final=before&&Number.isInteger(row.field)&&row.field>=1&&row.field<=18&&stageFinal(row,day);
+ const fixed=archiveReadVerified&&!archiveBusy&&archiveDay===day&&Date.now()<archiveNext&&
+  archiveCoverageKeys.has(row.track+'|'+row.race);
+ return [
+  '想確：'+(sokaku?'番組確認':stageEarly(row,day)?'先行参考':'未確認'),
+  preday,
+  '直前：'+(!before?'予定時刻経過':final?'最終参考':paddock?'パドック参考':'未確認'),
+  '固定記録：'+(fixed?'R単位で確認':'未確認')
+ ];
+}
+function raceProgressStatus(row,day){
+ const node=element('span');node.className='arc-race-progress';
+ node.setAttribute('aria-label','このレースの参考資料・保存確認状況（固定は表示中の予想との同一性を示しません）');
+ for(const label of raceProgressLabels(row,day))node.append(element('span',label));
+ return node;
+}
+"""
+
+PROGRESS_CSS = """
+.arc-race-progress{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;flex:0 0 100%;width:100%;margin:5px 0 2px;box-sizing:border-box;min-width:0}
+.card .heading .arc-race-progress>span,.arc-mark-race-heading .arc-race-progress>span{font-size:clamp(11px,3vw,13px);line-height:1.4;font-weight:600;color:#c5e3f7;background:#152e44;border:1px solid #365c79;border-radius:5px;padding:4px 6px;overflow-wrap:anywhere}
+"""
+
 JS_BLOCK = r"""
 const AUTO_ARCHIVE_RETRY_MS=300000;
 let autoArchiveEnabled=false,autoArchiveBusy=false,autoArchiveAttemptDay='',autoArchiveRetryAt=0;
@@ -96,18 +139,23 @@ def attach_auto_archive(html, js, css):
     error_anchor = " }catch(_){archiveNotesSlots=[];archiveCards=[];host.replaceChildren();status.textContent=day+'の固定記録は未確認。';}"
     capability_anchor = "  setPrestartMaterialReport(result?.prestartMaterialReference);"
     reset_anchor = "  serverForecast=null;chatAlpha=null;chatAlphaDay='';chatAlphaNext=0;++chatAlphaSeq;"
+    authored_anchor = "  card.append(head);\n  if(r.points>35){"
+    mark_anchor = " heading.className='arc-mark-race-heading';body.append(heading);"
     if html.count(html_anchor)!=1 or any(js.count(a)!=1 for a in
-            (fn_anchor,skip_anchor,entry_anchor,error_anchor,capability_anchor,reset_anchor)):
+            (fn_anchor,skip_anchor,entry_anchor,error_anchor,capability_anchor,reset_anchor,authored_anchor,mark_anchor)):
         raise ValueError("auto archive integration anchors changed")
     html=html.replace(html_anchor,HTML_BLOCK+html_anchor,1)
     # Same archive read even if all 36 live rows exist; missing archived rows
     # must not be inferred from a live/current forecast.
-    js=js.replace(fn_anchor,JS_BLOCK+"\n"+fn_anchor,1)
+    js=js.replace(fn_anchor,PROGRESS_JS+"\n"+JS_BLOCK+"\n"+fn_anchor,1)
+    js=js.replace(authored_anchor,authored_anchor.replace("card.append(head);","head.append(raceProgressStatus(r,current.date));card.append(head);"),1)
+    js=js.replace(mark_anchor,mark_anchor.replace("body.append(heading);","heading.append(raceProgressStatus(row,day));body.append(heading);"),1)
+    css+=PROGRESS_CSS
     js=js.replace(skip_anchor,skip_anchor.replace("if(hasDisplayForecast()", "if(!autoArchiveEnabled&&hasDisplayForecast()"),1)
     js=js.replace(capability_anchor,capability_anchor+"\n  autoArchiveEnabled=result?.autoArchiveEnabled===true; if(!autoArchiveEnabled)clearAutoArchiveStatus();",1)
     js=js.replace(reset_anchor,reset_anchor+"\n  autoArchiveEnabled=false;clearAutoArchiveStatus();",1)
     js=js.replace(entry_anchor,entry_anchor+"  await maybeAutoArchivePreday(day,data,seen);\n",1)
     js=js.replace(error_anchor,error_anchor.replace("status.textContent=", "clearAutoArchiveStatus();status.textContent="),1)
     html=html.replace("20270101-opponent-folder-factor-readiness-materials-prestart-breakdown",
-                      "20270101-opponent-folder-factor-readiness-materials-prestart-breakdown-auto-archive")
+                      "20270101-opponent-folder-factor-readiness-materials-prestart-breakdown-auto-archive-race-progress")
     return html,js,css
