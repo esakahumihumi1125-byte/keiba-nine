@@ -134,6 +134,23 @@ class OwnerJointDailyTests(unittest.TestCase):
         no_source = issue_factor_outcomes(pre, [], SECRET, DAY, now=NOW, source_read_count=0)
         self.assertIsNone(no_source["factorJointDayReceipt"])
 
+    def test_private_route_verifies_only_anonymous_days(self):
+        from test_private_service import SETTINGS, call
+        from private_service import create_app
+        from owner_factor_outcome_review import _joint_day_sign
+        pre, rows = fixture()
+        receipt = issue_factor_outcomes(pre, rows, SECRET, DAY, now=NOW, source_read_count=1)["factorJointDayReceipt"]
+        receipt["signature"] = _joint_day_sign(receipt["snapshot"], SETTINGS["KEIBA_OWNER_PASSWORD"])
+        app = create_app({**SETTINGS, "KEIBA_RENDER_PRIVATE_ONLY": "1"})
+        path = "/api/owner-factor-joint-archive-verify"
+        result = call(app, path, "POST", data={"records": [receipt]})
+        self.assertEqual(result["status"], "200 OK")
+        self.assertEqual(json.loads(result["body"])["providerCalls"], 0)
+        self.assertEqual(call(app, path, "POST", auth="", data={"records": [receipt]})["status"], "401 Unauthorized")
+        self.assertEqual(call(app, path, "POST", data={"records": [receipt, receipt]})["status"], "400 Bad Request")
+        self.assertEqual(call(app, path, "POST", data={"records": [receipt], "extra": True})["status"], "400 Bad Request")
+        self.assertEqual(call(create_app(SETTINGS), path, "POST", data={"records": [receipt]})["status"], "404 Not Found")
+
     @unittest.skipUnless(shutil.which("node"), "Node needed for archive UI validation")
     def test_archive_explicit_save_and_verified_render(self):
         pre, rows = fixture()
