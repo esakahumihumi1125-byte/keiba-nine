@@ -18,6 +18,23 @@ const JRA_TRACKS=new Set(['中山','阪神']);
 const mailStages=['preday','final'];
 """ + validation + coverage + """
 const savedPlan={points:30,status:'result_pending',candidateHit:null,candidateReturnedYen:null};
+const hit={points:30,status:'candidate_compared',candidateHit:true,candidateReturnedYen:6000};
+const miss={points:30,status:'candidate_compared',candidateHit:false,candidateReturnedYen:0};
+const refund={...savedPlan,status:'refund_pending'};
+const r={track:'阪神',race:1,preday:hit,final:{...hit,adaptive:miss}};
+assert.equal(mailRaceMatches(r,'all'),true);
+assert.equal(mailRaceMatches(r,'paired'),true);
+assert.equal(mailRaceMatches(r,'miss'),true);
+assert.equal(mailRaceMatches(r,'pending'),false);
+assert.equal(mailRaceMatches(r,'missing'),false);
+const partial={track:'阪神',race:2,preday:{...savedPlan,adaptive:refund},final:null};
+assert.equal(mailRaceMatches(partial,'pending'),true);
+assert.equal(mailRaceMatches(partial,'refund_pending'),true);
+assert.equal(mailRaceMatches(partial,'result_pending'),true);
+assert.equal(mailRaceMatches(partial,'missing'),true);
+assert.equal(mailRaceMatches(partial,'miss'),false);
+assert.equal(mailRaceMatches(partial,'paired'),false);
+
 const row=(track,race,pre,fin)=>({track,race,preday:pre?savedPlan:null,final:fin?savedPlan:null});
 const full=['中山','阪神'].flatMap(t=>Array.from({length:12},(_,i)=>row(t,i+1,true,t!=='中山'||i!==10)));
 const saved={preday:24,final:23};
