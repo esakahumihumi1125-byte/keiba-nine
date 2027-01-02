@@ -89,7 +89,15 @@ HTML = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <div id="factorOutcomeSelected"></div><div id="factorOutcomeAll"></div>
 <details id="factorContributionPanel" class="arc-failure-details"><summary>評価項目を1つずつ外した比較（今回照合のみ）</summary>
 <p class="muted">発走前に固定したresearch-6の研究点で、全頭評価済みの同一Rを2・5・7項目別に比較。全項目合計と単独・1項目除外を比較します。1着馬／3着内馬とその他の馬との評価順一致（各R等重み、同点は半分）。10R未満は数値保留。今回のJRDB暫定成績だけの記述比較・正式配点や最適化ではありません。旧保存成績の周辺集計から馬別結果を逆算しません。追加取得なし。この単日表示とは別に、下の匿名日別集計のみ条件を満たせば保存します。</p>
-<div id="factorContributionRows"><p class="muted">次の通常照合時に結果を表示します。</p></div></details><details id="factorJointDailyPanel" class="arc-failure-details"><summary>2項目の高評価組合せ・実測成績（今回照合）</summary><p class="muted">同じJRDB暫定成績取得で、調教×近走、コース距離×展開脚質、展開脚質×馬場を集計。発走前の全頭評価があり、両方S/A・片方だけS/A・両方B/Cの3群が揃うRの実測件数と、10R以上の場合は各R等重みの割合を表示します。今回の照合分のみで将来の勝率ではありません。着順・馬名・馬番やこの集計は新規保存しません。</p><div id="factorJointDailyRows"><p class="muted">次の通常照合時に結果を表示します。</p></div></details>
+<div id="factorContributionRows"><p class="muted">次の通常照合時に結果を表示します。</p></div></details><details id="factorJointDailyPanel" class="arc-failure-details"><summary>2項目の高評価組合せ・実測成績（今回照合）</summary><p class="muted">同じJRDB暫定成績取得で、調教×近走、コース距離×展開脚質、展開脚質×馬場を集計。発走前の全頭評価があり、両方S/A・片方だけS/A・両方B/Cの3群が揃うRの実測件数と、10R以上の場合は各R等重みの割合を表示します。今回の照合分のみで将来の勝率ではありません。馬名・馬番・着順は新規保存しません。匿名の日別集計のみ下のボタンで任意保存できます。</p><div id="factorJointDailyRows"><p class="muted">次の通常照合時に結果を表示します。</p></div>
+<button id="factorJointDaySave" type="button" disabled>今回の日別匿名集計を端末に保存（初回のみ）</button>
+<p id="factorJointDayStatus" class="muted" role="status">通常照合後に保存できます。</p></details>
+<details id="factorJointArchivePanel" class="arc-failure-details"><summary>2項目の実測成績・複数開催日比較（署名確認）</summary>
+<p class="muted">任意保存した各日を署名確認後に集計します。初回保存のみ・上限180日。全固定Rが発走予定時刻を過ぎても未照合が残る場合があります。未照合Rは成績に含めず、暫定結果の訂正は自動反映しません。</p>
+<p id="factorJointArchiveStatus" role="status" class="muted">保存記録を確認します。</p>
+<button id="factorJointArchiveVerify" type="button" disabled>保存集計の署名を確認して累計比較</button>
+<div id="factorJointArchiveRows"></div>
+<p class="muted">組合せごとに3群共通10R以上、3開催日以上で各R等重みの割合を表示。研究用の記述比較で、正式採点・勝率予測・回収率ではありません。追加データ取得・サーバー保存なし。</p></details>
 <details id="factorContributionArchivePanel" class="arc-failure-details"><summary>項目寄与の複数開催日比較（署名確認）</summary>
 <p class="muted">通常照合で対象の全固定Rが発走予定時刻を過ぎた後、比較可能な日別集計を端末に初回のみ保存。未照合・未評価のRは区別します。馬名・馬番・着順・オッズは新規保存しません。対象は保存済み固定Rで、JRA全開催とは異なります。暫定結果の訂正は自動反映しません。</p>
 <p id="factorContributionArchiveStatus" role="status" class="muted">保存記録を確認します。</p>
@@ -2358,6 +2366,7 @@ function renderFactorSampleCoverage(prestart,rows,day){
 function showFactorOutcomeHistory(day,note=''){
  refreshSignedCalibration();
  renderContributionArchiveLocal();
+ refreshJointDayArchive();
  const contribution=$('factorContributionRows');
  if(contribution){contribution.replaceChildren();contribution.append(el('p','次の通常照合時に結果を表示します。','muted'));}
  const joint=$('factorJointDailyRows');
@@ -2685,6 +2694,154 @@ function renderFactorContribution(result){
 // The ordinary signed-outcome response contains only a day aggregate for this
 // study. Check its populations and counts against the signed prestart and
 // marginal outcome constraints before displaying it; never save the report.
+const JOINT_DAY_KEY='arc-owner-factor-joint-days-v1',JOINT_DAY_SCALE=12252240;
+const JOINT_DAY_GROUPS=['both','one','neither'],JOINT_DAY_FIELDS=['heads','wins','top3','winUnits','top3Units'];
+const JOINT_DAY_PAIRS=[[0,1],[2,3],[3,4]];
+let jointDayCandidate=null,jointDayRequest=0;
+const jointKeys=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===keys.slice().sort().join(',');
+const jointInt=n=>Number.isSafeInteger(n)&&n>=0;
+function jointDaySnapshot(r){
+ if(!jointKeys(r,['snapshot','signature'])||typeof r.signature!=='string'||!(/^[a-f0-9]{64}$/).test(r.signature))throw Error('署名形式');
+ const s=r.snapshot,flags={version:'owner-factor-joint-day-1',policyVersion:'research-6',unitScale:JOINT_DAY_SCALE,
+  researchOnly:true,officialJraVerified:false,formalScoreReady:false,actualPurchase:false,additionalProviderReads:0,
+  sourceKind:'jrdb-tse-provisional-full-roster'};
+ if(!jointKeys(s,[...Object.keys(flags),'date','requestedRaceCount','observedRaceCount','pendingRaceCount','pairResults'])||
+    Object.entries(flags).some(([k,v])=>s[k]!==v)||typeof s.date!=='string'||!(/^[0-9]{8}$/).test(s.date)||
+    ![s.requestedRaceCount,s.observedRaceCount,s.pendingRaceCount].every(jointInt)||
+    s.observedRaceCount<1||s.requestedRaceCount>36||s.requestedRaceCount!==s.observedRaceCount+s.pendingRaceCount||
+    !Array.isArray(s.pairResults)||s.pairResults.length!==3)throw Error('日別集計形式');
+ for(const [i,p] of s.pairResults.entries()){
+  if(!jointKeys(p,['factorKeys','raceCount','gradeHoldCount','groupHoldCount','groups'])||
+     JSON.stringify(p.factorKeys)!==JSON.stringify(JOINT_DAY_PAIRS[i].map(j=>FACTOR_OUTCOME_FACTORS[j]))||
+     ![p.raceCount,p.gradeHoldCount,p.groupHoldCount].every(jointInt)||
+     p.raceCount+p.gradeHoldCount+p.groupHoldCount!==s.observedRaceCount||!jointKeys(p.groups,JOINT_DAY_GROUPS))throw Error('組合せ件数');
+  let heads=0,wins=0,top3=0;
+  for(const c of Object.values(p.groups)){
+   if(!jointKeys(c,JOINT_DAY_FIELDS)||!Object.values(c).every(jointInt)||
+      c.heads<p.raceCount||c.heads>18*p.raceCount||c.wins>p.raceCount||
+      c.wins>c.top3||c.top3>Math.min(c.heads,3*p.raceCount)||c.winUnits>c.top3Units||
+      c.top3Units>p.raceCount*JOINT_DAY_SCALE||c.winUnits>c.wins*JOINT_DAY_SCALE||
+      c.top3Units>c.top3*JOINT_DAY_SCALE||18*c.winUnits<c.wins*JOINT_DAY_SCALE||
+      18*c.top3Units<c.top3*JOINT_DAY_SCALE)throw Error('群集計');
+   heads+=c.heads;wins+=c.wins;top3+=c.top3;
+  }
+  if(heads<3*p.raceCount||heads>18*p.raceCount||wins!==p.raceCount||top3!==3*p.raceCount)throw Error('群合計');
+ }
+ if(!s.pairResults.some(p=>p.raceCount))throw Error('比較対象なし');
+ return s;
+}
+function jointDayLocal(){
+ const raw=localStorage.getItem(JOINT_DAY_KEY);
+ if(raw!==null&&raw.length>400000)throw Error('容量上限');
+ const records=raw===null?[]:JSON.parse(raw);
+ if(!Array.isArray(records)||records.length>180)throw Error('日数上限');
+ const snaps=records.map(jointDaySnapshot),dates=new Set(snaps.map(s=>s.date));
+ if(dates.size!==records.length)throw Error('日付重複');
+ return {raw,records,snaps,dates};
+}
+function refreshJointDayArchive(note=''){
+ jointDayCandidate=null;jointDayRequest++;
+ const save=$('factorJointDaySave'),status=$('factorJointDayStatus'),verify=$('factorJointArchiveVerify'),
+  archive=$('factorJointArchiveStatus'),host=$('factorJointArchiveRows');
+ if(!save||!status||!verify||!archive||!host)return;
+ save.disabled=true;status.textContent=note||'通常照合後に保存できます。';host.replaceChildren();
+ try{
+  const a=jointDayLocal();verify.disabled=!a.records.length;
+  archive.textContent='端末保存 '+a.records.length+'日（署名再確認前）。';
+ }catch(_){verify.disabled=true;archive.textContent='保存形式・容量を確認できません。既存記録は変更しません。';}
+}
+function prepareJointDayArchive(result,prestart){
+ refreshJointDayArchive();
+ const save=$('factorJointDaySave'),status=$('factorJointDayStatus');
+ if(!save||!status)return;
+ try{
+  if(!result.factorJointDayReceipt){status.textContent='今回の保存条件未達または旧形式。';return;}
+  const s=jointDaySnapshot(result.factorJointDayReceipt),study=checkedFactorJointDaily(result,prestart);
+  if(s.date!==result.date||s.requestedRaceCount!==result.raceCount||s.observedRaceCount!==result.observedRaceCount||
+     s.pendingRaceCount!==result.pendingRaceCount||result.sourceReadCount!==1||result.pendingReasonCounts?.beforeOff!==0)throw Error('日別対象不一致');
+  for(const [i,p] of s.pairResults.entries()){
+   const q=study.pairResults[i];
+   if(['raceCount','gradeHoldCount','groupHoldCount'].some(k=>p[k]!==q[k]))throw Error('日別件数不一致');
+   for(const g of JOINT_DAY_GROUPS){
+    const c=p.groups[g],v=q.groups[g];
+    if(['heads','wins','top3'].some(k=>c[k]!==v[k])||
+       (q.ratesShown&&(Math.abs(c.winUnits/(p.raceCount*JOINT_DAY_SCALE)-v.meanWin)>1e-7||
+                       Math.abs(c.top3Units/(p.raceCount*JOINT_DAY_SCALE)-v.meanTop3)>1e-7)))throw Error('日別群不一致');
+   }
+  }
+  const old=jointDayLocal();
+  if(old.dates.has(s.date)){status.textContent='この日は初回集計を保存済み。上書きしません。';return;}
+  if(old.records.length>=180)throw Error('日数上限');
+  jointDayCandidate=result.factorJointDayReceipt;save.disabled=false;
+  status.textContent='対象 '+s.requestedRaceCount+'R／照合済 '+s.observedRaceCount+'R／未照合 '+s.pendingRaceCount+'R。初回保存のみ、後日上書きなし。';
+ }catch(_){status.textContent='今回の保存を保留。既存記録は変更しません。';}
+}
+function saveJointDayArchive(){
+ const status=$('factorJointDayStatus');
+ if(!jointDayCandidate)return;
+ try{
+  const receipt=jointDayCandidate,s=jointDaySnapshot(receipt),old=jointDayLocal();
+  if(s.date!==$('day').value.replaceAll('-','')||old.dates.has(s.date)||old.records.length>=180)throw Error('保存対象変更・重複');
+  const raw=JSON.stringify([...old.records,receipt]);
+  if(raw.length>400000||localStorage.getItem(JOINT_DAY_KEY)!==old.raw)throw Error('保存対象変更');
+  localStorage.setItem(JOINT_DAY_KEY,raw);
+  if(localStorage.getItem(JOINT_DAY_KEY)!==raw)throw Error('保存未確認');
+  refreshJointDayArchive('今回1日を保存しました。署名確認後に累計表示します。');
+ }catch(_){refreshJointDayArchive('保存を確認できません。既存記録は上書きしません。');}
+}
+function renderVerifiedJointDays(report,snaps){
+ const host=$('factorJointArchiveRows'),status=$('factorJointArchiveStatus');
+ const dates=snaps.map(s=>s.date).sort(),sum=k=>snaps.reduce((a,s)=>a+s[k],0);
+ if(!report||report.version!=='owner-factor-joint-archive-verify-1'||report.policyVersion!=='research-6'||
+    report.verifiedDayCount!==snaps.length||report.periodStart!==dates[0]||report.periodEnd!==dates[dates.length-1]||
+    ['requestedRaceCount','observedRaceCount','pendingRaceCount'].some(k=>report[k]!==sum(k))||
+    report.minRaces!==10||report.minDays!==3||report.sameRaceSample!==true||report.equalRaceWeight!==true||
+    report.researchOnly!==true||report.officialJraVerified!==false||report.formalScoreReady!==false||
+    report.actualPurchase!==false||report.providerCalls!==0||report.changesExistingReceipts!==false||
+    !Array.isArray(report.pairResults)||report.pairResults.length!==3)throw Error('累計形式');
+ const parts=[];
+ for(const [i,p] of report.pairResults.entries()){
+  const samples=snaps.map(s=>s.pairResults[i]),total=k=>samples.reduce((n,s)=>n+s[k],0),
+   n=total('raceCount'),days=samples.filter(s=>s.raceCount>0).length,show=n>=10&&days>=3;
+  if(!p||JSON.stringify(p.factorKeys)!==JSON.stringify(JOINT_DAY_PAIRS[i].map(j=>FACTOR_OUTCOME_FACTORS[j]))||
+     ['raceCount','gradeHoldCount','groupHoldCount'].some(k=>p[k]!==total(k))||p.dayCount!==days||
+     p.ratesShown!==show||!jointKeys(p.groups,JOINT_DAY_GROUPS))throw Error('累計対象');
+  const part=el('div',undefined,'arc-failure-row');
+  part.append(el('strong',JOINT_DAY_PAIRS[i].map(j=>FACTOR_OUTCOME_NAMES[j]).join(' × ')),
+   el('p','3群共通 '+n+'R／'+days+'日・全頭評価不足 '+p.gradeHoldCount+'R／3群不足 '+p.groupHoldCount+'R','muted'));
+  const rate=x=>(x*100).toFixed(1)+'%';
+  for(const [g,label] of [['both','両方S/A'],['one','片方のみS/A'],['neither','両方B/C']]){
+   const c=p.groups[g],agg=k=>samples.reduce((a,s)=>a+s.groups[g][k],0);
+   if(!jointKeys(c,['heads','wins','top3','meanWin','meanTop3'])||
+      ['heads','wins','top3'].some(k=>c[k]!==agg(k)))throw Error('累計件数');
+   for(const [key,units] of [['meanWin','winUnits'],['meanTop3','top3Units']])
+    if(show?(!Number.isFinite(c[key])||Math.abs(c[key]-agg(units)/(JOINT_DAY_SCALE*n))>1e-7):c[key]!==null)throw Error('累計割合');
+   part.append(el('p',label+'：'+c.heads+'頭／1着 '+c.wins+'頭／3着内 '+c.top3+'頭'+
+    (show?'（各R等重み：1着 '+rate(c.meanWin)+'／3着内 '+rate(c.meanTop3)+'）':'')));
+  }
+  if(!show)part.append(el('p','割合は3群共通10R・3開催日以上まで保留。','muted'));
+  parts.push(part);
+ }
+ host.replaceChildren(...parts);
+ status.textContent='署名確認済 '+snaps.length+'日｜'+dates[0]+'〜'+dates[dates.length-1]+'｜対象 '+report.requestedRaceCount+'R／照合 '+report.observedRaceCount+'R／未照合 '+report.pendingRaceCount+'R。';
+}
+async function verifyJointDayArchive(){
+ const btn=$('factorJointArchiveVerify'),status=$('factorJointArchiveStatus'),host=$('factorJointArchiveRows');
+ if(btn.disabled)return;
+ const seq=++jointDayRequest;btn.disabled=true;host.replaceChildren();status.textContent='署名確認中…';
+ try{
+  const old=jointDayLocal();if(!old.records.length)throw Error('未保存');
+  const response=await fetch('/api/owner-factor-joint-archive-verify',{method:'POST',cache:'no-store',credentials:'same-origin',
+   headers:{'X-Keiba-Request':'private','Content-Type':'application/json','Accept':'application/json'},
+   body:JSON.stringify({records:old.records})});
+  if(!response.ok)throw Error('署名未確認');
+  const report=await response.json();
+  if(seq!==jointDayRequest)return;
+  if(localStorage.getItem(JOINT_DAY_KEY)!==old.raw)throw Error('集計変更');
+  renderVerifiedJointDays(report,old.snaps);
+ }catch(_){if(seq===jointDayRequest){host.replaceChildren();status.textContent='署名・集計確認を保留。既存記録は変更しません。';}}
+ finally{if(seq===jointDayRequest){try{btn.disabled=!jointDayLocal().records.length;}catch(_){btn.disabled=true;}}}
+}
 function checkedFactorJointDaily(result,prestart){
  const v=result.factorJointDailyStudy,indicesList=[[0,1],[2,3],[3,4]],groupKeys=['both','one','neither'];
  if(!v||v.version!=='owner-factor-joint-daily-study-1'||v.policyVersion!=='research-6'||
@@ -2782,6 +2939,7 @@ function saveFactorOutcomeReview(result,requested,day){
  showFactorOutcomeHistory(day,' 今回新規 '+added+'R／初回維持 '+(seen.size-added)+'R／今回保留 '+result.pendingRaceCount+'R。'+pendingNote);
  renderFactorContribution(result);
  renderFactorJointDaily(result,prestart);
+ prepareJointDayArchive(result,prestart);
  saveContributionArchiveDay(result);
 }
 
@@ -3868,6 +4026,9 @@ $('drawCalibrationVerify').onclick=async()=>{
  finally{btn.disabled=false;}
 };
 
+$('factorJointDaySave').onclick=saveJointDayArchive;
+$('factorJointArchiveVerify').onclick=verifyJointDayArchive;
+window.addEventListener('storage',event=>{if(event.key===JOINT_DAY_KEY||event.key===null)refreshJointDayArchive();});
 $('factorContributionArchiveVerify').onclick=async()=>{
  const btn=$('factorContributionArchiveVerify'),status=$('factorContributionArchiveStatus'),host=$('factorContributionArchiveRows');
  if(btn.disabled)return;
